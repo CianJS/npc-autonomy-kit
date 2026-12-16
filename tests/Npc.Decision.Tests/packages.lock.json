@@ -90,16 +90,42 @@
       "cafe": {
         "type": "Project",
         "dependencies": {
-          "Npc.Decision": "[0.1.0, )"
+          "Npc.Decision": "[0.1.0, )",
+          "Npc.Emotion": "[0.2.0, )",
+          "Npc.Memory": "[0.2.0, )",
+          "Npc.Relationship": "[0.2.0, )",
+          "Shared": "[1.0.0, )"
         }
       },
       "npc.decision": {
         "type": "Project"
       },
+      "npc.emotion": {
+        "type": "Project"
+      },
+      "npc.memory": {
+        "type": "Project"
+      },
+      "npc.relationship": {
+        "type": "Project"
+      },
       "rpg": {
         "type": "Project",
         "dependencies": {
-          "Npc.Decision": "[0.1.0, )"
+          "Npc.Decision": "[0.1.0, )",
+          "Npc.Emotion": "[0.2.0, )",
+          "Npc.Memory": "[0.2.0, )",
+          "Npc.Relationship": "[0.2.0, )",
+          "Shared": "[1.0.0, )"
+        }
+      },
+      "shared": {
+        "type": "Project",
+        "dependencies": {
+          "Npc.Decision": "[0.1.0, )",
+          "Npc.Emotion": "[0.2.0, )",
+          "Npc.Memory": "[0.2.0, )",
+          "Npc.Relationship": "[0.2.0, )"
         }
       }
     }

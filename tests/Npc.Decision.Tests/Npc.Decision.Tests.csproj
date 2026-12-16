@@ -13,6 +13,10 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
     <ProjectReference Include="../../src/Npc.Decision/Npc.Decision.csproj" />
+    <ProjectReference Include="../../samples/Shared/Shared.csproj" />
+    <ProjectReference Include="../../src/Npc.Memory/Npc.Memory.csproj" />
+    <ProjectReference Include="../../src/Npc.Emotion/Npc.Emotion.csproj" />
+    <ProjectReference Include="../../src/Npc.Relationship/Npc.Relationship.csproj" />
     <ProjectReference Include="../../samples/Rpg/Rpg.csproj" />
     <ProjectReference Include="../../samples/Cafe/Cafe.csproj" />
     <None Update="NPC-판단-검증사례.json" CopyToOutputDirectory="PreserveNewest" />

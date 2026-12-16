@@ -8,5 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Npc.Decision/Npc.Decision.csproj" />
+    <ProjectReference Include="../../src/Npc.Memory/Npc.Memory.csproj" />
+    <ProjectReference Include="../../src/Npc.Relationship/Npc.Relationship.csproj" />
+    <ProjectReference Include="../../src/Npc.Emotion/Npc.Emotion.csproj" />
+    <ProjectReference Include="../Shared/Shared.csproj" />
   </ItemGroup>
 </Project>

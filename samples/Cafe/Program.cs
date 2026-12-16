@@ -1,6 +1,12 @@
 using Npc.Decision;
 using Samples.Cafe;
 
+if (args.Contains("--story"))
+{
+    CafeStory.Run();
+    return;
+}
+
 var decider = new Decider();
 Run("직원 A", duty: 20, fatigue: 70, request: null);
 Run("직원 B", duty: 80, fatigue: 70, request: null);

@@ -1,6 +1,12 @@
 using Npc.Decision;
 using Samples.Rpg;
 
+if (args.Contains("--story"))
+{
+    RpgStory.Run();
+    return;
+}
+
 var npc = new Companion("동료");
 var decider = new Decider();
 var memory = new Memory("E1", "left", "player");
