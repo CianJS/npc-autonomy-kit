@@ -1,0 +1,483 @@
+{
+  "version": "0.1",
+  "cases": [
+    {
+      "id": "R01",
+      "description": "명령 없이 따라가기",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": null,
+        "Facts": {
+          "open": 1,
+          "trust": 30,
+          "fatigue": 20
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "follow",
+        "Command": "None",
+        "Reason": "follow",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "R02",
+      "description": "피로에 따른 자율 휴식",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": null,
+        "Facts": {
+          "open": 1,
+          "trust": 30,
+          "fatigue": 80
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "rest",
+        "Command": "None",
+        "Reason": "rest",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "R03",
+      "description": "기억이 없으면 먼저 건너기",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": "cross",
+        "Facts": {
+          "open": 1,
+          "trust": 30,
+          "fatigue": 20
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "cross",
+        "Command": "Accepted",
+        "Reason": "cross",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "R04",
+      "description": "기억만 추가하면 거부 후 동행 제안",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": "cross",
+        "Facts": {
+          "open": 1,
+          "trust": 30,
+          "fatigue": 20
+        },
+        "Memories": [
+          {
+            "EventId": "E1",
+            "Kind": "left",
+            "SubjectId": "player"
+          }
+        ]
+      },
+      "expected": {
+        "SelectedId": "suggest",
+        "Command": "Refused",
+        "Reason": "left_behind",
+        "RequestedEvidenceId": "E1"
+      }
+    },
+    {
+      "id": "R05",
+      "description": "다른 사람이 떠난 사건은 관계없음",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": "cross",
+        "Facts": {
+          "open": 1,
+          "trust": 30,
+          "fatigue": 20
+        },
+        "Memories": [
+          {
+            "EventId": "E2",
+            "Kind": "left",
+            "SubjectId": "other"
+          }
+        ]
+      },
+      "expected": {
+        "SelectedId": "cross",
+        "Command": "Accepted",
+        "Reason": "cross",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "R06",
+      "description": "길이 막혔으면 거부보다 경로 실패 우선",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": "cross",
+        "Facts": {
+          "open": 0,
+          "trust": 30,
+          "fatigue": 20
+        },
+        "Memories": [
+          {
+            "EventId": "E1",
+            "Kind": "left",
+            "SubjectId": "player"
+          }
+        ]
+      },
+      "expected": {
+        "SelectedId": "follow",
+        "Command": "Unavailable",
+        "Reason": "blocked_path",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "R07",
+      "description": "신뢰 경계값 40에서는 수락",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": "cross",
+        "Facts": {
+          "open": 1,
+          "trust": 40,
+          "fatigue": 20
+        },
+        "Memories": [
+          {
+            "EventId": "E1",
+            "Kind": "left",
+            "SubjectId": "player"
+          }
+        ]
+      },
+      "expected": {
+        "SelectedId": "cross",
+        "Command": "Accepted",
+        "Reason": "cross",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "R08",
+      "description": "최근 관련 사건만 근거로 사용",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": "cross",
+        "Facts": {
+          "open": 1,
+          "trust": 30,
+          "fatigue": 20
+        },
+        "Memories": [
+          {
+            "EventId": "E1",
+            "Kind": "left",
+            "SubjectId": "player"
+          },
+          {
+            "EventId": "E3",
+            "Kind": "left",
+            "SubjectId": "player"
+          },
+          {
+            "EventId": "E4",
+            "Kind": "left",
+            "SubjectId": "other"
+          }
+        ]
+      },
+      "expected": {
+        "SelectedId": "suggest",
+        "Command": "Refused",
+        "Reason": "left_behind",
+        "RequestedEvidenceId": "E3"
+      }
+    },
+    {
+      "id": "R09",
+      "description": "등록되지 않은 요청은 자율 행동으로 복귀",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": "fly",
+        "Facts": {
+          "open": 1,
+          "trust": 30,
+          "fatigue": 20
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "follow",
+        "Command": "Unavailable",
+        "Reason": "unknown_request",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "R10",
+      "description": "수락된 요청은 휴식 점수보다 우선",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": "cross",
+        "Facts": {
+          "open": 1,
+          "trust": 30,
+          "fatigue": 75
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "cross",
+        "Command": "Accepted",
+        "Reason": "cross",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "R11",
+      "description": "필수 정보 누락으로 전부 차단",
+      "sample": "Rpg",
+      "input": {
+        "NpcId": "R-01",
+        "Revision": 1,
+        "RequestedId": null,
+        "Facts": {
+          "open": 1,
+          "trust": 40
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": null,
+        "Command": "None",
+        "Reason": "no_action",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "C01",
+      "description": "책임감 20인 직원은 휴식",
+      "sample": "Cafe",
+      "input": {
+        "NpcId": "C-01",
+        "Revision": 1,
+        "RequestedId": null,
+        "Facts": {
+          "customer": 1,
+          "fatigue": 70,
+          "duty": 20
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "rest",
+        "Command": "None",
+        "Reason": "rest",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "C02",
+      "description": "책임감만 80으로 바꾸면 응대",
+      "sample": "Cafe",
+      "input": {
+        "NpcId": "C-01",
+        "Revision": 1,
+        "RequestedId": null,
+        "Facts": {
+          "customer": 1,
+          "fatigue": 70,
+          "duty": 80
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "serve",
+        "Command": "None",
+        "Reason": "serve",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "C03",
+      "description": "동점이면 rest 우선",
+      "sample": "Cafe",
+      "input": {
+        "NpcId": "C-01",
+        "Revision": 1,
+        "RequestedId": null,
+        "Facts": {
+          "customer": 1,
+          "fatigue": 70,
+          "duty": 50
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "rest",
+        "Command": "None",
+        "Reason": "rest",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "C04",
+      "description": "응대 명령은 수락",
+      "sample": "Cafe",
+      "input": {
+        "NpcId": "C-01",
+        "Revision": 1,
+        "RequestedId": "serve",
+        "Facts": {
+          "customer": 1,
+          "fatigue": 70,
+          "duty": 20
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "serve",
+        "Command": "Accepted",
+        "Reason": "serve",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "C05",
+      "description": "피로 경계값에서 거부 후 교대 요청",
+      "sample": "Cafe",
+      "input": {
+        "NpcId": "C-01",
+        "Revision": 1,
+        "RequestedId": "serve",
+        "Facts": {
+          "customer": 1,
+          "fatigue": 90,
+          "duty": 20
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "handoff",
+        "Command": "Refused",
+        "Reason": "exhausted",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "C06",
+      "description": "손님이 없으면 응대 불가",
+      "sample": "Cafe",
+      "input": {
+        "NpcId": "C-01",
+        "Revision": 1,
+        "RequestedId": "serve",
+        "Facts": {
+          "customer": 0,
+          "fatigue": 90,
+          "duty": 20
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "rest",
+        "Command": "Unavailable",
+        "Reason": "no_customer",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "C07",
+      "description": "한가한 시간 자율 정리",
+      "sample": "Cafe",
+      "input": {
+        "NpcId": "C-01",
+        "Revision": 1,
+        "RequestedId": null,
+        "Facts": {
+          "customer": 0,
+          "fatigue": 10,
+          "duty": 20
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "tidy",
+        "Command": "None",
+        "Reason": "tidy",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "C08",
+      "description": "명령 없이 지친 경우 자율 휴식",
+      "sample": "Cafe",
+      "input": {
+        "NpcId": "C-01",
+        "Revision": 1,
+        "RequestedId": null,
+        "Facts": {
+          "customer": 1,
+          "fatigue": 95,
+          "duty": 20
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": "rest",
+        "Command": "None",
+        "Reason": "rest",
+        "RequestedEvidenceId": null
+      }
+    },
+    {
+      "id": "C09",
+      "description": "누락된 사실은 기본 수치로 대체하지 않음",
+      "sample": "Cafe",
+      "input": {
+        "NpcId": "C-01",
+        "Revision": 1,
+        "RequestedId": "serve",
+        "Facts": {
+          "customer": 1,
+          "duty": 80
+        },
+        "Memories": []
+      },
+      "expected": {
+        "SelectedId": null,
+        "Command": "Unavailable",
+        "Reason": "missing_fact",
+        "RequestedEvidenceId": null
+      }
+    }
+  ]
+}

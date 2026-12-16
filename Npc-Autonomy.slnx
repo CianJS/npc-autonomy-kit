@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Npc.Decision/Npc.Decision.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Rpg/Rpg.csproj" />
+    <Project Path="samples/Cafe/Cafe.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Npc.Decision.Tests/Npc.Decision.Tests.csproj" />
+  </Folder>
+</Solution>
