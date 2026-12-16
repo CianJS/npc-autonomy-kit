@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using Npc.Decision;
+using Npc.Execution;
 
 // 세 번째 게임의 자동 실행 검증 장면. 기존 DLL과 Godot의 노드만 사용한다.
 public partial class Greenhouse : Node
@@ -16,7 +17,7 @@ public partial class Greenhouse : Node
                 : Evaluation.Allow(80, "dry")),
         new ActionRule("inspect", _ => Evaluation.Allow(10, "check_room"))
     ];
-    private long _revision;
+    private ActionRunner _runner = new("gardener");
     private int _waterCount;
 
     public override void _Ready()
@@ -25,6 +26,9 @@ public partial class Greenhouse : Node
         {
             var soil = GetNode("Soil");
             soil.SetMeta("wet", false);
+            var stale = Decide("water");
+            _runner = new ActionRunner(_runner.State);
+            Check(!TryApply(stale), "old scene rejected");
             var first = Decide(null);
             Check(first.SelectedId == "water" && first.Command == CommandResult.None, "autonomous");
             Check(TryApply(first) && soil.GetMeta("wet").AsBool(), "applied");
@@ -36,9 +40,17 @@ public partial class Greenhouse : Node
             soil.SetMeta("wet", false);
             var pending = Decide("water");
             Check(pending.Command == CommandResult.Accepted, "accepted");
+            Check(_runner.TryStart(pending, new(Duration: 1), CanWater), "started");
+            var oldToken = _runner.CurrentToken;
+            _runner = new ActionRunner(_runner.State);
+            Check(!_runner.TryComplete(_runner.CurrentToken, CanWater), "remaining time");
+            _runner.AdvanceTo(1);
+            Check(!_runner.TryComplete(oldToken, CanWater), "old completion rejected");
             RemoveChild(soil);
             soil.Free();
-            Check(!TryApply(pending), "target disappeared");
+            Check(!_runner.TryComplete(_runner.CurrentToken, CanWater)
+                && _runner.State.Last?.Reason == "target_unavailable", "target disappeared");
+            _runner.AdvanceTo(2);
             var gone = Decide("water");
             Check(gone.Command == CommandResult.Unavailable && gone.Reason == "plant_gone"
                 && gone.SelectedId == "inspect" && _waterCount == 1, "unavailable");
@@ -60,18 +72,24 @@ public partial class Greenhouse : Node
             ["soil"] = soil == null ? 0 : 1,
             ["wet"] = soil != null && soil.GetMeta("wet").AsBool() ? 1 : 0
         };
-        return _decider.Decide(new NpcInput("gardener", ++_revision, request, facts, []), _rules);
+        return _decider.Decide(new NpcInput("gardener", _runner.Observe(request, "Soil"), request, facts, []),
+            _runner.Filter(_rules, "Soil"));
+    }
+
+    private bool CanWater(Activity job)
+    {
+        var soil = GetNodeOrNull("Soil");
+        return job.ActionId == "water" && job.Order.TargetId == "Soil"
+            && soil != null && !soil.GetMeta("wet").AsBool();
     }
 
     private bool TryApply(Decision result)
     {
-        var soil = GetNodeOrNull("Soil");
-        if (result.NpcId != "gardener" || result.Revision != _revision || result.SelectedId != "water"
-            || soil == null || soil.GetMeta("wet").AsBool())
+        if (!_runner.TryStart(result, new(Cooldown: 0), CanWater)
+            || !_runner.TryComplete(_runner.CurrentToken, CanWater))
             return false;
 
-        soil.SetMeta("wet", true);
-        ++_revision;
+        GetNode("Soil").SetMeta("wet", true);
         ++_waterCount;
         return true;
     }

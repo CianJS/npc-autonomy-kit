@@ -9,5 +9,9 @@
       <HintPath>../../src/Npc.Decision/bin/Release/net10.0/Npc.Decision.dll</HintPath>
       <Private>true</Private>
     </Reference>
+    <Reference Include="Npc.Execution">
+      <HintPath>../../src/Npc.Execution/bin/Release/net10.0/Npc.Execution.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
 </Project>

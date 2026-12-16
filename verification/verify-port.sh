@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Git Bash / Linux. Release 빌드의 같은 네 DLL을 다른 소스 트리에서 참조한다.
+# Git Bash / Linux. Release 빌드의 같은 여섯 DLL을 다른 소스 트리에서 참조한다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tfm="${1:-net10.0}"
@@ -10,7 +10,7 @@ esac
 echo "SDK $(dotnet --version) / consumer $tfm"
 temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
-modules=(Npc.Decision Npc.Memory Npc.Relationship Npc.Emotion)
+modules=(Npc.Decision Npc.Memory Npc.Relationship Npc.Emotion Npc.Execution Npc.Persistence)
 source_hashes() {
     find src -type d \( -name bin -o -name obj \) -prune -o -type f -print0 |
         LC_ALL=C sort -z | xargs -0 sha256sum
@@ -59,6 +59,7 @@ for game in Rpg Cafe; do
         (cd "$out" && sha256sum -c "$temp/dlls")
         dotnet "$out/$game.dll" --scout
         dotnet "$out/$game.dll" --story
+        dotnet "$out/$game.dll" --lifecycle
     )
 done
 
@@ -68,7 +69,7 @@ prepare "$work"
 for project in samples/Rpg samples/Cafe tests/Npc.Decision.Tests; do
     copy_project "$project" "$work"
 done
-cp tests/Npc.Decision.Tests/NPC-판단-검증사례.json "$work/tests/Npc.Decision.Tests/"
+cp tests/Npc.Decision.Tests/{NPC-판단-검증사례,cases.v01}.json "$work/tests/Npc.Decision.Tests/"
 (
     cd "$work"
     test ! -e src

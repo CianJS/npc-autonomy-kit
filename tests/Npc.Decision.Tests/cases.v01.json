@@ -1,0 +1,982 @@
+[
+  {
+    "id": "R01",
+    "description": "명령 없이 따라가기",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "follow",
+      "Command": "None",
+      "Reason": "follow",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R02",
+    "description": "피로에 따른 자율 휴식",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "rest",
+      "Command": "None",
+      "Reason": "rest",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 80,
+            "Reason": "rest",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R03",
+    "description": "기억이 없으면 먼저 건너기",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "cross",
+      "Command": "Accepted",
+      "Reason": "cross",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 50,
+            "Reason": "cross",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R04",
+    "description": "기억만 추가하면 거부 후 동행 제안",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "suggest",
+      "Command": "Refused",
+      "Reason": "left_behind",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Refused",
+            "Score": 0,
+            "Reason": "left_behind",
+            "EvidenceId": "E1"
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 120,
+            "Reason": "suggest",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R05",
+    "description": "다른 사람이 떠난 사건은 관계없음",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "cross",
+      "Command": "Accepted",
+      "Reason": "cross",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 50,
+            "Reason": "cross",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R06",
+    "description": "길이 막혔으면 거부보다 경로 실패 우선",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "follow",
+      "Command": "Unavailable",
+      "Reason": "blocked_path",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "blocked_path",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R07",
+    "description": "신뢰 경계값 40에서는 수락",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "cross",
+      "Command": "Accepted",
+      "Reason": "cross",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 50,
+            "Reason": "cross",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R08",
+    "description": "최근 관련 사건만 근거로 사용",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "suggest",
+      "Command": "Refused",
+      "Reason": "left_behind",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Refused",
+            "Score": 0,
+            "Reason": "left_behind",
+            "EvidenceId": "E3"
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 120,
+            "Reason": "suggest",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R09",
+    "description": "등록되지 않은 요청은 자율 행동으로 복귀",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "follow",
+      "Command": "Unavailable",
+      "Reason": "unknown_request",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R10",
+    "description": "수락된 요청은 휴식 점수보다 우선",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": "cross",
+      "Command": "Accepted",
+      "Reason": "cross",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 50,
+            "Reason": "cross",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 40,
+            "Reason": "follow",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 75,
+            "Reason": "rest",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "R11",
+    "description": "필수 정보 누락으로 전부 차단",
+    "actual": {
+      "NpcId": "R-01",
+      "Revision": 1,
+      "SelectedId": null,
+      "Command": "None",
+      "Reason": "no_action",
+      "Trace": [
+        {
+          "Id": "cross",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "missing_fact",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "follow",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "missing_fact",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "missing_fact",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "suggest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "missing_fact",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "C01",
+    "description": "책임감 20인 직원은 휴식",
+    "actual": {
+      "NpcId": "C-01",
+      "Revision": 1,
+      "SelectedId": "rest",
+      "Command": "None",
+      "Reason": "rest",
+      "Trace": [
+        {
+          "Id": "handoff",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 70,
+            "Reason": "rest",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "serve",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 64,
+            "Reason": "serve",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "tidy",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 30,
+            "Reason": "tidy",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "C02",
+    "description": "책임감만 80으로 바꾸면 응대",
+    "actual": {
+      "NpcId": "C-01",
+      "Revision": 1,
+      "SelectedId": "serve",
+      "Command": "None",
+      "Reason": "serve",
+      "Trace": [
+        {
+          "Id": "handoff",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 70,
+            "Reason": "rest",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "serve",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 76,
+            "Reason": "serve",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "tidy",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 30,
+            "Reason": "tidy",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "C03",
+    "description": "동점이면 rest 우선",
+    "actual": {
+      "NpcId": "C-01",
+      "Revision": 1,
+      "SelectedId": "rest",
+      "Command": "None",
+      "Reason": "rest",
+      "Trace": [
+        {
+          "Id": "handoff",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 70,
+            "Reason": "rest",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "serve",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 70,
+            "Reason": "serve",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "tidy",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 30,
+            "Reason": "tidy",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "C04",
+    "description": "응대 명령은 수락",
+    "actual": {
+      "NpcId": "C-01",
+      "Revision": 1,
+      "SelectedId": "serve",
+      "Command": "Accepted",
+      "Reason": "serve",
+      "Trace": [
+        {
+          "Id": "handoff",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 70,
+            "Reason": "rest",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "serve",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 64,
+            "Reason": "serve",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "tidy",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 30,
+            "Reason": "tidy",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "C05",
+    "description": "피로 경계값에서 거부 후 교대 요청",
+    "actual": {
+      "NpcId": "C-01",
+      "Revision": 1,
+      "SelectedId": "handoff",
+      "Command": "Refused",
+      "Reason": "exhausted",
+      "Trace": [
+        {
+          "Id": "handoff",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 120,
+            "Reason": "handoff",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 90,
+            "Reason": "rest",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "serve",
+          "Evaluation": {
+            "Status": "Refused",
+            "Score": 0,
+            "Reason": "exhausted",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "tidy",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 30,
+            "Reason": "tidy",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "C06",
+    "description": "손님이 없으면 응대 불가",
+    "actual": {
+      "NpcId": "C-01",
+      "Revision": 1,
+      "SelectedId": "rest",
+      "Command": "Unavailable",
+      "Reason": "no_customer",
+      "Trace": [
+        {
+          "Id": "handoff",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 90,
+            "Reason": "rest",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "serve",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "no_customer",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "tidy",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 30,
+            "Reason": "tidy",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "C07",
+    "description": "한가한 시간 자율 정리",
+    "actual": {
+      "NpcId": "C-01",
+      "Revision": 1,
+      "SelectedId": "tidy",
+      "Command": "None",
+      "Reason": "tidy",
+      "Trace": [
+        {
+          "Id": "handoff",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "serve",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "no_customer",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "tidy",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 30,
+            "Reason": "tidy",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "C08",
+    "description": "명령 없이 지친 경우 자율 휴식",
+    "actual": {
+      "NpcId": "C-01",
+      "Revision": 1,
+      "SelectedId": "rest",
+      "Command": "None",
+      "Reason": "rest",
+      "Trace": [
+        {
+          "Id": "handoff",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "inactive",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 95,
+            "Reason": "rest",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "serve",
+          "Evaluation": {
+            "Status": "Refused",
+            "Score": 0,
+            "Reason": "exhausted",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "tidy",
+          "Evaluation": {
+            "Status": "Allowed",
+            "Score": 30,
+            "Reason": "tidy",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "C09",
+    "description": "누락된 사실은 기본 수치로 대체하지 않음",
+    "actual": {
+      "NpcId": "C-01",
+      "Revision": 1,
+      "SelectedId": null,
+      "Command": "Unavailable",
+      "Reason": "missing_fact",
+      "Trace": [
+        {
+          "Id": "handoff",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "missing_fact",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "rest",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "missing_fact",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "serve",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "missing_fact",
+            "EvidenceId": null
+          }
+        },
+        {
+          "Id": "tidy",
+          "Evaluation": {
+            "Status": "Blocked",
+            "Score": 0,
+            "Reason": "missing_fact",
+            "EvidenceId": null
+          }
+        }
+      ]
+    }
+  }
+]

@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Npc.Emotion;
 
-public sealed record Feeling(string SubjectId, string Kind, int Intensity, int DecayPerTick);
+public sealed record Feeling(string SubjectId, string Kind, int Intensity, int DecayPerTick, long? SourceEventId = null);
 
 /// <summary>한 NPC의 대상별 감정. 게임이 넘긴 시간을 사용하며 감정이 사라져도 처리 순번은 유지한다.</summary>
 public sealed class EmotionState
@@ -24,7 +24,8 @@ public sealed class EmotionState
         {
             ArgumentNullException.ThrowIfNull(f);
             Validate(f.SubjectId, f.Kind, f.DecayPerTick);
-            if (lastId == 0 || f.Intensity is < 1 or > 100 || !keys.Add((f.SubjectId, f.Kind)))
+            if (lastId == 0 || f.SourceEventId is <= 0 || f.SourceEventId > lastId
+                || f.Intensity is < 1 or > 100 || !keys.Add((f.SubjectId, f.Kind)))
                 throw new ArgumentException("Invalid or duplicate feeling.", nameof(active));
         }
         Tick = tick;
@@ -55,7 +56,9 @@ public sealed class EmotionState
         var now = AdvanceTo(tick);
         int intensity = (int)Math.Clamp((long)now.Get(subjectId, kind) + delta, 0, 100);
         var next = now.Active.Where(f => f.SubjectId != subjectId || f.Kind != kind).ToList();
-        if (intensity > 0) next.Add(new(subjectId, kind, intensity, decayPerTick));
+        var source = delta > 0 ? eventId : now.Active.FirstOrDefault(f =>
+            f.SubjectId == subjectId && f.Kind == kind)?.SourceEventId;
+        if (intensity > 0) next.Add(new(subjectId, kind, intensity, decayPerTick, source));
         return new(tick, eventId, next);
     }
 

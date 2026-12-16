@@ -10,5 +10,7 @@
     <ProjectReference Include="../../src/Npc.Memory/Npc.Memory.csproj" />
     <ProjectReference Include="../../src/Npc.Relationship/Npc.Relationship.csproj" />
     <ProjectReference Include="../../src/Npc.Emotion/Npc.Emotion.csproj" />
+    <ProjectReference Include="../../src/Npc.Execution/Npc.Execution.csproj" />
+    <ProjectReference Include="../../src/Npc.Persistence/Npc.Persistence.csproj" />
   </ItemGroup>
 </Project>

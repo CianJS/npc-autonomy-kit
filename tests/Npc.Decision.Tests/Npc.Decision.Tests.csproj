@@ -19,6 +19,9 @@
     <ProjectReference Include="../../src/Npc.Relationship/Npc.Relationship.csproj" />
     <ProjectReference Include="../../samples/Rpg/Rpg.csproj" />
     <ProjectReference Include="../../samples/Cafe/Cafe.csproj" />
+    <ProjectReference Include="../../src/Npc.Execution/Npc.Execution.csproj" />
+    <ProjectReference Include="../../src/Npc.Persistence/Npc.Persistence.csproj" />
     <None Update="NPC-판단-검증사례.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="cases.v01.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

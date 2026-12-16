@@ -1,6 +1,12 @@
 using Npc.Decision;
 using Samples.Cafe;
 
+if (args.Contains("--lifecycle"))
+{
+    CafeStory.RunLifecycle();
+    return;
+}
+
 if (args.Contains("--story"))
 {
     CafeStory.Run();

@@ -1,0 +1,229 @@
+using Npc.Decision;
+
+namespace Npc.Execution;
+
+/// <summary>게임 스레드에서만 사용한다. 콜백은 게임의 현재 상태를 읽기만 한다.</summary>
+public sealed class ActionRunner
+{
+    // 기존 판단기의 long Revision 계약을 유지한다. 저장한 논리 버전과 실행용 번호는 다르다.
+    private static long _nextRevision = Random.Shared.NextInt64(1, long.MaxValue / 2);
+    private long _revision;
+    public Guid Generation { get; } = Guid.NewGuid();
+    public Guid CurrentToken { get; private set; }
+    public Guid SuspendedToken { get; private set; }
+    public ExecutionState State { get; private set; }
+
+    public ActionRunner(string npcId, long tick = 0)
+        : this(new ExecutionState(npcId, tick, 0, null, null, null, [], null)) { }
+
+    public ActionRunner(ExecutionState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        state.Validate();
+        State = state;
+        // 복원 전의 명령 결과와 지연 콜백은 재사용할 수 없다.
+        if (state.Current != null) CurrentToken = Guid.NewGuid();
+        if (state.Suspended != null) SuspendedToken = Guid.NewGuid();
+    }
+
+    public long Observe(string? request, string? targetId = null, string? requesterId = null)
+    {
+        var order = new Intent(checked(State.Version + 1), request, targetId, requesterId);
+        Set(State with { Pending = order }, retainOrder: true);
+        return Reissue();
+    }
+
+    /// <summary>저장 직전의 미처리 요청을 같은 명령 ID로 다시 평가한다.</summary>
+    public long Reissue()
+    {
+        if (State.Pending == null) throw new InvalidOperationException("No pending observation.");
+        return _revision = Interlocked.Increment(ref _nextRevision);
+    }
+
+    public void Invalidate() => Set(State);
+
+    public bool Available(string actionId, string? targetId) =>
+        State.Current == null && !Matches(State.Suspended, actionId, targetId)
+        && !State.Cooldowns.Any(c => c.ActionId == actionId && c.TargetId == targetId);
+
+    /// <summary>쿨다운에 걸린 후보를 점수 비교 전에 제외하여 차선 행동을 선택한다.</summary>
+    public IReadOnlyList<IActionRule> Filter(IReadOnlyList<IActionRule> rules, string? targetId) =>
+        FilterByTarget(rules, _ => targetId);
+
+    public IReadOnlyList<IActionRule> FilterByTarget(IReadOnlyList<IActionRule> rules, Func<string, string?> target)
+    {
+        var state = State;
+        return rules.Select(rule =>
+        {
+            string? targetId = target(rule.Id);
+            string? reason = state.Current != null ? "busy"
+                : Matches(state.Suspended, rule.Id, targetId) ? "suspended"
+                : state.Cooldowns.Any(c => c.ActionId == rule.Id && c.TargetId == targetId) ? "cooldown" : null;
+            return reason == null ? rule : new ActionRule(rule.Id, _ => Evaluation.Block(reason));
+        }).ToArray();
+    }
+
+    public bool TryStart(Npc.Decision.Decision decision, ActionPolicy policy, Func<Activity, bool> valid,
+        Func<string, string?>? target = null)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(valid);
+        if (_revision == 0 || decision.Revision != _revision || decision.NpcId != State.NpcId
+            || State.Pending is not { } order || decision.SelectedId is not { } action
+            || !decision.Trace.Any(t => t.Id == action && t.Evaluation.Status == Eligibility.Allowed))
+            return false;
+
+        string? targetId = target == null ? order.TargetId : target(action);
+        if (!Available(action, targetId)) return false;
+        var requested = decision.Trace.FirstOrDefault(t => t.Id == order.RequestedId);
+        var expected = requested?.Evaluation.Status switch
+        {
+            Eligibility.Allowed => CommandResult.Accepted,
+            Eligibility.Refused => CommandResult.Refused,
+            _ => order.RequestedId == null ? CommandResult.None : CommandResult.Unavailable
+        };
+        if (decision.Command != expected || expected == CommandResult.Accepted && action != order.RequestedId)
+            return false;
+        var chosen = decision.Trace.First(t => t.Id == action);
+        var evidence = requested?.Evaluation.EvidenceId ?? chosen.Evaluation.EvidenceId;
+        var job = new Activity(order, action, targetId, decision.Command, decision.Reason, policy,
+            policy.NeedsConsent ? ActionPhase.AwaitingConsent : ActionPhase.Running, policy.Duration, 0, 0, null, false, evidence);
+        if (!valid(job))
+        {
+            Invalidate();
+            return false;
+        }
+        Set(State with { Current = job });
+        CurrentToken = Guid.NewGuid();
+        return true;
+    }
+
+    public bool TryApprove(Guid token, Func<Activity, bool> valid)
+    {
+        if (!Is(token, ActionPhase.AwaitingConsent)) return false;
+        return Activate(State.Current! with { Phase = ActionPhase.Running, ConsentGranted = true }, valid);
+    }
+
+    public bool TryPause(Guid token)
+    {
+        if (!Is(token, ActionPhase.Running) || State.Suspended != null) return false;
+        Set(State with { Suspended = State.Current, Current = null });
+        SuspendedToken = Guid.NewGuid();
+        CurrentToken = Guid.Empty;
+        return true;
+    }
+
+    public bool TryResume(Guid token, Func<Activity, bool> valid)
+    {
+        if (token != SuspendedToken || State.Suspended is not { } paused || State.Current != null) return false;
+        if (!valid(paused)) return Reject(paused, suspended: true);
+        Set(State with { Current = paused, Suspended = null });
+        SuspendedToken = Guid.Empty;
+        CurrentToken = Guid.NewGuid();
+        return true;
+    }
+
+    public bool TryFail(Guid token, string reason)
+    {
+        if (!Is(token, ActionPhase.Running)) return false;
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        var job = State.Current!;
+        if (job.Retries >= job.Policy.MaxRetries)
+            End(job, EndStatus.Failed, reason);
+        else
+        {
+            Set(State with { Current = job with { Phase = ActionPhase.RetryWait,
+                Remaining = job.Policy.Duration, RetryIn = job.Policy.RetryDelay, LastFailure = reason } });
+            CurrentToken = Guid.NewGuid();
+        }
+        return true;
+    }
+
+    public bool TryRetry(Guid token, Func<Activity, bool> valid)
+    {
+        if (!Is(token, ActionPhase.RetryWait) || State.Current!.RetryIn > 0) return false;
+        var job = State.Current;
+        return Activate(job with { Phase = ActionPhase.Running, Retries = job.Retries + 1 }, valid);
+    }
+
+    /// <summary>true를 반환한 한 번만 게임 세계에 완료 효과를 적용한다.</summary>
+    public bool TryComplete(Guid token, Func<Activity, bool> valid)
+    {
+        if (!Is(token, ActionPhase.Running) || State.Current!.Remaining != 0) return false;
+        var job = State.Current;
+        if (!valid(job)) return Reject(job);
+        End(job, EndStatus.Completed, "completed");
+        return true;
+    }
+
+    public bool TryCancel(Guid token, string reason = "cancelled")
+    {
+        if (token == Guid.Empty) return false;
+        if (token == CurrentToken && State.Current != null) End(State.Current, EndStatus.Cancelled, reason);
+        else if (token == SuspendedToken && State.Suspended != null)
+            End(State.Suspended, EndStatus.Cancelled, reason, suspended: true);
+        else return false;
+        return true;
+    }
+
+    public void AdvanceTo(long tick)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(tick, State.Tick);
+        long delta = tick - State.Tick;
+        if (delta == 0) return;
+        var current = State.Current;
+        current = current?.Phase switch
+        {
+            ActionPhase.Running => current with { Remaining = Math.Max(0, current.Remaining - delta) },
+            ActionPhase.RetryWait => current with { RetryIn = Math.Max(0, current.RetryIn - delta) },
+            _ => current
+        };
+        Set(State with
+        {
+            Tick = tick, Current = current,
+            Cooldowns = [.. State.Cooldowns.Where(c => c.Remaining > delta)
+                .Select(c => c with { Remaining = c.Remaining - delta })]
+        });
+    }
+
+    private bool Is(Guid token, ActionPhase phase) =>
+        token != Guid.Empty && token == CurrentToken && State.Current?.Phase == phase;
+
+    private static bool Matches(Activity? job, string id, string? target) =>
+        job != null && job.ActionId == id && job.TargetId == target;
+
+    private bool Activate(Activity job, Func<Activity, bool> valid)
+    {
+        if (!valid(job)) return Reject(job);
+        Set(State with { Current = job });
+        CurrentToken = Guid.NewGuid();
+        return true;
+    }
+
+    private bool Reject(Activity job, bool suspended = false)
+    {
+        End(job, EndStatus.Failed, "target_unavailable", suspended);
+        return false;
+    }
+
+    private void End(Activity job, EndStatus status, string reason, bool suspended = false)
+    {
+        var cooldowns = State.Cooldowns;
+        if (job.Policy.Cooldown > 0)
+            cooldowns = cooldowns.Add(new(job.ActionId, job.TargetId, job.Policy.Cooldown));
+        var next = suspended ? State with { Suspended = null } : State with { Current = null };
+        Set(next with { Cooldowns = cooldowns,
+            Last = new(job.Order.Id, job.ActionId, status, reason, State.Tick) });
+        if (suspended) SuspendedToken = Guid.Empty;
+        else CurrentToken = Guid.Empty;
+    }
+
+    private void Set(ExecutionState next, bool retainOrder = false)
+    {
+        next = next with { Version = checked(State.Version + 1), Pending = retainOrder ? next.Pending : null };
+        next.Validate();
+        State = next;
+        _revision = 0;
+    }
+}

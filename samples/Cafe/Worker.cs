@@ -1,35 +1,95 @@
 using Npc.Decision;
+using Npc.Execution;
+using Npc.Persistence;
+using Samples.Shared;
 
 namespace Samples.Cafe;
 
-/// <summary>게임 스레드에서 손님 유무, 직원 상태, 새 요청을 갱신한다.</summary>
-public sealed class Worker(string id, int duty)
+public sealed record ShiftState(bool Customer, int Duty, int Fatigue, string? Colleague, string CustomerId = "customer");
+
+public sealed class Worker : NpcHost<ShiftState>
 {
-    private long _revision;
-    public string? TaskInProgress { get; private set; }
-    public bool RequestedHelp => TaskInProgress == "handoff";
+    private const string Key = "cafe";
+    protected override string Game => Key;
+    public string? TaskInProgress => Runner.State.Current?.ActionId;
+    public bool RequestedHelp => TaskInProgress == "handoff" && AwaitingConsent;
 
-    public NpcInput Observe(bool customer, int fatigue, string? request) =>
-        new(id, ++_revision, request, new Dictionary<string, int>
+    public Worker(string id, int duty) : base(id, new(false, duty, 0, null)) { }
+    private Worker(Checkpoint<GameState<ShiftState>> data) : base(data)
+    {
+        CheckPolicies();
+        if (string.IsNullOrWhiteSpace(World.CustomerId) || World.Duty is < 0 or > 100 || World.Fatigue is < 0 or > 100
+            || World.Colleague != null && string.IsNullOrWhiteSpace(World.Colleague)
+            || Runner.State.Pending is { } pending && pending.TargetId != (World.Colleague ?? World.CustomerId)
+            || Actor.Journal.History.Any(x => x.Resolution != null))
+            throw new InvalidDataException("Invalid shift state.");
+        foreach (var job in new[] { Runner.State.Current, Runner.State.Suspended })
+            if (job != null && (job.TargetId == null
+                || job.ActionId == "help" && job.TargetId != job.Order.TargetId
+                || job.ActionId is "serve" or "handoff" && job.Order.RequesterId != null && job.TargetId != job.Order.TargetId
+                || job.ActionId is "rest" or "tidy" && job.TargetId != Actor.Id))
+                throw new InvalidDataException("Invalid shift target.");
+    }
+
+    public static Worker Load(string json) => new(Checkpoint<GameState<ShiftState>>.Load(Key, json));
+
+    protected override ActionPolicy? Policy(string action) => action switch
+    {
+        "handoff" => new(Cooldown: 3, NeedsConsent: true),
+        "help" => new(Duration: 1, Cooldown: 4, MaxRetries: 1, RetryDelay: 2),
+        "serve" => new(Duration: 2, MaxRetries: 2),
+        "rest" or "tidy" => new(Duration: 1),
+        _ => null
+    };
+
+    internal static string? TargetFor(string action, string id, string customerId, string? colleague) =>
+        action switch { "help" => colleague, "serve" or "handoff" => customerId, _ => id };
+
+    protected override string? ResolveTarget(string action) =>
+        TargetFor(action, Actor.Id, World.CustomerId, World.Colleague);
+
+    protected override bool IsValid(Activity job) => job.ActionId switch
+    {
+        "serve" or "handoff" => World.Customer && job.TargetId == World.CustomerId,
+        "help" => World.Colleague != null && job.TargetId == World.Colleague,
+        _ => true
+    };
+
+    public void SetCustomer(bool present, string? customerId = null)
+    {
+        if (customerId != null) ArgumentException.ThrowIfNullOrWhiteSpace(customerId);
+        UpdateWorld(World with { Customer = present, CustomerId = customerId ?? World.CustomerId });
+    }
+    public void SetColleague(string? id) => UpdateWorld(World with { Colleague = id });
+    protected override Actor Interpret(WorldEvent occurrence) => CafeStory.Observe(Actor, occurrence);
+
+    public NpcInput Observe(bool customer, int fatigue, string? request, string? customerId = null)
+    {
+        var id = customerId ?? World.CustomerId;
+        var revision = ObserveWorld(new(customer, World.Duty, fatigue, null, id), request, id, "manager");
+        return Input(revision, request);
+    }
+
+    private NpcInput Input(long revision, string? request) => new(Actor.Id, revision, request,
+        new Dictionary<string, int>
         {
-            ["customer"] = customer ? 1 : 0, ["duty"] = duty, ["fatigue"] = fatigue
-        }.AsReadOnly(), Array.Empty<Memory>());
+            ["customer"] = World.Customer ? 1 : 0, ["duty"] = World.Duty, ["fatigue"] = World.Fatigue
+        }.AsReadOnly(), []);
 
-    public bool TryStart(Decision decision)
+    public Decision PlanHelp(string colleague, int fatigue = 70, bool customer = true)
     {
-        if (TaskInProgress is not null || decision.NpcId != id || decision.Revision != _revision
-            || decision.SelectedId is null)
-            return false;
-
-        // 교대 요청과 실제 교대 완료는 서로 다른 사건이다.
-        TaskInProgress = decision.SelectedId;
-        ++_revision;
-        return true;
+        ArgumentException.ThrowIfNullOrWhiteSpace(colleague);
+        var revision = ObserveWorld(new(customer, World.Duty, fatigue, colleague, World.CustomerId), null, colleague, null);
+        return Evaluate(revision, Runner.State.Pending!);
     }
 
-    public void Finish()
+    public Decision Plan(bool customer, int fatigue, string? request, string? customerId = null)
     {
-        TaskInProgress = null;
-        ++_revision;
+        var input = Observe(customer, fatigue, request, customerId);
+        return new Decider().Decide(input, Runner.FilterByTarget(CafeRules.All, ResolveTarget));
     }
+
+    protected override Decision Evaluate(long revision, Intent order) => World.Colleague is { } colleague
+        ? CafeStory.Choose(Actor, revision, colleague, World.Fatigue, Runner, World.Duty, World.Customer, World.CustomerId)
+        : new Decider().Decide(Input(revision, order.RequestedId), Runner.FilterByTarget(CafeRules.All, ResolveTarget));
 }

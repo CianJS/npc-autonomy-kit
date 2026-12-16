@@ -91,8 +91,10 @@
         "type": "Project",
         "dependencies": {
           "Npc.Decision": "[0.1.0, )",
-          "Npc.Emotion": "[0.2.0, )",
-          "Npc.Memory": "[0.2.0, )",
+          "Npc.Emotion": "[0.3.0, )",
+          "Npc.Execution": "[0.3.0, )",
+          "Npc.Memory": "[0.3.0, )",
+          "Npc.Persistence": "[0.3.0, )",
           "Npc.Relationship": "[0.2.0, )",
           "Shared": "[1.0.0, )"
         }
@@ -103,8 +105,21 @@
       "npc.emotion": {
         "type": "Project"
       },
+      "npc.execution": {
+        "type": "Project",
+        "dependencies": {
+          "Npc.Decision": "[0.1.0, )"
+        }
+      },
       "npc.memory": {
         "type": "Project"
+      },
+      "npc.persistence": {
+        "type": "Project",
+        "dependencies": {
+          "Npc.Decision": "[0.1.0, )",
+          "Npc.Execution": "[0.3.0, )"
+        }
       },
       "npc.relationship": {
         "type": "Project"
@@ -113,8 +128,10 @@
         "type": "Project",
         "dependencies": {
           "Npc.Decision": "[0.1.0, )",
-          "Npc.Emotion": "[0.2.0, )",
-          "Npc.Memory": "[0.2.0, )",
+          "Npc.Emotion": "[0.3.0, )",
+          "Npc.Execution": "[0.3.0, )",
+          "Npc.Memory": "[0.3.0, )",
+          "Npc.Persistence": "[0.3.0, )",
           "Npc.Relationship": "[0.2.0, )",
           "Shared": "[1.0.0, )"
         }
@@ -123,8 +140,10 @@
         "type": "Project",
         "dependencies": {
           "Npc.Decision": "[0.1.0, )",
-          "Npc.Emotion": "[0.2.0, )",
-          "Npc.Memory": "[0.2.0, )",
+          "Npc.Emotion": "[0.3.0, )",
+          "Npc.Execution": "[0.3.0, )",
+          "Npc.Memory": "[0.3.0, )",
+          "Npc.Persistence": "[0.3.0, )",
           "Npc.Relationship": "[0.2.0, )"
         }
       }

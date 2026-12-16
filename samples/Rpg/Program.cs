@@ -1,6 +1,12 @@
 using Npc.Decision;
 using Samples.Rpg;
 
+if (args.Contains("--lifecycle"))
+{
+    RpgStory.RunLifecycle();
+    return;
+}
+
 if (args.Contains("--story"))
 {
     RpgStory.Run();
@@ -31,4 +37,5 @@ void Run(string title, NpcInput input, IReadOnlyList<IActionRule>? rules = null)
     if (npc.AwaitingConsent)
         Console.WriteLine("  동료가 동행을 제안했어. 플레이어의 응답을 기다려.");
     npc.Finish(); // 예시 장면을 닫는다. 다음 관찰은 독립된 상황이다.
+    npc.AdvanceTo(npc.Runner.State.Tick + 1);
 }

@@ -4,6 +4,8 @@
     <Project Path="src/Npc.Memory/Npc.Memory.csproj" />
     <Project Path="src/Npc.Relationship/Npc.Relationship.csproj" />
     <Project Path="src/Npc.Emotion/Npc.Emotion.csproj" />
+    <Project Path="src/Npc.Execution/Npc.Execution.csproj" />
+    <Project Path="src/Npc.Persistence/Npc.Persistence.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Rpg/Rpg.csproj" />

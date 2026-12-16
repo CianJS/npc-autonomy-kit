@@ -2,20 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace Npc.Memory;
 
-/// <summary>Id는 세계에서 부여하는 양의 단조 증가 순번이다. Tick과 Lifetime은 게임 시간 단위다.</summary>
-public sealed record Experience(long Id, long Tick, string SubjectId, string Kind,
-    int Importance, long? Lifetime = null, bool Pinned = false);
-
-public sealed record Entry(Experience Event, long? ResolvedBy = null)
-{
-    internal bool Expired(long now) => Event.Lifetime is long life && now - Event.Tick >= life;
-
-    // 수명이 있는 기억은 시간이 흐를수록 약해진다. 조회 횟수는 영향을 주지 않는다.
-    internal decimal Strength(long now) => Event.Lifetime is long life
-        ? (decimal)Event.Importance * (life - (now - Event.Tick)) / life
-        : Event.Importance;
-}
-
 /// <summary>한 NPC의 불변 기록. 적용한 마지막 순번은 기억이 사라진 뒤에도 유지한다.</summary>
 public sealed class MemoryJournal
 {
@@ -45,10 +31,43 @@ public sealed class MemoryJournal
                 throw new ArgumentException("Inconsistent event order, lifetime or resolution.");
             (previousId, previousTick) = (e.Id, e.Tick);
         }
+        ValidateLinks(history, tick);
         Capacity = capacity;
         LastId = lastId;
         Tick = tick;
         History = Array.AsReadOnly(history.ToArray());
+    }
+
+    // ID 범위 외에 양쪽 링크와 사건 당사자를 함께 검사한다.
+    private static void ValidateLinks(IReadOnlyList<Entry> entries, long tick)
+    {
+        var byId = entries.ToDictionary(x => x.Event.Id);
+        var resolvedIds = new HashSet<long>();
+        var sourceIds = new HashSet<long>();
+        foreach (var row in entries)
+        {
+            var source = row.Event;
+            if (row.Resolves is long prior)
+            {
+                if (prior <= 0 || prior >= source.Id || !sourceIds.Add(prior)
+                    || source.SourceEventId != prior
+                    || byId.TryGetValue(prior, out var origin) && origin.ResolvedBy != source.Id)
+                    throw new ArgumentException("Mismatched source reference.");
+            }
+            if (row.ResolvedBy is not long id)
+            {
+                if (row.Resolution != null) throw new ArgumentException("Orphaned resolution proof.");
+                continue;
+            }
+            var proof = row.Resolution ?? throw new ArgumentException("Missing resolution proof.");
+            Validate(proof);
+            if (proof.Id != id || proof.SourceEventId != source.Id || !resolvedIds.Add(id)
+                || proof.Tick < source.Tick || proof.Tick > tick || source.Expired(proof.Tick)
+                || proof.SubjectId != source.SubjectId || proof.TargetId != source.TargetId
+                || proof.ObserverId != source.ObserverId
+                || byId.TryGetValue(id, out var other) && (other.Event != proof || other.Resolves != source.Id))
+                throw new ArgumentException("Inconsistent resolution proof.");
+        }
     }
 
     public MemoryJournal AdvanceTo(long tick)
@@ -68,11 +87,15 @@ public sealed class MemoryJournal
         if (resolves is long id)
         {
             int index = entries.FindIndex(x => x.Event.Id == id && x.Event.SubjectId == e.SubjectId
+                && x.Event.TargetId == e.TargetId && x.Event.ObserverId == e.ObserverId
                 && x.ResolvedBy is null);
             if (index < 0) throw new ArgumentException("No active memory for this subject.", nameof(resolves));
-            entries[index] = entries[index] with { ResolvedBy = e.Id };
+            if (e.SourceEventId is long source && source != id)
+                throw new ArgumentException("Conflicting source and resolution IDs.");
+            e = e with { SourceEventId = id };
+            entries[index] = entries[index] with { ResolvedBy = e.Id, Resolution = e };
         }
-        entries.Add(new(e));
+        entries.Add(new(e, Resolves: resolves));
         if (entries.Count > Capacity)
         {
             // 새 기억도 후보에 포함한다. 해결된 기록부터, 동점이면 오래된 기록부터 비운다.
@@ -87,10 +110,12 @@ public sealed class MemoryJournal
     }
 
     /// <summary>관련 사건 중 강한 기억을 추린 후 판단기에 필요한 과거→현재 순서로 반환한다.</summary>
-    public IReadOnlyList<Experience> Recall(string? subjectId = null, string? kind = null, int limit = 8)
+    public IReadOnlyList<Experience> Recall(string? subjectId = null, string? kind = null, int limit = 8,
+        PerceptionType? perception = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(limit);
         return History.Where(x => x.ResolvedBy is null
+                && (perception is null || x.Event.Perception == perception)
                 && (subjectId is null || x.Event.SubjectId == subjectId)
                 && (kind is null || x.Event.Kind == kind))
             .OrderByDescending(x => x.Strength(Tick))
@@ -105,6 +130,14 @@ public sealed class MemoryJournal
         ArgumentOutOfRangeException.ThrowIfNegative(e.Tick);
         ArgumentException.ThrowIfNullOrWhiteSpace(e.SubjectId);
         ArgumentException.ThrowIfNullOrWhiteSpace(e.Kind);
+        if (e.SourceEventId is long id && (id <= 0 || id >= e.Id))
+            throw new ArgumentException("An event can only refer to an earlier event.");
+        if (e.TargetId != null) ArgumentException.ThrowIfNullOrWhiteSpace(e.TargetId);
+        if (e.ObserverId != null) ArgumentException.ThrowIfNullOrWhiteSpace(e.ObserverId);
+        if (e.LocationId != null) ArgumentException.ThrowIfNullOrWhiteSpace(e.LocationId);
+        if (!Enum.IsDefined(e.Perception)
+            || e.ObserverId != null && e.TargetId != null && (e.ObserverId == e.TargetId) != (e.Perception == PerceptionType.Direct))
+            throw new ArgumentException("Inconsistent observer and target.");
         if (e.Importance is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(e.Importance));
         if (e.Lifetime is <= 0 || e.Pinned && e.Lifetime.HasValue)
             throw new ArgumentException("Use a positive lifetime or pin the event without expiry.");

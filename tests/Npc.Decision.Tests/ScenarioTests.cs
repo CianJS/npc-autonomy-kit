@@ -30,6 +30,11 @@ public class ScenarioTests(ITestOutputHelper output)
 
     private static readonly Suite Data = ReadSuite();
 
+    // 0.1 배포본의 실제 출력과 후보별 상태, 점수, 사유, 사건 근거까지 대조한다.
+    private static readonly Dictionary<string, JsonElement> Original = JsonSerializer
+        .Deserialize<JsonElement[]>(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cases.v01.json")))!
+        .ToDictionary(row => row.GetProperty("id").GetString()!, row => row.GetProperty("actual"));
+
     public static IEnumerable<object[]> RpgIds =>
         Enumerable.Range(1, 11).Select(n => new object[] { $"R{n:00}" });
 
@@ -48,6 +53,7 @@ public class ScenarioTests(ITestOutputHelper output)
     public void SuiteMatchesTheTwentyOriginalIds()
     {
         Assert.Equal("0.1", Data.Version);
+        Assert.Equal(20, Original.Count);
         var ids = RpgIds.Concat(CafeIds).Select(x => (string)x[0]).Order(StringComparer.Ordinal);
         Assert.Equal(ids, Data.Cases.Select(c => c.Id).Order(StringComparer.Ordinal));
     }
@@ -87,6 +93,8 @@ public class ScenarioTests(ITestOutputHelper output)
         var recorded = JsonSerializer.Serialize(normal, options);
         Assert.Equal(recorded, JsonSerializer.Serialize(reversed, options));
         output.WriteLine($"{id} {recorded}");
+        Assert.True(JsonElement.DeepEquals(Original[id], JsonSerializer.Deserialize<JsonElement>(recorded)),
+            $"{id} differs from v0.1. Expected {Original[id]}, got {recorded}.");
         Assert.Equal(before, JsonSerializer.Serialize(input));
         Assert.Equal(input.NpcId, normal.NpcId);
         Assert.Equal(input.Revision, normal.Revision);
