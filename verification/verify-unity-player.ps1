@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Unity,
-    [Parameter(Mandatory)][ValidateRange(1,65535)][int]$Port
+    [Parameter(Mandatory)][ValidateRange(1,65535)][int]$Port,
+    [switch]$Conversation
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot -Parent
@@ -21,9 +22,9 @@ foreach ($package in $packages.Values) {
     Copy-Item -LiteralPath "$kit/artifacts/$package" -Destination "$project/Packages" -Recurse
 }
 Copy-Item -LiteralPath "$PSScriptRoot/UnityPlayer/BuildProbe.cs" -Destination "$project/Assets/Editor"
-Copy-Item -LiteralPath "$PSScriptRoot/EngineProbe.cs","$PSScriptRoot/PortSave.cs","$PSScriptRoot/UnityPlayer/PlayerProbe.cs",
+Copy-Item -LiteralPath "$PSScriptRoot/EngineProbe.cs","$PSScriptRoot/PortSave.cs","$PSScriptRoot/PortScenarios.cs","$PSScriptRoot/UnityPlayer/PlayerProbe.cs",
     "$PSScriptRoot/EngineDialogueProbe.cs","$kit/samples/Dialogue/DialogueExamples.cs" -Destination "$project/Assets"
-foreach ($genre in 'Rpg','Cafe','Strategy','Survival','Life','Sports') {
+foreach ($genre in 'Rpg','Cafe','Strategy','Survival','Life','Sports','Rhythm') {
     Copy-Item -LiteralPath "$kit/samples/Ports/$genre/Program.cs" -Destination "$project/Assets/$($genre)Port.cs"
 }
 $process = Start-Process -FilePath $Unity -WindowStyle Hidden -PassThru -Wait -ArgumentList @(
@@ -41,12 +42,16 @@ foreach ($dll in $packages.Keys) {
     }
     Write-Output "$dll $hash"
 }
-$player = Start-Process -FilePath "$build/NpcPortCheck.exe" -WorkingDirectory $build -WindowStyle Hidden -PassThru -ArgumentList @(
+$flags = @(
     '-batchmode','-nographics','-modelPort',$Port,'-logFile',('"' + $log + '"'))
+if ($Conversation) { $flags += '-conversation' }
+$player = Start-Process -FilePath "$build/NpcPortCheck.exe" -WorkingDirectory $build -WindowStyle Hidden -PassThru -ArgumentList $flags
 if (!$player.WaitForExit(90000)) { $player.Kill(); throw 'Temporary player did not exit' }
 $messages = @(Select-String -LiteralPath $log -Pattern '^UNITY_(PLAYER|SAVE)_|^DIALOGUE_ENGINE_PASS' | ForEach-Object { $_.Line })
 $messages
 if ($player.ExitCode -ne 0 -or !($messages -match '^UNITY_PLAYER_PASS ') -or
-    !($messages -match '^DIALOGUE_ENGINE_PASS ') -or @($messages -match '^UNITY_SAVE_PASS .* rejected=12$').Count -ne 2) {
+    !($messages -match '^UNITY_PLAYER_GENRES .* Rhythm ') -or
+    ($Conversation -and !($messages -match '^DIALOGUE_ENGINE_PASS .*generated=1')) -or
+    !($messages -match '^DIALOGUE_ENGINE_PASS ') -or @($messages -match '^UNITY_SAVE_PASS .* normal=2 rejected=16$').Count -ne 2) {
     throw "Player verification failed. See $log"
 }

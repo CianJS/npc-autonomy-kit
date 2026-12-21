@@ -6,6 +6,15 @@ using Npc.Execution;
 
 public static class SurvivalPort
 {
+    public static Opportunity[] Duties(int pressure) => new Opportunity[]
+    {
+        new("repair-tent", "shelter", new Goal("shelter", 0), _ => Evaluation.Allow(45, "worn shelter"),
+            new Npc.Execution.ActionPolicy(Duration: 3), ExperienceKey: "repair-tent"),
+        new("filter-water", "pump", new Goal("water", 10), _ => pressure >= 51
+            ? Evaluation.Allow(pressure, "low water") : Evaluation.Block("water available"),
+            new Npc.Execution.ActionPolicy(Duration: 1), ExperienceKey: "filter-water")
+    };
+
     public static void Main()
     {
         var scout = new ActionRunner("forager");

@@ -7,10 +7,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot -Parent
+if (!$Offline) { $Directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory) }
 Push-Location -LiteralPath $kit
 try {
+    $version = (Get-Content -LiteralPath 'src/Npc.Autonomy/Unity/package.json' -Raw | ConvertFrom-Json).version
     foreach ($package in 'Autonomy','LocalLlm') {
-        if (!(Test-Path -LiteralPath "artifacts/packages/CianJS.Npc.$package.0.5.0.nupkg")) {
+        if (!(Test-Path -LiteralPath "artifacts/packages/CianJS.Npc.$package.$version.nupkg")) {
             dotnet pack "src/Npc.$package" -c Release -warnaserror -v:q
             if ($LASTEXITCODE) { throw "Cannot pack Npc.$package" }
         }

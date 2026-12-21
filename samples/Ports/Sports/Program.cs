@@ -5,6 +5,15 @@ using Npc.Execution;
 
 public static class SportsPort
 {
+    public static Opportunity[] Duties(int pressure) => new Opportunity[]
+    {
+        new("mark", "lane:3", new Goal("shape", 0), _ => Evaluation.Allow(62, "cover lane"),
+            new Npc.Execution.ActionPolicy(Duration: 3), ExperienceKey: "mark"),
+        new("intercept", "pass:1", new Goal("possess", 10), _ => pressure >= 78
+            ? Evaluation.Allow(pressure, "loose pass") : Evaluation.Block("ball safe"),
+            new Npc.Execution.ActionPolicy(Duration: 1), ExperienceKey: "intercept")
+    };
+
     public static void Main()
     {
         var team = new WorkBoard();

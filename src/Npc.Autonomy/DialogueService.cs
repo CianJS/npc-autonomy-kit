@@ -3,7 +3,7 @@ namespace Npc.Autonomy;
 public enum DialogueSource { Model, Cache, Disabled, Busy, Timeout, Invalid, Unavailable }
 public sealed record DialogueResult(string Text, DialogueSource Source);
 
-/// <summary>한 세계의 NPC가 공유한다. 여분 요청은 기다리지 않고 게임이 제공한 기본 대사를 사용한다.</summary>
+/// <summary>한 세계의 NPC가 공유한다. 혼잡할 때 기존 표현은 대체하고 생성 대화는 건너뛴다.</summary>
 public sealed class DialogueService
 {
     private readonly IDialogueModel? _model;
@@ -27,22 +27,34 @@ public sealed class DialogueService
     {
         ArgumentNullException.ThrowIfNull(prompt);
         ArgumentException.ThrowIfNullOrWhiteSpace(fallback);
+        return await ProduceAsync(prompt, fallback, _timeout, cancellationToken).ConfigureAwait(false);
+    }
+
+    // 생성 대화에는 미리 작성한 대사를 요구하지 않는다. 실패한 턴은 표시 단계에서 버린다.
+    internal Task<DialogueResult> SpeakAsync(DialoguePrompt prompt, int timeout, CancellationToken token) =>
+        ProduceAsync(prompt, string.Empty, timeout, token);
+
+    private async Task<DialogueResult> ProduceAsync(DialoguePrompt prompt, string fallback, int timeout,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         if (_model == null) return new(fallback, DialogueSource.Disabled);
 
         // 프롬프트에는 제어 문자가 없어 장면·말투·후보 경계가 서로 섞이지 않는다.
-        var key = _capacity == 0 ? "" : prompt.Scene + "\0" + prompt.Voice + "\0" + string.Join("\0", prompt.Choices);
+        var cache = _capacity > 0 && prompt.Messages == null;
+        var key = !cache ? "" : prompt.Scene + "\0" + prompt.Voice + "\0" + string.Join("\0", prompt.Choices);
         lock (_cache)
         {
-            if (_cache.TryGetValue(key, out var hit)) return new(hit, DialogueSource.Cache);
+            if (cache && _cache.TryGetValue(key, out var hit)) return new(hit, DialogueSource.Cache);
             if (_busy) return new(fallback, DialogueSource.Busy);
             _busy = true;
         }
 
         var timer = System.Diagnostics.Stopwatch.StartNew();
-        var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var expired = Task.Delay(Timeout.Infinite, stop.Token);
-        stop.CancelAfter(_timeout);
+        // 모델 토큰은 기한·호출자 토큰과 분리한다. 타이머와 게임 스레드의 취소가 모델의 느린 취소 콜백을 실행하지 않는다.
+        var stop = new CancellationTokenSource();
+        var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
         var pending = Task.Run(async () =>
         {
             try
@@ -59,12 +71,14 @@ public sealed class DialogueService
         });
         try
         {
-            await Task.WhenAny(expired, pending).ConfigureAwait(false);
+            // 성공하면 기한 타이머와 대기 등록을 바로 제거한다.
+            using (deadline)
+                await Task.WhenAny(pending, Task.Delay(Timeout.Infinite, deadline.Token)).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (stop.IsCancellationRequested || timer.ElapsedMilliseconds >= _timeout)
+            if (!pending.IsCompleted || timer.ElapsedMilliseconds >= timeout)
                 return new(fallback, DialogueSource.Timeout);
             var result = await pending.ConfigureAwait(false);
-            if (_capacity > 0 && result.Source == DialogueSource.Model)
+            if (cache && result.Source == DialogueSource.Model)
             {
                 lock (_cache)
                 {
@@ -77,16 +91,24 @@ public sealed class DialogueService
         }
         finally
         {
-            // 취소를 무시하는 모델도 이전 작업이 끝날 때까지 슬롯 하나만 쓸 수 있다.
-            if (pending.IsCompleted) Release(stop);
-            else _ = pending.ContinueWith(_ => Release(stop), CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            _ = ReleaseAsync(pending, stop);
         }
     }
 
-    private void Release(CancellationTokenSource stop)
+    private async Task ReleaseAsync(Task pending, CancellationTokenSource stop)
     {
-        stop.Dispose();
-        lock (_cache) _busy = false;
+        // 취소를 무시하거나 응답을 끝까지 받는 모델도 이전 작업과 취소 콜백이 끝날 때까지 슬롯 하나만 쓸 수 있다.
+        try
+        {
+            // 모델의 취소 콜백은 Cancel을 부른 스레드에서 돈다. 게임 스레드를 막지 않도록 스레드 풀에서 취소한다.
+            if (!pending.IsCompleted) await Task.Run(() => stop.Cancel()).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        finally
+        {
+            await Task.WhenAny(pending).ConfigureAwait(false);
+            stop.Dispose();
+            lock (_cache) _busy = false;
+        }
     }
 }

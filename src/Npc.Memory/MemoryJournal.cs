@@ -1,36 +1,60 @@
-#if !NETSTANDARD2_1
+#if NETSTANDARD2_1
+using System.Runtime.Serialization;
+#else
 using System.Text.Json.Serialization;
 #endif
 
 namespace Npc.Memory;
 
 /// <summary>한 NPC의 불변 기록. 적용한 마지막 순번은 기억이 사라진 뒤에도 유지한다.</summary>
+#if NETSTANDARD2_1
+// Newtonsoft.Json은 빠진 생성자 인수를 0으로 채우므로 필수 필드를 DataMember로 알린다.
+[DataContract]
+#endif
 public sealed class MemoryJournal
 {
+#if NETSTANDARD2_1
+    [DataMember(IsRequired = true)]
     public int Capacity { get; }
+    [DataMember]
+    public long LastId { get; }
+    [DataMember]
+    public long Tick { get; }
+    [DataMember]
+    public IReadOnlyList<Entry> History { get; }
+#else
+    // 저장본에서 빠진 용량을 0으로 읽지 않는다. 값은 생성자 인수로 받는다.
+    [JsonInclude, JsonRequired]
+    public int Capacity { get; private init; }
     public long LastId { get; }
     public long Tick { get; }
     public IReadOnlyList<Entry> History { get; }
+#endif
 
 #if NETSTANDARD2_1
     internal bool MissingHistory { get; }
+    internal bool MissingCapacity { get; }
 
-    public MemoryJournal(int capacity = 64, long lastId = 0, long tick = 0, IReadOnlyList<Entry>? history = null)
+    // 범위 밖 기본 인수로 생략을 구분한다. 새 객체는 64를 쓰고, 저장본의 누락은 복원 검증에서 거부한다.
+    public MemoryJournal(int capacity = int.MinValue, long lastId = 0, long tick = 0, IReadOnlyList<Entry>? history = null)
     {
         MissingHistory = history == null;
+        MissingCapacity = capacity == int.MinValue;
         history ??= Array.Empty<Entry>();
+        int limit = MissingCapacity ? 64 : capacity;
 #else
     public MemoryJournal(int capacity = 64) : this(capacity, 0, 0, []) { }
 
     [JsonConstructor]
     public MemoryJournal(int capacity, long lastId, long tick, IReadOnlyList<Entry> history)
     {
+        int limit = capacity;
 #endif
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         ArgumentOutOfRangeException.ThrowIfNegative(lastId);
         ArgumentOutOfRangeException.ThrowIfNegative(tick);
         ArgumentNullException.ThrowIfNull(history);
-        if (history.Count > capacity) throw new ArgumentException("History exceeds capacity.");
+        if (history.Count > limit) throw new ArgumentException("History exceeds capacity.");
         long previousId = 0, previousTick = 0;
         foreach (var entry in history)
         {
@@ -43,7 +67,7 @@ public sealed class MemoryJournal
             (previousId, previousTick) = (e.Id, e.Tick);
         }
         ValidateLinks(history, tick);
-        Capacity = capacity;
+        Capacity = limit;
         LastId = lastId;
         Tick = tick;
         History = Array.AsReadOnly(history.ToArray());

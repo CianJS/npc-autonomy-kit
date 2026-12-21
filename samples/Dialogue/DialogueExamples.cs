@@ -85,5 +85,8 @@ public static class DialogueExamples
         yield return new DialogueExample("Sports", "back", "covered-lane", "pride", "내가 비운 자리를 네가 막아 줬잖아.",
             new DialoguePrompt("네 빈자리는 내가 막았어.", "활기찬 반말",
                 "최고였어!", "멋졌어!"));
+        yield return new DialogueExample("Rhythm", "partner", "kept-beat", "relief", "내가 박자를 놓쳤을 때 네가 잡아 줬지.",
+            new DialoguePrompt("네 박자에 맞춰 쳤어.", "밝은 반말",
+                "덕분에 살았어!", "고마워!"));
     }
 }

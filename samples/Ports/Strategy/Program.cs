@@ -6,6 +6,15 @@ using Npc.Execution;
 
 public static class StrategyPort
 {
+    public static Opportunity[] Duties(int pressure) => new Opportunity[]
+    {
+        new("resupply", "warehouse", new Goal("stock", 0), _ => Evaluation.Allow(50, "supply"),
+            new Npc.Execution.ActionPolicy(Duration: 3), ExperienceKey: "resupply"),
+        new("reroute", "bridge:4", new Goal("traffic", 10), _ => pressure >= 72
+            ? Evaluation.Allow(pressure, "blocked bridge") : Evaluation.Block("clear route"),
+            new Npc.Execution.ActionPolicy(Duration: 1), ExperienceKey: "reroute")
+    };
+
     public static void Main()
     {
         // Turn-based defense: two squads must split one threatened tower and one supply run.

@@ -4,6 +4,7 @@ using Npc.Autonomy;
 using Npc.Decision;
 using Npc.Execution;
 using Npc.Memory;
+using Npc.Relationship;
 using Xunit;
 
 namespace Tests;
@@ -26,6 +27,8 @@ public sealed class IntegrityTests
     [InlineData("Journal", "History")]
     [InlineData("Trust", "Links")]
     [InlineData("Emotions", "Active")]
+    [InlineData("Trust", "Initial")]
+    [InlineData("Journal", "Capacity")]
     public void MissingAndNullStateCannotSilentlyEraseData(string part, string field)
     {
         using var a = Working();
@@ -50,6 +53,70 @@ public sealed class IntegrityTests
         Assert.Empty(valid.Journal.History);
         Assert.Empty(valid.Trust.Links);
         Assert.Empty(valid.Emotions.Active);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(50)]
+    public void SavedInitialTrustIsKeptExactly(int initial)
+    {
+        using var a = Working();
+        var data = a.Capture("game");
+        data = data with { Trust = new TrustMap(initial, data.Trust.Links) };
+        var board = new WorkBoard();
+        using var restored = NpcAgent.Restore("game", "worker",
+            JsonSerializer.Deserialize<AgentSnapshot>(JsonSerializer.Serialize(data))!, board);
+        Assert.Equal(initial, restored.Trust.Get("stranger"));
+        Assert.Equal(70, restored.Trust.Get("friend"));
+        Assert.Equal("worker", board.OwnerOf("door"));
+    }
+
+    [Theory]
+    [InlineData("Trust")]
+    [InlineData("Emotions")]
+    public void TrustAndFeelingMustBelongToTheSubjectOfTheirEvent(string part)
+    {
+        using var a = Working();
+        var copy = JsonSerializer.SerializeToNode(a.Capture("game"))!;
+        if (part == "Trust")
+        {
+            var links = copy["Trust"]!["Links"]!.AsObject();
+            var friend = links["friend"]!;
+            Assert.True(links.Remove("friend"));
+            links["visitor"] = friend;
+        }
+        else copy["Emotions"]!["Active"]![0]!["SubjectId"] = "visitor";
+        var board = new WorkBoard();
+        Assert.Throws<InvalidDataException>(() =>
+            NpcAgent.Restore("game", "worker", copy.Deserialize<AgentSnapshot>()!, board));
+        Assert.Null(board.OwnerOf("door"));
+    }
+
+    [Fact]
+    public void TrustAndFeelingSurviveWhenTheirEventExpiredNormally()
+    {
+        using var a = new NpcAgent("worker");
+        a.Observe(new(1, 0, "friend", "helped", 60, Lifetime: 2), 20, new("thanks", 30, 1));
+        a.AdvanceTo(5);
+        Assert.Empty(a.Journal.History);
+        var text = JsonSerializer.Serialize(a.Capture("game"));
+        using var restored = NpcAgent.Restore("game", "worker", JsonSerializer.Deserialize<AgentSnapshot>(text)!);
+        Assert.Equal(70, restored.Trust.Get("friend"));
+        Assert.Equal(25, restored.Emotions.Get("friend", "thanks"));
+    }
+
+    [Fact]
+    public void LongTermMemoryCannotContradictAKeptResolution()
+    {
+        using var a = new NpcAgent("worker");
+        a.Observe(new(1, 0, "friend", "insult", 60));
+        a.Observe(new(2, 1, "friend", "apology", 50, Lifetime: 2), resolves: 1);
+        a.AdvanceTo(5);
+        var data = a.Capture("game");
+        Assert.Equal(2, data.Journal.History.Single().Resolution!.Id);
+        var fake = new Experience(2, 1, "friend", "gift", 50, ObserverId: "worker");
+        var bad = data with { Recollections = new Dictionary<string, Recollection> { ["gift"] = new(fake, 1) } };
+        Assert.Throws<InvalidDataException>(() => NpcAgent.Restore("game", "worker", bad));
     }
 
     [Theory]

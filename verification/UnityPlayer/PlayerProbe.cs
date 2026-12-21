@@ -28,7 +28,7 @@ public static class PlayerProbe
             var args = Environment.GetCommandLineArgs();
             var index = Array.IndexOf(args, "-modelPort");
             if (index < 0) throw new ArgumentException("Missing port");
-            Debug.Log(await EngineDialogueProbe.Run(int.Parse(args[index + 1])));
+            Debug.Log(await EngineDialogueProbe.Run(int.Parse(args[index + 1]), Array.IndexOf(args, "-conversation") >= 0));
             Debug.Log("UNITY_PLAYER_PASS " + Application.unityVersion + " " + Application.platform);
             Application.Quit(0);
         }
@@ -50,12 +50,19 @@ public static class PlayerProbe
         }
         var ok = new WorkBoard();
         using var npc = Load(saved, ok);
-        if (npc.Journal.History.Count != 2 || npc.Trust.Get("ally") != 70 || npc.Emotions.Get("ally", "thanks") != 30 ||
+        if (npc.Journal.History.Count != 2 || npc.Journal.Capacity != 64 || npc.Trust.Initial != 50 ||
+            npc.Trust.Get("ally") != 70 || npc.Emotions.Get("ally", "thanks") != 30 ||
             npc.Recollections["aid"].MentionedAt != 0 || npc.LastSpokeAt != 0 || ok.OwnerOf("gate") != npc.Id)
             throw new Exception("Lost state on restore.");
 
+        var zero = JObject.Parse(saved);
+        zero["Trust"]["Initial"] = 0;
+        using var distrustful = Load(zero.ToString(Formatting.None), new WorkBoard());
+        if (distrustful.Trust.Get("stranger") != 0) throw new Exception("Zero trust changed on restore.");
+
         int rejected = 0;
-        foreach (var field in new[] { "Journal.History", "Trust.Links", "Emotions.Active", "Recollections", "Preferences", "LastSpokeAt" })
+        foreach (var field in new[] { "Journal.History", "Trust.Links", "Emotions.Active", "Recollections", "Preferences",
+                                      "LastSpokeAt", "Journal.Capacity", "Trust.Initial" })
         foreach (bool remove in new[] { true, false })
         {
             var data = JObject.Parse(saved);
@@ -68,12 +75,18 @@ public static class PlayerProbe
                 using var bad = Load(data.ToString(Formatting.None), board);
                 throw new Exception("Corrupt save accepted: " + field);
             }
-            catch (InvalidDataException)
+            catch (Exception error) when (error is InvalidDataException ||
+                field == "Journal.Capacity" && error is ArgumentOutOfRangeException ||
+                // Unity's Newtonsoft reader can invoke the same rejecting constructor via reflection.
+                newtonsoft && field == "Journal.Capacity" &&
+                error is System.Reflection.TargetInvocationException { InnerException: ArgumentOutOfRangeException } ||
+                (field == "Journal.Capacity" || field == "Trust.Initial") &&
+                (error is JsonException || error is System.Text.Json.JsonException))
             {
                 if (board.OwnerOf("gate") != null) throw new Exception("Corrupt save reserved a target");
                 rejected++;
             }
         }
-        Debug.Log($"UNITY_SAVE_PASS serializer={(newtonsoft ? "Newtonsoft" : "System.Text.Json")} normal=1 rejected={rejected}");
+        Debug.Log($"UNITY_SAVE_PASS serializer={(newtonsoft ? "Newtonsoft" : "System.Text.Json")} normal=2 rejected={rejected}");
     }
 }

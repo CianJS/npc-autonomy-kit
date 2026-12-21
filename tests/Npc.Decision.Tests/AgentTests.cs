@@ -256,6 +256,193 @@ public sealed class AgentTests
         Assert.Null(npc.Execution.Current);
     }
 
+    // 게임은 손님 대기 수만 사실로 주고 두 일을 매번 후보로 준다.
+    private static Opportunity[] Shift(Func<int> queue) =>
+    [
+        new("clean", "bowls", new Goal("tidy", 0), _ => Evaluation.Allow(40, "dirty"), new ActionPolicy(Duration: 4)),
+        new("greet", "guest:1", new Goal("welcome", 0), _ => queue() > 0
+            ? Evaluation.Allow(30 + queue(), "waiting") : Evaluation.Block("no guest"), new ActionPolicy(Duration: 1))
+    ];
+
+    [Fact]
+    public void PursueKeepsWorkOnSmallChangesInterruptsForUrgencyAndResumesRemainingTime()
+    {
+        var board = new WorkBoard();
+        using var rose = new NpcAgent("rose", board: board);
+        int queue = 0;
+        var duties = Shift(() => queue);
+        Assert.Equal(PursuitStep.Started, rose.Pursue(duties, _ => true).Step);
+        var cleaning = rose.CurrentToken;
+        rose.AdvanceTo(2);
+        queue = 15;
+        var version = rose.Execution.Version;
+        var calm = rose.Pursue(duties, _ => true);
+        Assert.Equal(PursuitStep.Kept, calm.Step);
+        Assert.Equal(version, rose.Execution.Version);
+        Assert.Null(rose.Execution.Pending);
+        Assert.False(rose.TryStart(calm.Plan!, _ => true));
+        Assert.Equal(45, calm.Plan!.Decision.Trace.Single(t => t.Id == "greet").Evaluation.Score);
+        Assert.Equal(cleaning, rose.CurrentToken);
+        Assert.Equal("rose", board.OwnerOf("bowls"));
+
+        queue = 40;
+        Assert.Equal(PursuitStep.Interrupted, rose.Pursue(duties, _ => true).Step);
+        Assert.Equal("greet", rose.Execution.Current!.ActionId);
+        Assert.Equal(2, rose.Execution.Suspended!.Remaining);
+        Assert.Null(board.OwnerOf("bowls"));
+        Assert.Equal("rose", board.OwnerOf("guest:1"));
+        Assert.False(rose.TryComplete(cleaning, _ => true));
+        Assert.Empty(rose.Execution.Cooldowns);
+
+        rose.AdvanceTo(3);
+        Assert.True(rose.TryComplete(rose.CurrentToken, _ => true));
+        queue = 0;
+        Assert.Equal(PursuitStep.Resumed, rose.Pursue(duties, _ => true).Step);
+        Assert.Equal(("clean", 2L), (rose.Execution.Current!.ActionId, rose.Execution.Current.Remaining));
+        Assert.Equal("rose", board.OwnerOf("bowls"));
+        rose.AdvanceTo(5);
+        Assert.True(rose.TryComplete(rose.CurrentToken, _ => true));
+        Assert.Equal(PursuitStep.Idle, rose.Pursue(duties, _ => true).Step);
+    }
+
+    [Fact]
+    public void PursueLeavesRequestsConsentAndUnlistedWorkUntouched()
+    {
+        int queue = 90;
+        var duties = Shift(() => queue);
+        using var pending = new NpcAgent("p");
+        var command = pending.Decide(duties, request: "clean", requester: "player");
+        Assert.Equal(PursuitStep.Busy, pending.Pursue(duties, _ => true).Step);
+        Assert.True(pending.TryStart(command, _ => true));
+        Assert.Equal(("clean", CommandResult.Accepted),
+            (pending.Execution.Current!.ActionId, pending.Execution.Current.Command));
+
+        using var ordered = new NpcAgent("a");
+        Assert.Throws<ArgumentOutOfRangeException>(() => ordered.Pursue(duties, _ => true, margin: 0));
+        Assert.True(ordered.TryStart(ordered.Decide(duties, request: "clean", requester: "player"), _ => true));
+        var token = ordered.CurrentToken;
+        Assert.Equal(PursuitStep.Busy, ordered.Pursue(duties, _ => true).Step);
+        Assert.Equal(token, ordered.CurrentToken);
+        Assert.Equal(CommandResult.Accepted, ordered.Execution.Current!.Command);
+
+        using var asking = new NpcAgent("b");
+        Assert.Equal(PursuitStep.Started,
+            asking.Pursue([duties[1] with { Policy = new ActionPolicy(NeedsConsent: true) }], _ => true).Step);
+        var consent = asking.CurrentToken;
+        Assert.Equal(PursuitStep.Busy, asking.Pursue(duties, _ => true).Step);
+        Assert.True(asking.TryApprove(consent, _ => true));
+
+        using var own = new NpcAgent("c");
+        Assert.True(own.TryStart(own.Decide([duties[0]]), _ => true));
+        var mine = own.CurrentToken;
+        Assert.Equal(PursuitStep.Busy, own.Pursue([duties[1]], _ => true).Step);
+        Assert.Equal(mine, own.CurrentToken);
+    }
+
+    [Fact]
+    public void PursueChoosesAnotherJobWhenTargetIsTakenGoneOrRejected()
+    {
+        int queue = 40;
+        var duties = Shift(() => queue);
+        var board = new WorkBoard();
+        using var taken = new NpcAgent("a", board: board);
+        using (board.TryReserve("guest:1", "player"))
+            Assert.Equal("clean", taken.Pursue(duties, _ => true).Plan!.Selected!.Id);
+        Assert.Equal("clean", taken.Execution.Current!.ActionId);
+
+        using var refused = new NpcAgent("b");
+        Assert.Equal(PursuitStep.Started, refused.Pursue(duties, job => job.ActionId != "greet").Step);
+        Assert.Equal("clean", refused.Execution.Current!.ActionId);
+
+        using var left = new NpcAgent("c");
+        Assert.Equal(PursuitStep.Started, left.Pursue(duties, _ => true).Step);
+        Assert.Equal("greet", left.Execution.Current!.ActionId);
+        queue = 0;
+        Assert.Equal(PursuitStep.Started, left.Pursue(duties, _ => true).Step);
+        Assert.Equal("clean", left.Execution.Current!.ActionId);
+        Assert.Equal(("greet", EndStatus.Cancelled, "no guest"),
+            (left.Execution.Last!.ActionId, left.Execution.Last.Status, left.Execution.Last.Reason));
+
+        var shared = new WorkBoard();
+        using var waiting = new NpcAgent("d", board: shared);
+        Assert.Equal(PursuitStep.Started, waiting.Pursue(duties, _ => true).Step);
+        queue = 40;
+        Assert.Equal(PursuitStep.Interrupted, waiting.Pursue(duties, _ => true).Step);
+        using var player = shared.TryReserve("bowls", "player");
+        waiting.AdvanceTo(1);
+        Assert.True(waiting.TryComplete(waiting.CurrentToken, _ => true));
+        queue = 0;
+        Assert.Equal(PursuitStep.Idle, waiting.Pursue(duties, _ => true).Step);
+        Assert.Null(waiting.Execution.Suspended);
+        Assert.Equal(("clean", "reserved"), (waiting.Execution.Last!.ActionId, waiting.Execution.Last.Reason));
+        Assert.Equal("player", shared.OwnerOf("bowls"));
+    }
+
+    [Fact]
+    public void PursueDropsUnlistedWorkThatValidRejectsInEitherSlot()
+    {
+        int queue = 0;
+        var duties = Shift(() => queue);
+        var board = new WorkBoard();
+        using var moved = new NpcAgent("a", board: board);
+        Assert.Equal(PursuitStep.Started, moved.Pursue(duties, _ => true).Step);
+        queue = 40;
+        Assert.Equal(PursuitStep.Started, moved.Pursue([duties[1]], job => job.TargetId != "bowls").Step);
+        Assert.Equal("greet", moved.Execution.Current!.ActionId);
+        Assert.Null(board.OwnerOf("bowls"));
+        Assert.Equal(("clean", EndStatus.Cancelled, "invalid"),
+            (moved.Execution.Last!.ActionId, moved.Execution.Last.Status, moved.Execution.Last.Reason));
+
+        // 중단된 일이 사라져도 현재 일을 막지 않는다.
+        queue = 0;
+        using var paused = new NpcAgent("b");
+        Assert.Equal(PursuitStep.Started, paused.Pursue(duties, _ => true).Step);
+        queue = 40;
+        Assert.Equal(PursuitStep.Interrupted, paused.Pursue(duties, _ => true).Step);
+        var greeting = paused.CurrentToken;
+        Assert.Equal(PursuitStep.Kept, paused.Pursue([duties[1]], job => job.ActionId != "clean").Step);
+        Assert.Null(paused.Execution.Suspended);
+        Assert.Equal(greeting, paused.CurrentToken);
+        Assert.Equal(("clean", "invalid"), (paused.Execution.Last!.ActionId, paused.Execution.Last.Reason));
+    }
+
+    [Fact]
+    public void PursueResumesTheSameWayAfterSaveAndRestore()
+    {
+        static Activity Run(bool save)
+        {
+            var board = new WorkBoard();
+            int queue = 0;
+            var duties = Shift(() => queue);
+            var npc = new NpcAgent("rose", board: board);
+            Assert.Equal(PursuitStep.Started, npc.Pursue(duties, _ => true).Step);
+            npc.AdvanceTo(1);
+            queue = 50;
+            Assert.Equal(PursuitStep.Interrupted, npc.Pursue(duties, _ => true).Step);
+            if (save)
+            {
+                var json = System.Text.Json.JsonSerializer.Serialize(npc.Capture("inn"));
+                npc.Dispose();
+                board = new WorkBoard();
+                npc = NpcAgent.Restore("inn", "rose",
+                    System.Text.Json.JsonSerializer.Deserialize<AgentSnapshot>(json)!, board);
+            }
+            using (npc)
+            {
+                Assert.Equal(PursuitStep.Kept, npc.Pursue(duties, _ => true).Step);
+                npc.AdvanceTo(2);
+                Assert.True(npc.TryComplete(npc.CurrentToken, _ => true));
+                queue = 0;
+                Assert.Equal(PursuitStep.Resumed, npc.Pursue(duties, _ => true).Step);
+                Assert.Equal("rose", board.OwnerOf("bowls"));
+                return npc.Execution.Current!;
+            }
+        }
+        var restored = Run(true);
+        Assert.Equal(Run(false), restored);
+        Assert.Equal(3, restored.Remaining);
+    }
+
     [Fact]
     public void BadGoalOrDuplicateOptionFailsBeforeGameRulesRun()
     {

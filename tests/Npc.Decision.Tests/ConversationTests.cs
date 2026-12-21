@@ -116,6 +116,74 @@ public sealed class ConversationTests
         Assert.NotNull(Start(a));
     }
 
+    private static Opportunity Thank(NpcAgent a) => new("thank", null, new("gratitude", 0), _ =>
+        a.LastSpokeAt == null && a.Recollections["gift"].MentionedAt == null
+            ? Evaluation.Allow(10, "gift") : Evaluation.Block("thanked"));
+
+    [Fact]
+    public void AMentionInvalidatesPlansThatAssumedTheEventWasUnmentioned()
+    {
+        using var a = Friend();
+        var plan = a.Decide([Thank(a)]);
+        Assert.Equal("thank", plan.Selected?.Id);
+        Assert.True(a.TryPresentDialogue(Start(a), "friend", true, out _));
+        Assert.False(a.TryStart(plan, _ => true));
+        Assert.Null(a.Execution.Current);
+        Assert.Null(a.Decide([Thank(a)]).Selected);
+    }
+
+    [Fact]
+    public void APlayerOrderBlocksChatterAndSurvivesATurnThatWasWaiting()
+    {
+        using var a = Friend();
+        var serve = new Opportunity("serve", null, new("duty", 0), _ => Evaluation.Allow(10, "order"));
+        var turn = Start(a);
+        var order = a.Decide([serve], request: "serve", requester: "player");
+        Assert.Equal("serve", order.Selected?.Id);
+        Assert.False(a.TryPresentDialogue(turn, "friend", true, out _));
+        Assert.Null(a.Recollections["gift"].MentionedAt);
+        Assert.Null(a.LastSpokeAt);
+        Assert.Null(a.TryBeginDialogue("friend", true, [Topic], Offline));
+        Assert.True(a.TryStart(order, _ => true));
+        Assert.Equal("serve", a.Execution.Current?.ActionId);
+        Assert.True(a.TryComplete(a.CurrentToken, _ => true));
+        Assert.True(a.TryPresentDialogue(Start(a), "friend", true, out _));
+    }
+
+    [Fact]
+    public void FailedOrUnshownMentionsKeepThePlan()
+    {
+        using var a = Friend();
+        var plan = a.Decide([Thank(a)]);
+        Assert.False(a.TryMarkMentioned("gift", 99));
+        Assert.False(a.TryMarkMentioned("unknown", 1));
+        Assert.False(a.TryPresentDialogue(Start(a), "stranger", true, out _));
+        Assert.False(a.TryPresentDialogue(Start(a), "friend", false, out _));
+        Assert.Null(a.LastSpokeAt);
+        Assert.True(a.TryStart(plan, _ => true));
+    }
+
+    [Fact]
+    public void ChangedFactsListenersOrDepartureNeverShowAndAMentionIsNotComposedAgain()
+    {
+        int calls = 0;
+        var counted = Topic with { Compose = c => { calls++; return Topic.Compose(c); } };
+        using var a = Friend();
+        DialogueTurn Begin() => a.TryBeginDialogue("friend", true, [counted], Offline) ?? throw new Exception("Missing turn");
+        var stale = Begin();
+        a.Remember("gift", Gift with { Id = 2 });
+        Assert.False(a.TryPresentDialogue(stale, "friend", true, out _));
+        Assert.False(a.TryPresentDialogue(Begin(), "neighbor", true, out _));
+        Assert.False(a.TryPresentDialogue(Begin(), "friend", false, out _));
+        Assert.Null(a.Recollections["gift"].MentionedAt);
+        Assert.Null(a.LastSpokeAt);
+        Assert.True(a.TryPresentDialogue(Begin(), "friend", true, out var shown));
+        Assert.Equal("들꽃을 2번 받았어. 정말 고마워!", shown!.Text);
+        calls = 0;
+        Assert.Null(a.TryBeginDialogue("friend", true, [counted], Offline));
+        Assert.Equal(0, calls);
+    }
+
     private sealed class Delayed : IDialogueModel
     {
         public readonly TaskCompletionSource<string?> Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);

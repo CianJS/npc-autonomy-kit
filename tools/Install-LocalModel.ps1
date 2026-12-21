@@ -1,6 +1,8 @@
 # Windows x64. Only this opt-in setup step requires internet access.
-param([string]$Directory = "$env:LOCALAPPDATA/CianJS/NpcAutonomy/qwen3-0.6b-b13368")
+param([string]$Directory, [switch]$Conversation)
 $ErrorActionPreference = 'Stop'
+$spec = & "$PSScriptRoot/LocalModel.ps1" -Conversation:$Conversation
+if (!$Directory) { $Directory = "$env:LOCALAPPDATA/CianJS/NpcAutonomy/$($spec.Folder)" }
 $null = New-Item -ItemType Directory -Force -Path $Directory
 function Get-CheckedAsset([string]$Url, [string]$Name, [string]$Sha256) {
     $path = Join-Path $Directory $Name
@@ -24,5 +26,8 @@ $zip = Get-CheckedAsset 'https://github.com/ggml-org/llama.cpp/releases/download
 $cpu = Join-Path $Directory 'cpu'
 if (!(Test-Path -LiteralPath $cpu)) { Expand-Archive -LiteralPath $zip -DestinationPath $cpu }
 if (!(Test-Path -LiteralPath "$cpu/llama-server.exe")) { throw 'Incomplete llama.cpp installation. Choose an empty directory.' }
-$null = Get-CheckedAsset 'https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf' 'Qwen3-0.6B-Q8_0.gguf' '9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031'
+if ($Conversation) {
+    $null = Get-CheckedAsset 'https://huggingface.co/kakaocorp/kanana-1.5-2.1b-instruct-2505/raw/7df4bc35ccd610e451809d7106e1c3cf82bfd44c/LICENSE' 'Kanana-1.5-LICENSE.txt' 'd1ee81266b96305cdec883e60fad804aa1d04b4698dccb5942ca51816b10df57'
+}
+$null = Get-CheckedAsset "$($spec.Url)/$($spec.File)" $spec.File $spec.Sha
 Write-Output "Ready in $Directory"

@@ -100,7 +100,7 @@
       "CianJS.Npc.LocalLlm": {
         "type": "Project",
         "dependencies": {
-          "CianJS.Npc.Autonomy": "[0.5.0, )"
+          "CianJS.Npc.Autonomy": "[1.0.0, )"
         }
       },
       "npc.decision": {

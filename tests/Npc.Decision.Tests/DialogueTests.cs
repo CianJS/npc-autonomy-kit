@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Npc.Autonomy;
 using Xunit;
 
@@ -123,6 +124,65 @@ public sealed class DialogueTests
         Assert.Equal(DialogueSource.Model, (await FirstAvailable(service)).Source);
     }
 
+    [Fact]
+    public async Task SlowCancellationCallbacksDoNotDelayTheTimeoutOrPublishTheLateLine()
+    {
+        var cancelling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        int count = 0;
+        var model = new Model((_, token) =>
+        {
+            if (Interlocked.Increment(ref count) > 1) return Task.FromResult<string?>("안녕!");
+            // HttpClient처럼 취소 콜백 안에서 동기로 오래 정리하는 모델.
+            token.Register(() => { cancelling.TrySetResult(); release.Wait(TimeSpan.FromSeconds(5)); });
+            return gate.Task;
+        });
+        var service = new DialogueService(model, timeoutMilliseconds: 200);
+        Assert.Equal(new DialogueResult("기본", DialogueSource.Timeout),
+            await service.ReplyAsync(Prompt, "기본").WaitAsync(TimeSpan.FromSeconds(2)));
+        await cancelling.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        gate.SetResult("안녕!");
+        // 모델 작업은 끝났어도 취소 콜백이 끝나기 전에는 새 추론을 겹쳐 시작하지 않는다.
+        Assert.Equal(DialogueSource.Busy, (await service.ReplyAsync(Prompt, "기본")).Source);
+        release.Set();
+        Assert.Equal(new DialogueResult("안녕!", DialogueSource.Model), await FirstAvailable(service));
+        Assert.Equal(2, model.Calls);
+    }
+
+    [Fact]
+    public async Task CallerCancellationReachesTheModelWithoutBlockingTheCaller()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var model = new Model((_, token) =>
+        {
+            if (started.Task.IsCompleted) return Task.FromResult<string?>("안녕!");
+            var stopped = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            token.Register(() =>
+            {
+                cancelling.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(5));
+                stopped.TrySetCanceled(token);
+            });
+            started.TrySetResult();
+            return stopped.Task;
+        });
+        var service = new DialogueService(model, 5000);
+        using var cancel = new CancellationTokenSource();
+        var pending = service.ReplyAsync(Prompt, "기본", cancel.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var clock = Stopwatch.StartNew();
+        cancel.Cancel();
+        Assert.True(clock.ElapsedMilliseconds < 1000, $"The caller waited {clock.ElapsedMilliseconds}ms.");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        await cancelling.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(DialogueSource.Busy, (await service.ReplyAsync(Prompt, "기본")).Source);
+        release.Set();
+        Assert.Equal(DialogueSource.Model, (await FirstAvailable(service)).Source);
+    }
+
     private static async Task<DialogueResult> FirstAvailable(DialogueService service)
     {
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(3));
@@ -132,6 +192,21 @@ public sealed class DialogueTests
             if (reply.Source != DialogueSource.Busy) return reply;
             await Task.Delay(5, guard.Token);
         }
+    }
+
+    [Theory]
+    [InlineData('\u2028')]
+    [InlineData('\u2029')]
+    public async Task UnicodeLineAndParagraphSeparatorsAreNotSingleLine(char separator)
+    {
+        var broken = $"첫 줄{separator}다른 지시";
+        Assert.Throws<ArgumentException>(() => new DialoguePrompt(broken, "반말"));
+        Assert.Throws<ArgumentException>(() => new DialoguePrompt("장면", broken));
+        Assert.Throws<ArgumentException>(() => new DialoguePrompt("장면", "반말", broken));
+        var free = new DialoguePrompt("장면", "반말");
+        Assert.False(free.Accepts(broken));
+        var service = new DialogueService(new Model((_, _) => Task.FromResult<string?>(broken)));
+        Assert.Equal(new DialogueResult("기본", DialogueSource.Invalid), await service.ReplyAsync(free, "기본"));
     }
 
     [Fact]

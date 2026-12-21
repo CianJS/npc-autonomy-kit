@@ -71,6 +71,8 @@ cp src/Npc.Autonomy/bin/Release/net10.0/Npc.Autonomy.dll "$work/lib/"
 for project in samples/Rpg samples/Cafe tests/Npc.Decision.Tests; do
     copy_project "$project" "$work"
 done
+mkdir -p "$work/samples/Inn"
+cp samples/Inn/SharedShift.cs "$work/samples/Inn/"
 cp tests/Npc.Decision.Tests/{NPC-판단-검증사례,cases.v01,agent-v1}.json "$work/tests/Npc.Decision.Tests/"
 (
     cd "$work"

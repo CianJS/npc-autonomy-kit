@@ -1,0 +1,47 @@
+# 기여하기 · Contributing
+
+한국어와 영어로 이슈와 PR을 받습니다. 코드를 고치지 않아도 참여할 수 있습니다. 설치 중 막힌 단계, 저장 후 달라진 선택, 실제 게임에 연결할 때 부족한 정보도 좋은 출발점입니다.
+
+## 어떤 문제인가요?
+
+먼저 [기존 이슈](https://github.com/CianJS/npc-autonomy-kit/issues?q=is%3Aissue)를 찾아보세요. 같은 문제라면 재현 조건이 어떻게 다른지 댓글로 보태 주세요.
+
+- **[버그 신고](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml)**에는 가장 짧은 재현 순서와 기대 결과, 실제 결과를 적어 주세요. 예를 들어 “리듬 예제에서 첫 음을 90ms 늦게 연주한 직후 저장했습니다. 다음 마디의 파트가 이어서 플레이할 때와 불러올 때 서로 다릅니다”처럼 비교할 수 있게 적으면 좋습니다. 이 문장은 신고 방법을 보여 주기 위한 가상 사례입니다.
+- **[개선 제안](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml)**에는 게임 장면과 개선 여부를 확인할 수 있는 결과를 남겨 주세요. 새 장르라면 게임이 알고 있는 정보와 키트에 맡기고 싶은 판단을 구분해 주세요.
+- **대화 문제**라면 실제 인물 정보를 가명으로 바꾸고, 필요한 직전 한두 턴과 잘못된 사실만 공유해 주세요. 로컬 모델을 썼다면 모델명과 CPU 스레드 수, 지연 문제라면 걸린 시간도 알려 주세요.
+
+이슈와 PR은 공개됩니다. 다른 사람의 대화, 접근 토큰, 개인 경로, 원본 세이브, 미공개 소스나 에셋은 빼고 예시 데이터만 올려 주세요.
+
+## PR 보내기
+
+1. [저장소를 포크](https://github.com/CianJS/npc-autonomy-kit/fork)하고 포크에서 작업 브랜치를 만듭니다.
+2. 한 가지 문제에 집중합니다. 재현 가능한 버그에는 회귀 테스트를 추가하고 동작이 바뀌면 예제나 문서도 갱신해 주세요. 게임 고유의 규칙은 해당 예제에 둡니다.
+3. 아래에서 변경한 부분에 맞는 검사를 실행합니다. 오탈자 수정은 링크나 미리보기 확인만으로 충분합니다.
+4. 원본 저장소의 `main`을 대상으로 PR을 엽니다. 관련 이슈가 있으면 연결하고, 재현 순서·수정 전후 결과·검증 범위를 적어 주세요.
+
+## 로컬 확인 · Local checks
+
+[.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)를 설치한 뒤 저장소 루트에서 실행합니다. 기본 테스트에 엔진이나 모델은 필요 없습니다.
+
+```sh
+dotnet restore --locked-mode
+dotnet build -c Release --no-restore -warnaserror
+dotnet test -c Release --no-build
+```
+
+| 변경 부분 / Change | 추가 확인 / Focused check |
+| --- | --- |
+| 여관의 선택·저장 / Decisions and saves | `dotnet run --project samples/Inn -c Release -- --verify` |
+| 장르 공통 동작 / Portability | `bash verification/verify-genres.sh portable net11.0` (Windows에서는 Git Bash) |
+| 모델을 끈 대화 / Offline conversation | `dotnet run --project samples/Conversation -c Release -- --offline` |
+| 로컬 생성 대화 / Live generation | [모델을 설치한 PC에서만 실행](docs/conversation.md) · `./tools/Demo-Conversation.ps1 -Threads 2 -Verify` |
+
+빌드 결과와 모델 파일은 커밋에서 제외하세요. 더 자세한 확인 방법은 [개발 문서](docs/development.md)와 [검증 기록](docs/verification-speech.md)에 있습니다.
+
+## In English
+
+[Search existing issues](https://github.com/CianJS/npc-autonomy-kit/issues?q=is%3Aissue) first. [Report a bug](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml) with a small scene, exact steps, expected behavior, and what happened. For [a feature request](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml), describe what a player should be able to do and how to tell it works. Reports are useful even if you cannot submit a patch.
+
+Fork the repository, work on a branch, and open a focused PR against `main`. Include a regression test when practical. Keep game-specific rules in the sample. Use the .NET 11 commands above for code changes and select relevant checks from the table. For a docs fix, check the links and preview. Describe the before/after result and any untested conditions.
+
+Everything posted is public. Use fictional data. Leave out credentials, private paths, personal conversations, saves, unpublished assets, build output, and model weights. The [MIT License](LICENSE.md) covers the kit and samples.

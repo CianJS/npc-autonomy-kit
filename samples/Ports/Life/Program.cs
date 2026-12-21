@@ -6,6 +6,15 @@ using Npc.Memory;
 
 public static class LifePort
 {
+    public static Opportunity[] Duties(int pressure) => new Opportunity[]
+    {
+        new("weed", "plot:1", new Goal("garden", 0), _ => Evaluation.Allow(55, "weeds"),
+            new Npc.Execution.ActionPolicy(Duration: 3), ExperienceKey: "weed"),
+        new("return-book", "library:loan3", new Goal("repay", 10), _ => pressure >= 75
+            ? Evaluation.Allow(pressure, "loan due") : Evaluation.Block("loan current"),
+            new Npc.Execution.ActionPolicy(Duration: 1), ExperienceKey: "return-book")
+    };
+
     public static void Main()
     {
         // A neighbor lends tools. A witness did not borrow anything and owes no favor.

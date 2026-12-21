@@ -22,6 +22,7 @@
     <ProjectReference Include="../../samples/Cafe/Cafe.csproj" />
     <ProjectReference Include="../../src/Npc.Execution/Npc.Execution.csproj" />
     <ProjectReference Include="../../src/Npc.Persistence/Npc.Persistence.csproj" />
+    <Compile Include="../../samples/Inn/SharedShift.cs" Link="Inn/SharedShift.cs" />
     <None Update="NPC-판단-검증사례.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="cases.v01.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="agent-v1.json" CopyToOutputDirectory="PreserveNewest" />

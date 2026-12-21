@@ -1,0 +1,191 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Npc.Autonomy;
+using Npc.Decision;
+using Npc.LocalLlm;
+using Npc.Memory;
+
+var port = args.Length > 0 && int.TryParse(args[0], out int p) ? p : 18083;
+using var model = new LlamaCppModel(port);
+bool offline = args.Contains("--offline");
+var service = new DialogueService(offline ? null : model);
+var verify = args.Contains("--verify");
+var lines = new List<(string Stage, string Text)>();
+var timings = new List<long>();
+
+async Task<bool> Speak(string stage, NpcAgent actor, Conversation conversation, SpeechScene scene,
+    Func<Experience, string?>? describe = null)
+{
+    var timer = Stopwatch.StartNew();
+    var turn = actor.TryBeginSpeech(conversation, scene, service, describe);
+    if (turn == null) return false;
+    await turn.Ready;
+    bool shown = actor.TryPresentSpeech(turn, conversation, scene, out var result);
+    if (verify)
+    {
+        timings.Add(timer.ElapsedMilliseconds);
+        Console.WriteLine($"SPEECH stage={stage} source={turn.Source} shown={shown} ms={timer.ElapsedMilliseconds}");
+    }
+    if (!shown)
+    {
+        Console.WriteLine($"({scene.Speaker.Name}의 답을 표시하지 못했습니다. {turn.Source})");
+        return false;
+    }
+    if (verify) lines.Add((stage, result!.Text));
+    Console.WriteLine($"{scene.Speaker.Name}  {result!.Text}");
+    return true;
+}
+
+async Task Pair()
+{
+    using var nuri = new NpcAgent("nuri");
+    using var dami = new NpcAgent("dami");
+    var pair = new Conversation(nuri.Id, dami.Id);
+    var hall = new SpeechProfile("누리", "부지런하지만 낯을 가리는 여관 직원", "부드러운 존댓말");
+    var kitchen = new SpeechProfile("다미", "시원시원한 주방 동료", "친근한 존댓말");
+    nuri.Remember("together", new(1, 0, dami.Id, "help", 50, TargetId: nuri.Id), 20, new("고마움", 60, 1));
+    dami.Observe(new(1, 0, nuri.Id, "rush", 40, TargetId: dami.Id), 10, new("걱정", 60, 1));
+    const int orders = 4, capacity = 2;
+    const string room = "손님에게 국밥 네 그릇을 내야 하는데 나 혼자서는 두 그릇만 들 수 있다";
+    Console.WriteLine($"[여관] {room}.");
+    var goal = new Goal("serve", 10);
+    var plan = nuri.Decide(new Opportunity[] {
+        new("alone", "tray", goal, _ => Evaluation.Allow(50, "solo")),
+        new("ask", dami.Id, goal, _ => orders > capacity
+            ? Evaluation.Allow(nuri.Trust.Get(dami.Id), "heavy") : Evaluation.Block("light"))
+    });
+    if (plan.Selected?.Id != "ask") throw new Exception("Expected a request for help.");
+    var a = new SpeechScene(hall, dami.Id, kitchen.Name, room, Intent: "다미에게 남은 국밥 두 그릇 서빙을 부탁");
+    // 대사 생성이 실패해도 게임은 같은 소유권과 완료 규칙으로 진행한다.
+    if (!nuri.TryStart(plan, _ => true)) throw new Exception("Request not started.");
+    var handoff = nuri.Ask(nuri.CurrentToken, "ask", dami, new Opportunity[] {
+        new("accept", "tray", goal, _ => Evaluation.Allow(60, "available"))
+    }, "accept", "tray", _ => true);
+    if (handoff.Status != HandoffStatus.Accepted || !dami.TryComplete(dami.CurrentToken, _ => true))
+        throw new Exception("Request was not accepted.");
+    bool spoken = await Speak("pair", nuri, pair, a, e => e.Kind == "help" ? "어제 다미가 내 서빙을 도와줬다" : null);
+    var b = new SpeechScene(kitchen, nuri.Id, hall.Name, "국밥을 나르는 동료 누리가 도움을 청했다",
+        Intent: "내가 남은 두 그릇을 직접 나르겠다고 수락");
+    bool answered = spoken && await Speak("pair", dami, pair, b);
+    int served = 0;
+    foreach (var worker in new[] { nuri, dami })
+    {
+        var task = worker.Decide(new Opportunity[] { new("carry", "tray", goal, _ => Evaluation.Allow(60, "ready")) });
+        if (!worker.TryStart(task, _ => true) || !worker.TryComplete(worker.CurrentToken, _ => true))
+            throw new Exception("Tray was not delivered.");
+        served += capacity;
+    }
+    if (served != orders) throw new Exception("Incorrect order count.");
+    if (offline)
+    {
+        if (pair.Lines.Count != 0 || nuri.LastSpokeAt != null) throw new Exception("Unexpected speech.");
+        Console.WriteLine($"CONVERSATION_OFFLINE_PASS served={served} lines={pair.Lines.Count}");
+        return;
+    }
+    const string done = "두 사람이 서빙을 모두 마치고 영업을 끝냈다. 이제 퇴근 시간이다";
+    nuri.Remember("served", new(2, 0, dami.Id, "served", 75, TargetId: nuri.Id), 5, new("기쁨", 80, 1));
+    dami.Observe(new(2, 0, nuri.Id, "served", 75, TargetId: dami.Id), 5, new("뿌듯함", 80, 1));
+    if (answered && await Speak("pair", nuri, pair, a with { Situation = done, Intent = "다미의 도움에 감사" },
+            e => e.Kind == "served" ? "다미가 방금 내 일을 나눠 맡아 줬다" : null))
+        await Speak("pair", dami, pair, b with { Situation = done, Intent = "누리에게 퇴근 인사" });
+    if (verify && pair.Lines.Count != 4) throw new Exception("Incomplete NPC conversation.");
+}
+
+async Task Compare()
+{
+    var common = Encounter.All[0] with
+    {
+        Situation = "장사를 마치고 저녁 산책을 준비하고 있다",
+        Memory = "사장님이 지난 장날에 내게 파란 목도리를 선물했다"
+    };
+    async Task Contrast(string name, string question, Encounter first, Encounter second)
+    {
+        Console.WriteLine($"[{name}] {first.Player}  {question}");
+        foreach (var sample in new[] { first, second })
+        {
+            using var actor = sample.CreateSpeaker();
+            var chat = new Conversation(actor.Id, sample.Scene.Listener);
+            chat.Hear(sample.Scene.Listener, question);
+            await Speak(name, actor, chat, sample.Scene, sample.Describe);
+        }
+    }
+    await Contrast("memory", common.Question, common, common with { Memory = "사장님이 지난 장날에 내게 빨간 모자를 선물했다" });
+    await Contrast("emotion", "지금 기분이 어때?", common, common with { Feeling = "서운함" });
+    var busy = common with { Situation = "밀린 주문이 많아 주방을 떠날 수 없다" };
+    await Contrast("situation", "지금 뭐 하고 있어?", common, busy);
+    await Contrast("personality", "처음 보는 손님한테 먼저 말 거는 거 좋아해?",
+        common with { Profile = common.Profile with { Personality = "사람을 좋아하는 활달한 여관 직원" } },
+        common with { Profile = common.Profile with { Personality = "낯을 많이 가리는 수줍은 여관 직원" } });
+
+    // 산책 초대의 수락 여부는 모델이 아닌 실제 게임 결정에 따른다.
+    foreach (var sample in new[] { common, busy })
+    {
+        using var actor = sample.CreateSpeaker();
+        var chat = new Conversation(actor.Id, sample.Scene.Listener);
+        const string input = "지금 잠깐 산책하러 갈 수 있어?";
+        chat.Hear(chat.Second, input);
+        var plan = actor.Decide(new Opportunity[] { new("invite", "outside", new Goal("rest", 1), _ =>
+            sample == busy ? Evaluation.Refuse("orders") : Evaluation.Allow(40, "free")) },
+            request: "invite", requester: chat.Second);
+        bool accept = plan.Decision.Command == CommandResult.Accepted;
+        if (accept != (sample == common)) throw new Exception("Bad invitation decision.");
+        if (!accept) actor.Invalidate();
+        else if (!actor.TryStart(plan, _ => true) || !actor.TryComplete(actor.CurrentToken, _ => true))
+            throw new Exception("Invitation not processed.");
+        Console.WriteLine($"[walk {plan.Decision.Command}] {sample.Player}  {input}");
+        var scene = sample.Scene with { Intent = accept ? "산책 초대 수락" : "주문이 밀려 지금은 산책 초대 거절",
+            RequestOutcome = plan.Decision.Command };
+        await Speak("walk", actor, chat, scene, sample.Describe);
+    }
+}
+
+if (offline) { await Pair(); return; }
+if (verify)
+{
+    foreach (var sample in Encounter.All)
+    {
+        using var actor = sample.CreateSpeaker();
+        var dialogue = new Conversation(actor.Id, sample.Scene.Listener);
+        Console.WriteLine($"[{sample.Genre}] {sample.Player}  {sample.Question}");
+        dialogue.Hear(sample.Scene.Listener, sample.Question);
+        await Speak(sample.Genre, actor, dialogue, sample.Scene, sample.Describe);
+        if (sample.Genre != "Inn") continue;
+        var save = JsonSerializer.Serialize(dialogue.Capture());
+        var npcSave = JsonSerializer.Serialize(actor.Capture("inn"));
+        var resumed = Conversation.Restore(actor.Id, sample.Scene.Listener,
+            JsonSerializer.Deserialize<ConversationSnapshot>(save)!);
+        using var restored = NpcAgent.Restore("inn", actor.Id, JsonSerializer.Deserialize<AgentSnapshot>(npcSave)!);
+        const string next = "그 선물은 어디에 달아 두고 싶어?";
+        Console.WriteLine($"[불러오기] {sample.Player}  {next}");
+        resumed.Hear(sample.Scene.Listener, next);
+        await Speak("resume", restored, resumed, sample.Scene, sample.Describe);
+    }
+    await Pair();
+    await Compare();
+    ConversationChecks.Check(lines);
+    timings.Sort();
+    Console.WriteLine($"CONVERSATION_PASS scenes={Encounter.All.Length} replies={lines.Count} selection=0 " +
+        $"median_ms={timings[timings.Count/2]} p95_ms={timings[(int)Math.Ceiling(timings.Count * .95) - 1]} max_ms={timings[^1]}");
+    return;
+}
+
+if (args.Contains("--pair")) { await Pair(); return; }
+if (args.Contains("--compare")) { await Compare(); return; }
+
+var game = Encounter.All.FirstOrDefault(e => args.Contains(e.Genre, StringComparer.OrdinalIgnoreCase)) ?? Encounter.All[0];
+using var speaker = game.CreateSpeaker();
+var talk = new Conversation(speaker.Id, game.Scene.Listener);
+// PowerShell 7 파이프는 UTF-8이다. 대화형 콘솔의 입력 코드 페이지는 그대로 둔다.
+using var redirected = Console.IsInputRedirected ? new StreamReader(Console.OpenStandardInput(), System.Text.Encoding.UTF8) : null;
+var reader = redirected ?? Console.In;
+Console.WriteLine($"[{game.Genre}] {game.Situation}. 당신은 {game.Player}입니다.");
+Console.WriteLine($"{game.Profile.Name}에게 말을 걸어 보세요. 빈 줄을 입력하면 대화를 마칩니다.");
+while (true)
+{
+    Console.Write($"{game.Player}  ");
+    var input = reader.ReadLine()?.Trim();
+    if (string.IsNullOrEmpty(input)) break;
+    try { talk.Hear(game.Scene.Listener, input); }
+    catch (ArgumentException) { Console.WriteLine("특수 구분자 없이 192자 이내의 한 줄로 입력하세요."); continue; }
+    await Speak(game.Genre, speaker, talk, game.Scene, game.Describe);
+}

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Npc.Decision;
 using Npc.Execution;
 using Npc.Persistence;
@@ -20,7 +21,8 @@ public sealed class Worker : NpcHost<ShiftState>
         CheckPolicies();
         if (string.IsNullOrWhiteSpace(World.CustomerId) || World.Duty is < 0 or > 100 || World.Fatigue is < 0 or > 100
             || World.Colleague != null && string.IsNullOrWhiteSpace(World.Colleague)
-            || Runner.State.Pending is { } pending && pending.TargetId != (World.Colleague ?? World.CustomerId)
+            || Runner.State.Pending is { } pending
+                && pending.TargetId != (World.Colleague ?? OrderTarget(pending.RequestedId, World.CustomerId))
             || Actor.Journal.History.Any(x => x.Resolution != null))
             throw new InvalidDataException("Invalid shift state.");
         foreach (var job in new[] { Runner.State.Current, Runner.State.Suspended })
@@ -31,7 +33,47 @@ public sealed class Worker : NpcHost<ShiftState>
                 throw new InvalidDataException("Invalid shift target.");
     }
 
-    public static Worker Load(string json) => new(Checkpoint<GameState<ShiftState>>.Load(Key, json));
+    public static Worker Load(string json)
+    {
+        try { return new(Checkpoint<GameState<ShiftState>>.Load(Key, json)); }
+        catch (InvalidDataException) when (Upgrade05(json) is { } upgraded)
+        {
+            return new(Checkpoint<GameState<ShiftState>>.Load(Key, upgraded));
+        }
+    }
+
+    private static bool SelfCare(string? action) => action is "rest" or "tidy";
+
+    // 휴식·정리 명령은 처음부터 직원 본인을 대상으로 기록한다.
+    private string OrderTarget(string? request, string customerId) => SelfCare(request) ? Actor.Id : customerId;
+
+    // 0.5 카페는 휴식·정리 명령의 대상을 손님 주문으로 저장했다. 본인이 수행 중인 경우만 본인 대상으로 옮긴다.
+    private static string? Upgrade05(string json)
+    {
+        if (JsonNode.Parse(json)?["Execution"] is not JsonObject execution || Text(execution["NpcId"]) is not { } self)
+            return null;
+        bool changed = false;
+        void Normalize(JsonNode? node)
+        {
+            if (node is not JsonObject intent || !SelfCare(Text(intent["RequestedId"])) ||
+                Text(intent["RequesterId"]) != "manager" || Text(intent["TargetId"]) is not { } target || target == self)
+                return;
+            intent["TargetId"] = self;
+            changed = true;
+        }
+        // 미처리 요청은 세계가 바뀌면 무효화되므로 현재 주문으로 기록된 구버전 요청만 변환한다.
+        if (execution["Pending"] is JsonObject pending &&
+            Text(pending["TargetId"]) == Text(execution.Root["State"]?["World"]?["CustomerId"]))
+            Normalize(pending);
+        foreach (var key in new[] { "Current", "Suspended" })
+            if (execution[key] is JsonObject job && job["Order"] is JsonObject order && SelfCare(Text(job["ActionId"]))
+                && Text(job["ActionId"]) == Text(order["RequestedId"]) && Text(job["TargetId"]) == self)
+                Normalize(order);
+        return changed ? execution.Root.ToJsonString() : null;
+    }
+
+    private static string? Text(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
     protected override ActionPolicy? Policy(string action) => action switch
     {
@@ -66,7 +108,7 @@ public sealed class Worker : NpcHost<ShiftState>
     public NpcInput Observe(bool customer, int fatigue, string? request, string? customerId = null)
     {
         var id = customerId ?? World.CustomerId;
-        var revision = ObserveWorld(new(customer, World.Duty, fatigue, null, id), request, id, "manager");
+        var revision = ObserveWorld(new(customer, World.Duty, fatigue, null, id), request, OrderTarget(request, id), "manager");
         return Input(revision, request);
     }
 

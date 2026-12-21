@@ -18,5 +18,6 @@
   <ItemGroup Condition="'$(WithDialogue)' == 'true'">
     <Reference Include="Npc.LocalLlm" HintPath="../../artifacts/com.cianjs.npc-local-llm/Npc.LocalLlm.dll" Private="true" />
     <Compile Include="../../samples/Dialogue/DialogueExamples.cs" />
+    <Compile Include="../../samples/Conversation/Scenes.cs" />
   </ItemGroup>
 </Project>

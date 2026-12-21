@@ -2,11 +2,13 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>14.0</LangVersion>
-    <Version>0.5.0</Version>
+    <Version>1.0.0</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>CianJS.Npc.LocalLlm</PackageId>
     <Authors>CianJS</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/CianJS/npc-autonomy-kit</PackageProjectUrl>
     <Description>Optional loopback llama.cpp client for NPC Autonomy Kit.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageOutputPath>$(MSBuildProjectDirectory)/../../artifacts/packages</PackageOutputPath>
@@ -15,8 +17,9 @@
   <ItemGroup>
     <ProjectReference Include="../Npc.Autonomy/Npc.Autonomy.csproj" />
     <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <Target Name="ExportUnityPackage" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
-    <Copy SourceFiles="$(TargetPath);Unity/Npc.LocalLlm.dll.meta;Unity/package.json;Unity/package.json.meta" DestinationFolder="$(PackageDir)" />
+    <Copy SourceFiles="$(TargetPath);Unity/Npc.LocalLlm.dll.meta;Unity/package.json;Unity/package.json.meta;../../LICENSE.md;Unity/LICENSE.md.meta" DestinationFolder="$(PackageDir)" />
   </Target>
 </Project>

@@ -29,10 +29,11 @@ public partial class Greenhouse : Node
         try
         {
 #if PORTABLE_KIT
-            GD.Print("PORTABLE_ENGINE_PASS Rpg Cafe Survival Strategy Life Sports " + EngineProbe.Run());
+            GD.Print("PORTABLE_ENGINE_PASS " + EngineProbe.Run());
 #endif
 #if LOCAL_DIALOGUE
-            GD.Print(await EngineDialogueProbe.Run(int.Parse(OS.GetCmdlineUserArgs()[0])));
+            var args = OS.GetCmdlineUserArgs();
+            GD.Print(await EngineDialogueProbe.Run(int.Parse(args[0]), Array.IndexOf(args, "conversation") >= 0));
 #endif
             var soil = GetNode("Soil");
             soil.SetMeta("wet", false);

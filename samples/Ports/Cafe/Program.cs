@@ -9,6 +9,15 @@ using Npc.Memory;
 
 public static class CafePort
 {
+    public static Opportunity[] Duties(int pressure) => new Opportunity[]
+    {
+        new("wash-cups", "rack", new Goal("clean-counter", 0), _ => Evaluation.Allow(40, "closing"),
+            new Npc.Execution.ActionPolicy(Duration: 3), ExperienceKey: "wash-cups"),
+        new("greet", "guest:3", new Goal("welcome", 10), _ => pressure >= 60
+            ? Evaluation.Allow(pressure, "waiting guest") : Evaluation.Block("counter clear"),
+            new Npc.Execution.ActionPolicy(Duration: 1), ExperienceKey: "greet")
+    };
+
     public static void Main()
     {
         var barista = new ActionRunner("barista");

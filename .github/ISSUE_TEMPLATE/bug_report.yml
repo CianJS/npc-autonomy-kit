@@ -1,0 +1,44 @@
+name: "버그 신고 · Bug report"
+description: "설치 오류나 예상과 다른 NPC 동작을 신고합니다. Report a reproducible problem."
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        한국어 또는 영어로 작성하세요. 개인 정보와 원본 저장 파일은 빼 주세요.
+        Please use fictional data. Omit credentials, private logs, and real saves.
+  - type: input
+    id: environment
+    attributes:
+      label: "버전과 실행 환경 · Version and environment"
+      placeholder: "1.0.0, Windows x64, .NET 11, samples/Inn"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "재현 순서 · Steps to reproduce"
+      description: "처음 상태, 입력 순서, 저장·복원 시점을 알려 주세요. Include the starting scene, inputs, and any reloads."
+      placeholder: |
+        1. dotnet run --project samples/Inn -c Release -- --play
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "기대한 결과 · Expected behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "실제 결과 · Actual behavior"
+      description: "반복 빈도와 짧은 오류 메시지도 유용합니다. Include frequency or a short redacted error if available."
+    validations:
+      required: true
+  - type: textarea
+    id: model
+    attributes:
+      label: "대화나 성능 문제 · Dialogue or performance details"
+      description: "관련된 경우만 작성하세요. If relevant, include the model, CPU threads, latency, and a short fictional exchange."

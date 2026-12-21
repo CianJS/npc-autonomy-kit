@@ -7,6 +7,15 @@ using Npc.Relationship;
 
 public static class RpgPort
 {
+    public static Opportunity[] Duties(int pressure) => new Opportunity[]
+    {
+        new("catalogue", "archive", new Goal("research", 0), _ => Evaluation.Allow(51, "codex"),
+            new Npc.Execution.ActionPolicy(Duration: 3), ExperienceKey: "catalogue"),
+        new("translate", "traveler:1", new Goal("interpret", 10), _ => pressure >= 63
+            ? Evaluation.Allow(pressure, "language barrier") : Evaluation.Block("no visitor"),
+            new Npc.Execution.ActionPolicy(Duration: 1), ExperienceKey: "translate")
+    };
+
     public static void Main()
     {
         var runner = new ActionRunner("medic");

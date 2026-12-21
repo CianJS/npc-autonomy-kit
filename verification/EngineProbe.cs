@@ -13,12 +13,21 @@ public static class EngineProbe
 {
     public static string Run()
     {
-        RpgPort.Main();
-        CafePort.Main();
-        SurvivalPort.Main();
-        StrategyPort.Main();
-        LifePort.Main();
-        SportsPort.Main();
+        var played = new List<string>();
+        void RunPort(string game, Action play, Func<int, Opportunity[]> duties)
+        {
+            play();
+            PortScenarios.Verify(game, duties);
+            played.Add(game);
+        }
+
+        RunPort("Rpg", RpgPort.Main, RpgPort.Duties);
+        RunPort("Cafe", CafePort.Main, CafePort.Duties);
+        RunPort("Survival", SurvivalPort.Main, SurvivalPort.Duties);
+        RunPort("Strategy", StrategyPort.Main, StrategyPort.Duties);
+        RunPort("Life", LifePort.Main, LifePort.Duties);
+        RunPort("Sports", SportsPort.Main, SportsPort.Duties);
+        RunPort("Rhythm", RhythmPort.Main, RhythmPort.Duties);
         var trust = new TrustMap().Apply("leader", 1, -20);
         var memories = new MemoryJournal().Record(new Experience(1, 0, "cook", "help", 70));
         var feeling = new EmotionState().Apply(1, 0, "cook", "thanks", 20, 1);
@@ -50,7 +59,7 @@ public static class EngineProbe
         if (saved.Execution.Current?.GoalUntil != 3 || board.OwnerOf("load") != "worker" || saved.TryComplete(past, _ => true)
             || !saved.TryComplete(saved.CurrentToken, _ => true) || board.OwnerOf("load") != null)
             throw new Exception("Cooperation after load");
-        return Measure();
+        return string.Join(" ", played) + " " + Measure();
     }
 
     // Each pair competes for the same station. Time the update, not project import or rendering.

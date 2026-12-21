@@ -13,7 +13,7 @@ Set-Content -LiteralPath "$project/ProjectSettings/ProjectVersion.txt" -Encoding
 Set-Content -LiteralPath "$project/Packages/manifest.json" -Encoding Ascii -Value '{"dependencies":{"com.unity.nuget.newtonsoft-json":"3.2.1"}}'
 Copy-Item -LiteralPath $pkg -Destination "$project/Packages" -Recurse
 Copy-Item -LiteralPath "$PSScriptRoot/EngineProbe.cs" -Destination "$project/Assets/Editor"
-Copy-Item -LiteralPath "$PSScriptRoot/PortSave.cs" -Destination "$project/Assets/Editor"
+Copy-Item -LiteralPath "$PSScriptRoot/PortSave.cs","$PSScriptRoot/PortScenarios.cs" -Destination "$project/Assets/Editor"
 foreach ($port in Get-ChildItem -LiteralPath "$kit/samples/Ports" -Directory) {
     Copy-Item -LiteralPath "$($port.FullName)/Program.cs" -Destination "$project/Assets/Editor/$($port.Name)Port.cs"
 }
@@ -23,14 +23,14 @@ public static class NpcPortCheck
     public static void Run()
     {
         var timings = EngineProbe.Run();
-        UnityEngine.Debug.Log("UNITY_PORT_PASS Rpg Cafe Survival Strategy Life Sports " + timings + " " + typeof(Npc.Decision.Decider).Assembly.Location);
+        UnityEngine.Debug.Log("UNITY_PORT_PASS " + timings + " " + typeof(Npc.Decision.Decider).Assembly.Location);
     }
 }
 '@ | Set-Content -LiteralPath "$project/Assets/Editor/NpcPortCheck.cs" -Encoding Ascii
 $proc = Start-Process -FilePath $Unity -WindowStyle Hidden -Wait -PassThru -ArgumentList @(
     '-batchmode','-nographics','-quit','-projectPath', ('"' + $project + '"'),
     '-executeMethod','NpcPortCheck.Run','-logFile', ('"' + $log + '"'))
-if ($proc.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '^UNITY_PORT_PASS ' -Quiet)) {
+if ($proc.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '^UNITY_PORT_PASS .* Rhythm ' -Quiet)) {
     Get-Content -LiteralPath $log -Tail 35
     throw "Unity failed ($($proc.ExitCode)): $log"
 }

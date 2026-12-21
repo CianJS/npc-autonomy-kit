@@ -28,8 +28,8 @@ public sealed partial class NpcAgent : IDisposable
         Preferences = CopyPreferences(preferences);
         _runner = new ActionRunner(id, tick);
 #if NETSTANDARD2_1
-        Journal = new MemoryJournal(tick: tick, history: Array.Empty<Entry>());
-        Trust = new TrustMap(links: new Dictionary<string, Trust>());
+        Journal = new MemoryJournal(64, tick: tick, history: Array.Empty<Entry>());
+        Trust = new TrustMap(50, new Dictionary<string, Trust>());
         Emotions = new EmotionState(tick, 0, Array.Empty<Feeling>());
 #else
         Journal = new MemoryJournal().AdvanceTo(tick);
@@ -44,7 +44,7 @@ public sealed partial class NpcAgent : IDisposable
         Preferences = CopyPreferences(data.Preferences);
         LastSpokeAt = data.LastSpokeAt;
         if (data.Recollections is { Count: > 0 } saved)
-            Recollections = CopyMemories(saved);
+            Recollections = InheritResolutions(CopyMemories(saved), data.Journal);
         _runner = new ActionRunner(data.Execution);
         _board = board;
         Journal = data.Journal;
@@ -121,6 +121,7 @@ public sealed partial class NpcAgent : IDisposable
         if (Tick == fact.Tick) InvalidatePlan();
         else AdvanceExecution(fact.Tick);
         (Journal, Trust, Emotions) = (journal, trust, emotions);
+        if (resolves is long source) ResolveMemory(source, fact.Id);
         return true;
     }
 
@@ -134,7 +135,11 @@ public sealed partial class NpcAgent : IDisposable
     }
 
     public Plan Decide(IReadOnlyList<Opportunity> choices, IReadOnlyDictionary<string, int>? facts = null,
-        string? request = null, string? requester = null)
+        string? request = null, string? requester = null) => Decide(choices, facts, request, requester, null);
+
+    // held가 있으면 그 일도 다른 후보와 같은 기준으로 점수를 매긴다. 시작은 기존 실행기 검사가 막는다.
+    private Plan Decide(IReadOnlyList<Opportunity> choices, IReadOnlyDictionary<string, int>? facts,
+        string? request, string? requester, Activity? held)
     {
         EnsureAlive();
         ArgumentNullException.ThrowIfNull(choices);
@@ -159,14 +164,17 @@ public sealed partial class NpcAgent : IDisposable
         }
 
         string? Target(string key) => index.TryGetValue(key, out var choice) ? choice.TargetId : null;
-        var revision = _runner.Observe(request, request == null ? null : Target(request), requester);
+        // 비교 전용 판단은 실행기와 _last를 바꾸지 않는다. revision 0은 시작할 수 없다.
+        var revision = held != null ? 0 : _runner.Observe(request, request == null ? null : Target(request), requester);
         var memories = Journal.History.Count == 0 ? Array.Empty<Decision.Memory>() :
             Journal.RecallWhere(e => !IsFeedback(e), prioritizePinned: true)
                 .Select(e => new Decision.Memory(e.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 e.Kind, e.SubjectId)).ToArray();
         var input = new NpcInput(Id, revision, request, facts ?? EmptyFacts, memories);
-        var result = Decider.Decide(input, _runner.FilterByTarget(rules, Target));
-        return _last = new Plan(result, result.SelectedId == null ? null : index[result.SelectedId], scores);
+        var result = Decider.Decide(input, held == null ? _runner.FilterByTarget(rules, Target) : Hold(rules, Target, held));
+        var plan = new Plan(result, result.SelectedId == null ? null : index[result.SelectedId], scores);
+        if (held == null) _last = plan;
+        return plan;
     }
 
     private Evaluation Evaluate(Opportunity option, NpcInput input, Dictionary<string, Score> scores)
@@ -174,7 +182,9 @@ public sealed partial class NpcAgent : IDisposable
         var goal = option.Goal;
         if (Tick < goal.StartsAt) return Evaluation.Block("goal_pending");
         if (Tick >= goal.Until) return Evaluation.Block("goal_expired");
-        if (option.TargetId != null && _board?.OwnerOf(option.TargetId) != null)
+        // 진행 중인 자기 일의 예약은 선점으로 보지 않는다.
+        if (option.TargetId != null && _board?.OwnerOf(option.TargetId) != null
+            && (_claim == null || Execution.Current?.TargetId != option.TargetId))
             return Evaluation.Block("reserved");
         var evaluation = option.Evaluate(input) ?? throw new InvalidOperationException("Missing evaluation.");
         if (evaluation.Status != Eligibility.Allowed) return evaluation;
@@ -210,7 +220,7 @@ public sealed partial class NpcAgent : IDisposable
         _last = null;
         var started = Reserve(choice.TargetId,
             () => _runner.TryStart(plan.Decision, choice.Policy ?? DefaultPolicy, valid, _ => choice.TargetId, choice.Goal.Until));
-        if (started) _pendingTurn = null;
+        if (started) DiscardDialogue();
         return started;
     }
 
@@ -233,7 +243,7 @@ public sealed partial class NpcAgent : IDisposable
     }
 
     private void InvalidatePlan() { _last = null; _runner.Invalidate(); }
-    public void Invalidate() { EnsureAlive(); _pendingTurn = null; InvalidatePlan(); }
+    public void Invalidate() { EnsureAlive(); DiscardDialogue(); InvalidatePlan(); }
     public bool TryComplete(Guid token, Func<Activity, bool> valid) => !_disposed && ReleaseIfIdle(_runner.TryComplete(token, valid));
     public bool TryCancel(Guid token, string reason = "cancelled") => !_disposed && ReleaseIfIdle(_runner.TryCancel(token, reason));
     public bool TryApprove(Guid token, Func<Activity, bool> valid) => !_disposed && ReleaseIfIdle(_runner.TryApprove(token, valid));
@@ -305,7 +315,7 @@ public sealed partial class NpcAgent : IDisposable
         if (_disposed) return;
         // 해제는 실행 버전을 더 올릴 수 없는 상태에서도 성공해야 한다.
         _disposed = true;
-        _pendingTurn = null;
+        DiscardDialogue();
         _last = null;
         _claim?.Dispose();
         _claim = null;

@@ -124,6 +124,147 @@ public sealed class ExperienceTests
         Assert.Null(board.OwnerOf("door"));
     }
 
+    private static Plan Next(NpcAgent npc, string partner) =>
+        npc.Decide(Inn.SharedShift.Duties(npc, partner, "table", 2));
+
+    // 근무 한 번: 홀 서빙이 끝날 때까지 고른 일을 이어 한다. 요청·정리만으로는 배우지 않고,
+    // TryComplete로 확정된 서빙만 그 동료와의 분담 결과로 배운다.
+    private static void Shift(NpcAgent npc, string partner, bool shared)
+    {
+        for (int step = 0; step < 3; step++)
+        {
+            Assert.True(npc.TryStart(Next(npc, partner), _ => true));
+            var action = npc.Execution.Current!.ActionId;
+            npc.AdvanceTo(npc.Tick + 1);
+            var before = npc.Journal.LastId;
+            var token = npc.CurrentToken;
+            Assert.True(Inn.SharedShift.Finish(npc, token, _ => true, partner, shared, before + 1));
+            Assert.False(Inn.SharedShift.Finish(npc, token, _ => true, partner, shared, before + 1));
+            if (action == "serve")
+            {
+                Assert.Equal(before + 1, npc.Journal.LastId);
+                npc.AdvanceTo(npc.Tick + 1);
+                return;
+            }
+            Assert.Equal(before, npc.Journal.LastId);
+        }
+        Assert.Fail("serving never finished");
+    }
+
+    // 정해진 횟수 대신 상한 안에서 선택이 바뀔 때까지 근무한다. peer는 같은 시간에 반대 경험을 한다.
+    private static void WorkUntil(NpcAgent npc, string partner, bool shared, string expected, NpcAgent? peer = null)
+    {
+        for (int i = 0; Next(npc, partner).Selected!.Id != expected; i++)
+        {
+            Assert.True(i < 12, $"{npc.Id} never chose {expected}");
+            Shift(npc, partner, shared);
+            if (peer != null) Shift(peer, partner, !shared);
+        }
+    }
+
+    [Fact]
+    public void OnlyTheStaffWhoCarriedTheHallAsksForHelpUnderEqualTrust()
+    {
+        using var mira = new NpcAgent("mira");
+        using var sena = new NpcAgent("sena");
+        Assert.Equal("serve", Next(mira, "tobin").Selected!.Id);
+        Assert.Equal("serve", Next(sena, "tobin").Selected!.Id);
+
+        WorkUntil(mira, "tobin", shared: false, "ask:tobin", peer: sena);
+        Assert.Equal(mira.Tick, sena.Tick);
+        Assert.Equal(mira.Trust.Get("tobin"), sena.Trust.Get("tobin"));
+        var tired = Next(mira, "tobin");
+        var fresh = Next(sena, "tobin");
+        Assert.Equal(("ask:tobin", "short-handed"), (tired.Selected!.Id, tired.Decision.Reason));
+        Assert.True(tired.Scores["ask:tobin"].Learned > 0);
+        Assert.NotEmpty(tired.Scores["ask:tobin"].ExperienceIds!);
+        Assert.Equal("serve", fresh.Selected!.Id);
+        Assert.True(fresh.Scores["ask:tobin"].Learned < 0);
+    }
+
+    [Fact]
+    public void OnlyConfirmedCompletionTeachesTheSplit()
+    {
+        using var mira = new NpcAgent("mira");
+        Assert.True(mira.TryStart(Next(mira, "tobin"), _ => true));
+        mira.AdvanceTo(1);
+        var token = mira.CurrentToken;
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Inn.SharedShift.Finish(mira, token, _ => true, "tobin", false, 1, lifetime: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Inn.SharedShift.Finish(mira, token, _ => true, "tobin", false, 0));
+        Assert.Equal(token, mira.CurrentToken);
+        Assert.False(Inn.SharedShift.Finish(mira, token, _ => false, "tobin", false, 1));
+        Assert.Equal(0, mira.Journal.LastId);
+        Assert.Equal(0, Next(mira, "tobin").Scores["ask:tobin"].Learned);
+
+        // 도움 요청과 정리가 끝나도 서빙이 끝나기 전까지 분담 경험은 없다.
+        using var careful = new NpcAgent("lea", preferences: new Dictionary<string, int> { ["caution"] = 20 });
+        Assert.True(careful.TryStart(Next(careful, "tobin"), _ => true));
+        Assert.Equal("tidy", careful.Execution.Current!.ActionId);
+        careful.AdvanceTo(1);
+        Assert.True(Inn.SharedShift.Finish(careful, careful.CurrentToken, _ => true, "tobin", false, 1));
+        Assert.Equal(0, careful.Journal.LastId);
+        Shift(careful, "tobin", shared: true);
+        Assert.Equal(1, careful.Journal.LastId);
+        Assert.True(Next(careful, "tobin").Scores["ask:tobin"].Learned < 0);
+    }
+
+    [Fact]
+    public void NewPartnerRecoveredSplitAndForgettingReturnToServingFirst()
+    {
+        using var mira = new NpcAgent("mira");
+        WorkUntil(mira, "tobin", shared: false, "ask:tobin");
+        var other = Next(mira, "lark");
+        Assert.Equal("serve", other.Selected!.Id);
+        Assert.Equal(0, other.Scores["ask:lark"].Learned);
+
+        WorkUntil(mira, "tobin", shared: true, "serve");
+        Assert.True(Next(mira, "tobin").Scores["ask:tobin"].Learned < 10);
+
+        WorkUntil(mira, "tobin", shared: false, "ask:tobin");
+        mira.AdvanceTo(mira.Tick + 40);
+        var later = Next(mira, "tobin");
+        Assert.Equal("serve", later.Selected!.Id);
+        Assert.Equal(0, later.Scores["ask:tobin"].Learned);
+        Assert.Null(later.Scores["ask:tobin"].ExperienceIds);
+    }
+
+    [Fact]
+    public void CautiousStaffOffersAnAlternativeWhileEagerStaffServesFirst()
+    {
+        using var careful = new NpcAgent("a", preferences: new Dictionary<string, int> { ["caution"] = 20 });
+        using var eager = new NpcAgent("b", preferences: new Dictionary<string, int> { ["initiative"] = 10 });
+        var offer = Next(careful, "tobin");
+        Assert.Equal(("tidy", "clear tables"), (offer.Selected!.Id, offer.Decision.Reason));
+        Assert.Equal(20, offer.Scores["tidy"].Preference);
+        Assert.Equal("serve", careful.Decide(Inn.SharedShift.Duties(careful, "tobin", "table", 2, bowlsDirty: false)).Selected!.Id);
+        Assert.Equal("serve", Next(eager, "tobin").Selected!.Id);
+
+        // 같은 과중 경험을 겪으면 성향과 무관하게 이 동료에게 도움을 청하게 된다.
+        WorkUntil(careful, "tobin", shared: false, "ask:tobin");
+        WorkUntil(eager, "tobin", shared: false, "ask:tobin");
+    }
+
+    [Fact]
+    public void RestoredStaffCitesTheSameEvidenceForTheSameChoice()
+    {
+        using var mira = new NpcAgent("mira");
+        WorkUntil(mira, "tobin", shared: false, "ask:tobin");
+        var before = Next(mira, "tobin");
+        using var loaded = NpcAgent.Restore("test", "mira", RoundTrip(mira));
+        var after = Next(loaded, "tobin");
+        Assert.Equal(before.Selected!.Id, after.Selected!.Id);
+        Assert.Equal(before.Decision.Reason, after.Decision.Reason);
+        Assert.Equal(before.Scores["ask:tobin"].Learned, after.Scores["ask:tobin"].Learned);
+        Assert.Equal(before.Scores["ask:tobin"].ExperienceIds!, after.Scores["ask:tobin"].ExperienceIds!);
+
+        Shift(mira, "tobin", shared: true);
+        Shift(loaded, "tobin", shared: true);
+        Assert.Equal(Next(mira, "tobin").Scores["ask:tobin"].ExperienceIds!,
+            Next(loaded, "tobin").Scores["ask:tobin"].ExperienceIds!);
+    }
+
     [Fact]
     public void EvidenceIsBoundedAndNegativeExperienceAlsoChangesTheDecision()
     {

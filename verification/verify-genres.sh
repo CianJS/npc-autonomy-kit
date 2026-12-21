@@ -17,7 +17,7 @@ sources() {
         LC_ALL=C sort -z | xargs -0 sha256sum
 }
 sha256sum -c verification/core-before.sha256
-for required in Cafe Rpg Survival Strategy Life Sports; do
+for required in Cafe Rpg Survival Strategy Life Sports Rhythm; do
     test -s "samples/Ports/$required/Program.cs" || { echo "Missing port: $required"; exit 1; }
 done
 sources > "$work/before"
@@ -30,10 +30,12 @@ if [[ "$flavor" == portable ]]; then
     dest="$work/tests"
     mkdir -p "$dest/lib"
     cp "$lib/Npc.Autonomy.dll" "$dest/lib/"
-    cp global.json tests/Npc.Decision.Tests/{Agent,Conversation,Decider,Dialogue,Experience,Integrity,Memory,Recollection,State}Tests.cs "$dest/"
+    cp global.json tests/Npc.Decision.Tests/{Agent,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,Recollection,SpeechContext,SpeechTurn,State}Tests.cs "$dest/"
     cp tests/Npc.Decision.Tests/agent-v1.json "$dest/"
+    cp samples/Inn/SharedShift.cs "$dest/"
     sed -e "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" \
         -e '/<ProjectReference /d' -e '/<None Update="NPC-\|<None Update="cases\./d' \
+        -e '/<Compile Include=".*SharedShift.cs"/d' \
         -e 's|</Project>|  <ItemGroup><Reference Include="lib/Npc.Autonomy.dll" /></ItemGroup></Project>|' \
         tests/Npc.Decision.Tests/Npc.Decision.Tests.csproj > "$dest/Portable.Tests.csproj"
     (
@@ -49,12 +51,20 @@ for game in samples/Ports/*; do
     dest="$work/$name"
     mkdir -p "$dest/lib"
     cp "$lib"/Npc.*.dll "$dest/lib/"
-    cp "$game/"*.cs verification/PortSave.cs global.json "$dest/"
+    cp "$game/"*.cs verification/PortSave.cs verification/PortScenarios.cs global.json "$dest/"
+    cat > "$dest/PortCheck.cs" <<EOF
+public static class PortCheck {
+    public static void Main() {
+        ${name}Port.Main();
+        PortScenarios.Verify("$name", ${name}Port.Duties);
+    }
+}
+EOF
     sed "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" verification/PortProject.csproj > "$dest/Play.csproj"
     (
         cd "$dest"
         test ! -e src
-        dotnet build Play.csproj -c Release -warnaserror -v:q
+        dotnet build Play.csproj -c Release -p:StartupObject=PortCheck -warnaserror -v:q
         cd "bin/Release/$tfm"
         sha256sum -c "$work/hashes"
         dotnet Play.dll
@@ -62,8 +72,9 @@ for game in samples/Ports/*; do
     sources > "$work/after"
     diff -u "$work/before" "$work/after"
     (cd "$lib" && sha256sum -c "$work/hashes" --quiet)
-    echo "PORT_PASS $name $tfm $flavor source_delta=0"
+    echo "PORT_PASS $name $tfm $flavor source_delta=0" | tee -a "$work/passed"
     count=$((count+1))
 done
-test "$count" -ge 6
+test "$count" -ge 7
+grep -Fxq "PORT_PASS Rhythm $tfm $flavor source_delta=0" "$work/passed"
 echo "GENRES_PASS count=$count source_manifest=$(sha256sum "$work/before" | cut -d' ' -f1)"

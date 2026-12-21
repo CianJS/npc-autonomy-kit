@@ -46,8 +46,7 @@ public sealed partial class NpcAgent
         ArgumentNullException.ThrowIfNull(service);
         ArgumentOutOfRangeException.ThrowIfNegative(cooldownTicks);
         if (_disposed || !canTalk || cancellationToken.IsCancellationRequested || listener == Id ||
-            Execution.Current != null || Execution.Suspended != null ||
-            _pendingTurn is { Cancellation.IsCancellationRequested: false } ||
+            !Idle || HasPendingDialogue ||
             LastSpokeAt is long last && Tick - last < cooldownTicks) return null;
 
         foreach (var topic in topics)
@@ -75,8 +74,7 @@ public sealed partial class NpcAgent
     {
         result = null;
         if (_disposed || _pendingTurn == null || turn != _pendingTurn) return false;
-        bool valid = canTalk && listener == turn.Listener && !turn.Cancellation.IsCancellationRequested &&
-            Execution.Current == null && Execution.Suspended == null;
+        bool valid = canTalk && listener == turn.Listener && !turn.Cancellation.IsCancellationRequested && Idle;
         if (valid && !turn.Ready.IsCompleted) return false;
         _pendingTurn = null;
         if (!valid || !turn.Ready.IsCompletedSuccessfully ||
@@ -92,6 +90,19 @@ public sealed partial class NpcAgent
         result = reply with { Text = turn.Line.Fact + " " + reply.Text };
         return true;
     }
+
+    // 명시적 요청이 기다리는 동안에는 끼어들지 않는다. 표시하면 언급 처리로 그 명령의 계획까지 무효화된다.
+    private bool HasPendingDialogue => _pendingTurn is { Cancellation.IsCancellationRequested: false }
+        || _pendingSpeech is { IsCurrent: true };
+
+    private void DiscardDialogue()
+    {
+        _pendingTurn = null;
+        _pendingSpeech = null;
+    }
+
+    private bool Idle => Execution.Current == null && Execution.Suspended == null &&
+        Execution.Pending?.RequestedId == null;
 
     private DialogueLine? Compose(DialogueTopic topic, Recollection memory, string listener) =>
         topic.Compose(new(memory, Trust.Get(listener), Emotions.Get(listener, topic.EmotionKey),

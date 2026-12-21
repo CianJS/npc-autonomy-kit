@@ -1,25 +1,33 @@
 # PowerShell 7, Windows x64. A script block lets tests use a temporary port and guarantees shutdown.
 param(
-    [string]$Directory = "$env:LOCALAPPDATA/CianJS/NpcAutonomy/qwen3-0.6b-b13368",
+    [string]$Directory,
     [ValidateRange(0,65535)][int]$Port = 18083,
     [ValidateRange(1,64)][int]$Threads = 2,
-    [scriptblock]$Run
+    [scriptblock]$Run,
+    [switch]$Conversation
 )
 $ErrorActionPreference = 'Stop'
+$spec = & "$PSScriptRoot/LocalModel.ps1" -Conversation:$Conversation
+if (!$Directory) { $Directory = "$env:LOCALAPPDATA/CianJS/NpcAutonomy/$($spec.Folder)" }
+if ($Conversation) { Write-Host "Powered by Kanana ($($spec.File))" }
+$Directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory)
 $exe = Join-Path $Directory 'cpu/llama-server.exe'
-$model = Join-Path $Directory 'Qwen3-0.6B-Q8_0.gguf'
-if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $model)) { throw 'Run tools/Install-LocalModel.ps1 first.' }
+$model = Join-Path $Directory $spec.File
+if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $model)) {
+    throw "Run tools/Install-LocalModel.ps1 $(if ($Conversation) { '-Conversation ' })first."
+}
 if ((Get-FileHash -LiteralPath $exe).Hash -ne '489ac235aecb3e3778bc2d42dec27d9eb06079cffbd9471a3d20dc97dd68fae2' -or
-    (Get-FileHash -LiteralPath $model).Hash -ne '9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031') {
+    (Get-FileHash -LiteralPath $model).Hash -ne $spec.Sha) {
     throw 'Unexpected model or llama-server binary.'
 }
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$Port)
 try { $listener.Start(); $Port=$listener.LocalEndpoint.Port } finally { $listener.Stop() }
 $url = "http://127.0.0.1:$Port"
 $log = Join-Path ([IO.Path]::GetTempPath()) ("npc-llm-" + [Guid]::NewGuid().ToString('N') + '.log')
-$launch = @('--offline','-m',('"' + $model + '"'),'-c',512,'-np',1,'-ngl',0,
+$launch = @('--offline','-m',('"' + $model + '"'),'-c',$spec.Context,'-np',1,'-ngl',0,
     '-t',$Threads,'-tb',$Threads,'--threads-http',2,'--host','127.0.0.1','--port',$Port,
     '--cors-origins',$url,'--no-webui','--no-agent','--no-slots','--no-context-shift','--cache-ram',0)
+if ($Conversation) { $launch += @('--load-mode','none','-ub',128) }
 $ready = $false
 $server = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WindowStyle Hidden -PassThru -ArgumentList $launch -RedirectStandardError $log -RedirectStandardOutput "$log.out"
 try {

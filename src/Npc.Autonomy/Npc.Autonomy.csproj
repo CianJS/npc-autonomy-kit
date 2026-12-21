@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFrameworks>net10.0;netstandard2.1</TargetFrameworks>
     <LangVersion>14.0</LangVersion>
-    <Version>0.5.0</Version>
+    <Version>1.0.0</Version>
     <PackageId>CianJS.Npc.Autonomy</PackageId>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -23,6 +23,6 @@
     <Compile Include="../Npc.Decision/*.cs;../Npc.Execution/*.cs;../Npc.Memory/*.cs;../Npc.Emotion/*.cs;../Npc.Relationship/*.cs" />
   </ItemGroup>
   <Target Name="ExportUnityPackage" AfterTargets="Build" Condition="'$(TargetFramework)' == 'netstandard2.1' and '$(Configuration)' == 'Release'">
-    <Copy SourceFiles="$(TargetPath);Unity/Npc.Autonomy.dll.meta;Unity/package.json;Unity/package.json.meta" DestinationFolder="$(PackageDir)" />
+    <Copy SourceFiles="$(TargetPath);Unity/Npc.Autonomy.dll.meta;Unity/package.json;Unity/package.json.meta;../../LICENSE.md;Unity/LICENSE.md.meta" DestinationFolder="$(PackageDir)" />
   </Target>
 </Project>

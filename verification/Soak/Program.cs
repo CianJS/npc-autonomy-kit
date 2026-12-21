@@ -12,7 +12,7 @@ var baseline = new List<byte[]>();
 Simulate(8, 512, false, trace: baseline);
 Simulate(8, 512, true, trace: baseline);
 #if LOCAL_DIALOGUE
-using var load = new DialogueLoad(int.Parse(args[2]));
+using var load = new DialogueLoad(int.Parse(args[2]), args.Contains("--conversation"));
 Simulate(actors, ticks, true, report: true, update: load.Tick);
 load.Verify();
 #else
@@ -26,6 +26,7 @@ static void Simulate(int count, int steps, bool save, bool report = false, List<
     var board = new WorkBoard();
     var crew = Enumerable.Range(0, count).Select(i => new NpcAgent("npc-" + i, board: board)).ToArray();
     var options = new Opportunity[count][];
+    var urgent = new Opportunity[count][];
     string[] duties = ["treat", "serve", "collect", "defend", "tend"];
     for (int i = 0; i < count; i++)
     {
@@ -36,6 +37,8 @@ static void Simulate(int count, int steps, bool save, bool report = false, List<
             new("inspect", "plot-" + i, new Goal("routine", 0), _ => Evaluation.Allow(40, "own"), new(1, 2)),
             new("rest", null, new Goal("recover", 0), _ => Evaluation.Allow(25, "free"), new(1, 1))
         ];
+        urgent[i] = [.. options[i],
+            new("warn", null, new Goal("urgent", 100), _ => Evaluation.Allow(100, "alarm"), new(1, 0))];
         crew[i].Observe(new Experience(1, 0, "ally", "help", 25, Lifetime: 100), 1, new("thanks", 40, 1));
     }
 
@@ -46,7 +49,7 @@ static void Simulate(int count, int steps, bool save, bool report = false, List<
             if (board.OwnerOf(target) != null) throw new Exception("Leaked reservation");
     }
     var times = new double[steps];
-    long completed = 0, failed = 0, pauses = 0, decisions = 0, restored = 0;
+    long completed = 0, failed = 0, pauses = 0, decisions = 0, restored = 0, switches = 0, resumed = 0;
     double restoreMs = 0;
     long before = GC.GetTotalAllocatedBytes(true);
     var timer = Stopwatch.StartNew();
@@ -84,7 +87,21 @@ static void Simulate(int count, int steps, bool save, bool report = false, List<
                     else failed++;
                 }
             }
-            if (n.Execution.Current == null && n.Execution.Suspended != null && phase % 3 != 0)
+            if (phase % 13 == 0 && n.Execution.Current is { Phase: ActionPhase.Running, Remaining: > 0 } &&
+                n.Execution.Suspended == null)
+            {
+                var old = n.CurrentToken;
+                if (n.Pursue(urgent[i], _ => true).Step != PursuitStep.Interrupted ||
+                    n.TryCancel(old)) throw new Exception("Interrupted action still active");
+                switches++;
+                decisions++;
+            }
+            if (n.Execution.Current == null && n.Execution.Suspended != null && phase % 2 == 0)
+            {
+                if (n.Pursue(options[i], _ => true).Step == PursuitStep.Resumed) resumed++;
+                decisions++;
+            }
+            else if (n.Execution.Current == null && n.Execution.Suspended != null && phase % 3 != 0)
             {
                 var token = n.SuspendedToken;
                 if (!n.TryResume(token, _ => true)) n.TryCancel(token);
@@ -131,10 +148,11 @@ static void Simulate(int count, int steps, bool save, bool report = false, List<
     var bytes = GC.GetTotalAllocatedBytes(true) - before;
     foreach (var n in crew) n.Dispose();
     NoLeaks();
+    if (trace != null && (switches == 0 || resumed == 0)) throw new Exception("No automatic switching exercised");
     if (report)
     {
         Array.Sort(times);
-        Console.WriteLine(FormattableString.Invariant($"SOAK_PASS runtime={Environment.Version} agents={count} ticks={steps} updates={(long)count * steps} decisions={decisions} completed={completed} failuresInjected={failed} paused={pauses} restored={restored}"));
+        Console.WriteLine(FormattableString.Invariant($"SOAK_PASS runtime={Environment.Version} agents={count} ticks={steps} updates={(long)count * steps} decisions={decisions} completed={completed} failuresInjected={failed} paused={pauses} switched={switches} resumed={resumed} restored={restored}"));
         Console.WriteLine(FormattableString.Invariant($"total_s={timer.Elapsed.TotalSeconds:F3} save_ms={restoreMs:F1} tick_p50_ms={times[steps/2]:F3} tick_p95_ms={times[steps*95/100]:F3} tick_p99_ms={times[steps*99/100]:F3} allocated_B_per_update={bytes / ((long)count * steps)}"));
     }
 }

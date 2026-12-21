@@ -1,5 +1,7 @@
+using System.Text.Json.Nodes;
 using Npc.Decision;
 using Npc.Execution;
+using Npc.Persistence;
 using Samples.Cafe;
 using Samples.Rpg;
 using Xunit;
@@ -277,6 +279,155 @@ public class ExecutionTests
         npc.SetBridge(false);
         Assert.True(npc.TryStart(decision));
         Assert.Equal("follow", npc.ActiveAction);
+    }
+
+    public sealed record Doors(string Id, long Tick) : INpcState;
+
+    private static bool DoorExists(Activity job) => job.TargetId is "door-A" or "door-B";
+
+    private static readonly ActionRule Open = new("open", _ => Evaluation.Allow(1, "allowed"));
+
+    private static (ActionRunner Runner, Npc.Decision.Decision Plan) OpenDoorA(params IActionRule[] rules)
+    {
+        var runner = new ActionRunner("npc");
+        var revision = runner.Observe("open", "door-A", "player");
+        var plan = new Decider().Decide(new NpcInput("npc", revision, "open", new Dictionary<string, int>(), []), rules);
+        return (runner, plan);
+    }
+
+    // "npc"는 실행자 자신이다. 다른 대상에게 쓰라고 수락한 행동을 자신에게 돌리는 경우도 막는다.
+    [Theory]
+    [InlineData("door-B")]
+    [InlineData("npc")]
+    public void AcceptedOrderCannotStartOnAnotherTarget(string other)
+    {
+        var (runner, plan) = OpenDoorA(Open);
+        Assert.Equal(CommandResult.Accepted, plan.Command);
+        Assert.False(runner.TryStart(plan, new ActionPolicy(), _ => true, _ => other));
+        Assert.Null(runner.State.Current);
+        Assert.True(runner.TryStart(plan, new ActionPolicy(), DoorExists, _ => "door-A"));
+        Assert.Equal("door-A", runner.State.Current!.TargetId);
+    }
+
+    [Theory]
+    [InlineData(false, "door-B")]
+    [InlineData(true, "door-B")]
+    [InlineData(false, "npc")]
+    [InlineData(true, "npc")]
+    public void SavedAcceptedOrderCannotMoveToAnotherTarget(bool suspended, string other)
+    {
+        var (runner, plan) = OpenDoorA(Open);
+        Assert.True(runner.TryStart(plan, new ActionPolicy(), DoorExists, _ => "door-A"));
+        if (suspended) Assert.True(runner.TryPause(runner.CurrentToken));
+        var saved = Checkpoint<Doors>.Save("doors", new("npc", 0), runner);
+        var root = JsonNode.Parse(saved)!;
+        root["Execution"]![suspended ? "Suspended" : "Current"]!["TargetId"] = other;
+        Assert.Throws<InvalidDataException>(() => Checkpoint<Doors>.Load("doors", root.ToJsonString()));
+        var state = runner.State;
+        var moved = suspended ? state with { Suspended = state.Suspended! with { TargetId = other } }
+            : state with { Current = state.Current! with { TargetId = other } };
+        Assert.Throws<InvalidDataException>(() => new ActionRunner(moved));
+
+        var loaded = new ActionRunner(Checkpoint<Doors>.Load("doors", saved).Execution);
+        if (suspended) Assert.True(loaded.TryResume(loaded.SuspendedToken, DoorExists));
+        Assert.Equal("door-A", loaded.State.Current!.TargetId);
+        Assert.True(loaded.TryComplete(loaded.CurrentToken, DoorExists));
+    }
+
+    [Fact]
+    public void RefusedOrderMayStillChooseAnotherTarget()
+    {
+        var (runner, plan) = OpenDoorA(new ActionRule("open", _ => Evaluation.Refuse("locked")),
+            new ActionRule("wait", _ => Evaluation.Allow(1, "safe")));
+        Assert.Equal((CommandResult.Refused, "wait"), (plan.Command, plan.SelectedId));
+        Assert.True(runner.TryStart(plan, new ActionPolicy(), DoorExists, _ => "door-B"));
+        var loaded = new ActionRunner(Checkpoint<Doors>.Load("doors",
+            Checkpoint<Doors>.Save("doors", new("npc", 0), runner)).Execution);
+        Assert.Equal("door-B", loaded.State.Current!.TargetId);
+        Assert.True(loaded.TryComplete(loaded.CurrentToken, DoorExists));
+    }
+
+    [Theory]
+    [InlineData("rest")]
+    [InlineData("tidy")]
+    [InlineData("serve")]
+    public void CafeSelfCareAndServiceStillCompleteAfterLoading(string request)
+    {
+        var worker = new Worker("barista", 70);
+        Assert.True(worker.TryStart(worker.Plan(true, 70, request, "order-17")));
+        var loaded = Worker.Load(worker.Save());
+        var job = loaded.Runner.State.Current!;
+        var target = request == "serve" ? "order-17" : "barista";
+        Assert.Equal((CommandResult.Accepted, request), (job.Command, job.ActionId));
+        Assert.Equal((target, target), (job.Order.TargetId, job.TargetId));
+        Assert.Equal("order-17", loaded.World.CustomerId);
+        loaded.AdvanceTo(2);
+        Assert.True(loaded.TryComplete(loaded.Runner.CurrentToken));
+    }
+
+    // 0.5 카페 저장본은 휴식·정리 명령의 대상을 손님 주문으로 기록했다.
+    [Theory]
+    [InlineData("rest", false)]
+    [InlineData("tidy", false)]
+    [InlineData("rest", true)]
+    public void Cafe05SelfCareSaveStillLoadsAndCompletes(string request, bool suspended)
+    {
+        var worker = new Worker("barista", 70);
+        Assert.True(worker.TryStart(worker.Plan(true, 70, request, "order-17")));
+        if (suspended) Assert.True(worker.TryPause(worker.Runner.CurrentToken));
+        var root = JsonNode.Parse(worker.Save())!;
+        root["Execution"]![suspended ? "Suspended" : "Current"]!["Order"]!["TargetId"] = "order-17";
+        var loaded = Worker.Load(root.ToJsonString());
+        if (suspended) Assert.True(loaded.TryResume(loaded.Runner.SuspendedToken));
+        var job = loaded.Runner.State.Current!;
+        Assert.Equal(("barista", "barista"), (job.Order.TargetId, job.TargetId));
+        loaded.AdvanceTo(2);
+        Assert.True(loaded.TryComplete(loaded.Runner.CurrentToken));
+    }
+
+    [Fact]
+    public void Cafe05PendingSelfCareRequestStillLoads()
+    {
+        var worker = new Worker("barista", 70);
+        worker.Plan(true, 70, "rest", "order-17");
+        var root = JsonNode.Parse(worker.Save())!;
+        root["Execution"]!["Pending"]!["TargetId"] = "order-17";
+        var loaded = Worker.Load(root.ToJsonString());
+        Assert.Equal("barista", loaded.Runner.State.Pending!.TargetId);
+        Assert.True(loaded.TryStart(loaded.Reevaluate()));
+        Assert.Equal(("rest", "barista"), (loaded.TaskInProgress, loaded.Runner.State.Current!.Order.TargetId));
+    }
+
+    [Theory]
+    [InlineData("other-order")]
+    [InlineData(null)]
+    public void Cafe05PendingMigrationRequiresCurrentCustomer(string? target)
+    {
+        var worker = new Worker("barista", 70);
+        worker.Plan(true, 70, "rest", "order-17");
+        var root = JsonNode.Parse(worker.Save())!;
+        root["Execution"]!["Pending"]!["TargetId"] = target;
+        Assert.Throws<InvalidDataException>(() => Worker.Load(root.ToJsonString()));
+    }
+
+    [Theory]
+    [InlineData("serve", "TargetId", "order-99")]
+    [InlineData("rest", "TargetId", "order-17")]
+    [InlineData("rest", "OrderTargetId", "order-99")]
+    public void CafeLegacyReadDoesNotAcceptOtherMovedTargets(string request, string field, string value)
+    {
+        var worker = new Worker("barista", 70);
+        Assert.True(worker.TryStart(worker.Plan(true, 70, request, "order-17")));
+        var root = JsonNode.Parse(worker.Save())!;
+        var current = root["Execution"]!["Current"]!;
+        if (field == "TargetId") current["TargetId"] = value;
+        else
+        {
+            // 일반 저장본의 주문 대상만 바꾸면 0.5 형식과 같다. 실제 대상까지 바꾸면 거부해야 한다.
+            current["Order"]!["TargetId"] = value;
+            current["TargetId"] = "someone";
+        }
+        Assert.Throws<InvalidDataException>(() => Worker.Load(root.ToJsonString()));
     }
 
     [Fact]

@@ -1,0 +1,28 @@
+name: "개선 제안 · Feature request"
+description: "구현하고 싶은 장면이나 개선할 점을 설명합니다. Suggest a change or a new example."
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        한국어 또는 영어로 작성하세요. 공개 가능한 예시만 사용하세요.
+        Describe one scene in English or Korean using only information you can share publicly.
+  - type: textarea
+    id: scene
+    attributes:
+      label: "어떤 장면에서 막혔나요? · What are you trying to do?"
+      description: "게임 장르와 현재 어려운 점을 알려 주세요. Include the genre and what is difficult today."
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: "어떤 결과를 원하나요? · What should happen?"
+      description: "플레이어 입력이나 상황이 바뀌면 무엇이 달라져야 하나요? Give one observable outcome."
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: "추가 정보 · Optional context"
+      description: "시도한 방법, 다른 장르의 사례, 엔진 제약도 좋습니다. Share workarounds, another genre, or engine constraints."

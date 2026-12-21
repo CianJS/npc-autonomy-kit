@@ -97,6 +97,7 @@ public sealed class ActionRunner
         var job = new Activity(order, action, targetId, decision.Command, decision.Reason, policy,
             policy.NeedsConsent ? ActionPhase.AwaitingConsent : ActionPhase.Running, policy.Duration, 0, 0, null, false, evidence)
             { GoalUntil = goalUntil };
+        if (State.TargetMoved(job)) return false;
         if (!valid(job))
         {
             Invalidate();

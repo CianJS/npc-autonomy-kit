@@ -117,5 +117,11 @@ public sealed record ExecutionState(string NpcId, long Tick, long Version, Inten
             if (Last.Tick < 0 || Last.Tick > Tick || !Enum.IsDefined(Last.Status))
                 throw new ArgumentException("Invalid outcome.");
         }
+        if (TargetMoved(Current) || TargetMoved(Suspended))
+            throw new InvalidDataException("Accepted order applied to another target.");
     }
+
+    // 대상을 지정해 수락한 명령은 그 대상에만 적용한다. 거절 뒤 대안과 대상 없는 명령은 제외한다.
+    internal bool TargetMoved(Activity? job) =>
+        job is { Command: CommandResult.Accepted, Order.TargetId: { } requested } && job.TargetId != requested;
 }
