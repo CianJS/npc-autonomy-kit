@@ -13,8 +13,9 @@ esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 sources() {
+    # Use the same filename marker in Git Bash and Linux for a comparable manifest.
     find src -type d \( -name bin -o -name obj \) -prune -o -type f -print0 |
-        LC_ALL=C sort -z | xargs -0 sha256sum
+        LC_ALL=C sort -z | xargs -0 sha256sum --binary
 }
 sha256sum -c verification/core-before.sha256
 for required in Cafe Rpg Survival Strategy Life Sports Rhythm; do
