@@ -1,20 +1,44 @@
-# NPC Autonomy Kit 0.3.0
+# NPC Autonomy Kit 0.5.0
 
-NPC가 과거 사건과 현재 상태를 바탕으로 다음 행동을 선택하는 C# 보일러플레이트다. 플레이어가 동료를 두고 떠나면 다음 날 그 동료가 먼저 다리를 건너기를 거절할 수 있다. 같은 신뢰도에서도 화해가 이뤄지면 선택이 달라진다.
+게임이 상황과 행동 후보를 주면 NPC가 목표, 성향, 과거 경험을 바탕으로 다음 일을 고르는 C# 라이브러리다. 동료가 먼저 맡은 일은 양보하고, 명령을 거절했다면 대안을 고를 수 있다. 게임이 이동과 대화, 보상 처리를 맡는다.
 
-개발에는 **.NET 11 SDK**를 사용한다. 공통 라이브러리 여섯 개는 모두 **net10.0**이며, 게임 엔진·LLM·DB·외부 NuGet 패키지에 의존하지 않는다. 샘플과 테스트는 런타임 10이 없으면 11로 실행할 수 있다.
+키트를 빌드할 때는 **.NET 11 SDK**를 사용한다. 게임에는 **.NET Standard 2.1 단일 DLL** 또는 기존 **net10.0 모듈**을 연결한다. 기본 구성은 엔진, 언어 모델, 네트워크나 DB 없이 동작한다.
 
-## 시작하기
+0.5.0에서는 일지에서 밀려난 중요한 사건을 기억하고, 상대에게 먼저 말을 걸 수 있다. RPG 동료가 자신을 두고 간 횟수를 세고 생활 게임의 이웃이 예전 선물을 떠올리는 [여섯 장르 예제](samples/Dialogue/DialogueExamples.cs)가 있다. [선택형 로컬 대화 모듈](docs/dialogue.md)은 같은 PC의 소형 모델로 표현을 고른다. 게임이 사실과 행동을 확정하며 모델이 늦거나 꺼져 있으면 준비한 표현을 쓴다.
 
-[.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)와 Git을 설치한 뒤 저장소 접근 권한이 있는 계정으로 실행한다. 최초 복원에는 NuGet 접속이 필요할 수 있다.
+Windows x64와 PowerShell 7에서 예제를 실행한다. 첫 줄은 모델을 설치하지 않아도 된다. 두 번째 줄은 로컬 모델을 사용할 PC에서 한 번만 실행한다.
+
+```powershell
+pwsh -File ./tools/Demo-Dialogue.ps1 -Offline
+pwsh -File ./tools/Install-LocalModel.ps1
+pwsh -File ./tools/Demo-Dialogue.ps1 -Threads 2
+```
+
+## 게임에 넣기
+
+배포 ZIP에 들어 있는 파일을 사용하거나 0.5.0 소스가 있는 폴더에서 `dotnet pack src/Npc.Autonomy -c Release`를 실행한다. 선택형 연결 모듈은 `dotnet pack src/Npc.LocalLlm -c Release`로 만든다. 같은 형식이 두 번 들어가지 않도록 한 배포 방식만 선택한다.
+
+| 게임 환경 | 연결하는 파일 |
+| --- | --- |
+| Unity | `artifacts/com.cianjs.npc-autonomy` 폴더 전체를 프로젝트의 `Packages`로 복사 |
+| Godot .NET 및 C# 호스트 | 위 폴더의 `Npc.Autonomy.dll` 한 개를 참조 |
+| 로컬 NuGet | `artifacts/packages`를 원본으로 지정해 `CianJS.Npc.Autonomy` 0.5.0 설치 |
+| 개별 기능만 쓰는 .NET 프로젝트 | ZIP의 `artifacts/modules/net10.0` 또는 아래의 원래 프로젝트 참조 사용. `Npc.Persistence`는 소스의 별도 프로젝트에서 빌드 |
+
+[첫 행동 예제](src/Npc.Autonomy/README.md) · [엔진별 설치와 저장·업데이트](docs/ports.md) · [6개 장르의 독립 실행 코드](samples/Ports) · [단계별 검증과 CPU 실측](docs/verification-0.5.md)
+
+## 저장소에서 빌드하고 예제 실행하기
+
+[.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)와 Git을 설치한 뒤 0.5.0 작업 폴더에서 실행한다. 최초 복원에는 NuGet 접속이 필요할 수 있다.
 
 ```bash
-git clone https://github.com/CianJS/npc-autonomy-kit.git
-cd npc-autonomy-kit
 dotnet --version
 dotnet restore --locked-mode
 dotnet build -c Release --no-restore -warnaserror
 dotnet test -c Release --no-build
+dotnet pack src/Npc.Autonomy -c Release --no-build
+dotnet pack src/Npc.LocalLlm -c Release --no-build
+bash verification/verify-genres.sh portable net10.0
 dotnet run --project samples/Rpg -c Release --no-build -- --story
 dotnet run --project samples/Cafe -c Release --no-build -- --story
 dotnet run --project samples/Rpg -c Release --no-build -- --lifecycle
@@ -38,6 +62,8 @@ dotnet run --project samples/Cafe -c Release --no-build -- --lifecycle
 
 | 프로젝트 | 공개 형식 | 책임 |
 | --- | --- | --- |
+| [Npc.Autonomy](src/Npc.Autonomy) | `NpcAgent`, `Goal`, `Opportunity`, `WorkBoard`, `AgentSnapshot`, `DialogueService` | 행동 후보 평가, 성향과 경험 반영, 예약, 실행, 장기 기억, 대화, 저장·복원 |
+| [Npc.LocalLlm](src/Npc.LocalLlm) | `LlamaCppModel` | 선택형 로컬 서버 통신, 대사 후보 선택과 실험용 자유 생성 |
 | [Npc.Decision](src/Npc.Decision) | `Decider` | 명령 수락·거부·불가 구분, 대안 선택, 후보별 점수와 사유 반환 |
 | [Npc.Memory](src/Npc.Memory) | `MemoryJournal` | 사건 기록, 관련 기억 회상, 중요도와 시간에 따른 보존, 만료와 해결 |
 | [Npc.Relationship](src/Npc.Relationship) | `TrustMap` | 상대별 단방향 신뢰, 마지막 반영 사건 관리 |
@@ -100,7 +126,7 @@ if (loaded.TryComplete(token)) Console.WriteLine("동행 완료");
 ## 개발 문서
 
 - [사건 처리 계약, 게임별 수치, 조사 자료와 설계 근거](docs/design.md)
-- [테스트 결과와 DLL 이식·Godot 재현 절차](docs/verification.md)
+- [0.5.0 검증 기록](docs/verification-0.5.md)과 [0.4.0 검증 기록](docs/verification.md)
 - 0.1.0 배포 당시의 [설계서](docs/v0.1/NPC-자율행동-보일러플레이트-설계서.md)와 [검증 보고서](docs/v0.1/NPC-자율행동-검증보고서.md)
 
-현재 범위는 행동 선택과 실행 관리, 기억, 신뢰, 감정, 저장·복원과 게임 연결 예제다. 장기 목표 생성, 여러 단계의 자동 계획, 영구 성격 변화는 후속 검토 대상이다.
+목표와 행동의 의미는 게임이 정한다. 키트는 주어진 후보 안에서 판단한다. 장기 목표 생성, 여러 단계의 자동 계획, 영구 성격 변화와 무제한 다회차 채팅은 제공하지 않는다. 이전 [명령 분류 실험](docs/verification.md#로컬-언어-모델-실험)은 게임과 분리돼 있다.

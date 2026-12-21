@@ -4,7 +4,19 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup>
+  <PropertyGroup Condition="Exists('Npc.Autonomy.dll')">
+    <DefineConstants>$(DefineConstants);PORTABLE_KIT</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="Exists('Npc.LocalLlm.dll')">
+    <DefineConstants>$(DefineConstants);LOCAL_DIALOGUE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('Npc.LocalLlm.dll')">
+    <Reference Include="Npc.LocalLlm" HintPath="Npc.LocalLlm.dll" Private="true" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('Npc.Autonomy.dll')">
+    <Reference Include="Npc.Autonomy" HintPath="Npc.Autonomy.dll" Private="true" />
+  </ItemGroup>
+  <ItemGroup Condition="!Exists('Npc.Autonomy.dll')">
     <Reference Include="Npc.Decision">
       <HintPath>../../src/Npc.Decision/bin/Release/net10.0/Npc.Decision.dll</HintPath>
       <Private>true</Private>

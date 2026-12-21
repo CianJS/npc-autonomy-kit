@@ -6,7 +6,7 @@ namespace Npc.Execution;
 public sealed class ActionRunner
 {
     // 기존 판단기의 long Revision 계약을 유지한다. 저장한 논리 버전과 실행용 번호는 다르다.
-    private static long _nextRevision = Random.Shared.NextInt64(1, long.MaxValue / 2);
+    private static long _nextRevision = BitConverter.ToInt64(Guid.NewGuid().ToByteArray(), 0) & (long.MaxValue / 2);
     private long _revision;
     public Guid Generation { get; } = Guid.NewGuid();
     public Guid CurrentToken { get; private set; }
@@ -20,6 +20,9 @@ public sealed class ActionRunner
     {
         ArgumentNullException.ThrowIfNull(state);
         state.Validate();
+#if NETSTANDARD2_1
+        state = state with { Cooldowns = Array.AsReadOnly(state.Cooldowns.ToArray()) };
+#endif
         State = state;
         // 복원 전의 명령 결과와 지연 콜백은 재사용할 수 없다.
         if (state.Current != null) CurrentToken = Guid.NewGuid();
@@ -53,6 +56,7 @@ public sealed class ActionRunner
     public IReadOnlyList<IActionRule> FilterByTarget(IReadOnlyList<IActionRule> rules, Func<string, string?> target)
     {
         var state = State;
+        if (state.Current == null && state.Suspended == null && !state.Cooldowns.Any()) return rules;
         return rules.Select(rule =>
         {
             string? targetId = target(rule.Id);
@@ -64,7 +68,10 @@ public sealed class ActionRunner
     }
 
     public bool TryStart(Npc.Decision.Decision decision, ActionPolicy policy, Func<Activity, bool> valid,
-        Func<string, string?>? target = null)
+        Func<string, string?>? target = null) => TryStart(decision, policy, valid, target, null);
+
+    public bool TryStart(Npc.Decision.Decision decision, ActionPolicy policy, Func<Activity, bool> valid,
+        Func<string, string?>? target, long? goalUntil)
     {
         ArgumentNullException.ThrowIfNull(decision);
         ArgumentNullException.ThrowIfNull(policy);
@@ -75,7 +82,7 @@ public sealed class ActionRunner
             return false;
 
         string? targetId = target == null ? order.TargetId : target(action);
-        if (!Available(action, targetId)) return false;
+        if (goalUntil <= State.Tick || !Available(action, targetId)) return false;
         var requested = decision.Trace.FirstOrDefault(t => t.Id == order.RequestedId);
         var expected = requested?.Evaluation.Status switch
         {
@@ -88,7 +95,8 @@ public sealed class ActionRunner
         var chosen = decision.Trace.First(t => t.Id == action);
         var evidence = requested?.Evaluation.EvidenceId ?? chosen.Evaluation.EvidenceId;
         var job = new Activity(order, action, targetId, decision.Command, decision.Reason, policy,
-            policy.NeedsConsent ? ActionPhase.AwaitingConsent : ActionPhase.Running, policy.Duration, 0, 0, null, false, evidence);
+            policy.NeedsConsent ? ActionPhase.AwaitingConsent : ActionPhase.Running, policy.Duration, 0, 0, null, false, evidence)
+            { GoalUntil = goalUntil };
         if (!valid(job))
         {
             Invalidate();
@@ -179,12 +187,22 @@ public sealed class ActionRunner
             ActionPhase.RetryWait => current with { RetryIn = Math.Max(0, current.RetryIn - delta) },
             _ => current
         };
-        Set(State with
+        var next = State with
         {
             Tick = tick, Current = current,
-            Cooldowns = [.. State.Cooldowns.Where(c => c.Remaining > delta)
+            Cooldowns = !State.Cooldowns.Any() ? State.Cooldowns : [.. State.Cooldowns.Where(c => c.Remaining > delta)
                 .Select(c => c with { Remaining = c.Remaining - delta })]
-        });
+        };
+        // 시간 점프도 순차 실행과 같은 시간순으로 쿨다운을 기록한다.
+        if (next.Suspended?.GoalUntil is long first && first <= tick && first < current?.GoalUntil)
+            next = Finish(next, next.Suspended, EndStatus.Cancelled, "goal_expired", first, true);
+        if (current?.GoalUntil is long end && end <= tick)
+            next = Finish(next, current, EndStatus.Cancelled, "goal_expired", end, false);
+        if (next.Suspended?.GoalUntil is long pausedEnd && pausedEnd <= tick)
+            next = Finish(next, next.Suspended, EndStatus.Cancelled, "goal_expired", pausedEnd, true);
+        Set(next);
+        if (next.Current == null) CurrentToken = Guid.Empty;
+        if (next.Suspended == null) SuspendedToken = Guid.Empty;
     }
 
     private bool Is(Guid token, ActionPhase phase) =>
@@ -209,14 +227,26 @@ public sealed class ActionRunner
 
     private void End(Activity job, EndStatus status, string reason, bool suspended = false)
     {
-        var cooldowns = State.Cooldowns;
-        if (job.Policy.Cooldown > 0)
-            cooldowns = cooldowns.Add(new(job.ActionId, job.TargetId, job.Policy.Cooldown));
-        var next = suspended ? State with { Suspended = null } : State with { Current = null };
-        Set(next with { Cooldowns = cooldowns,
-            Last = new(job.Order.Id, job.ActionId, status, reason, State.Tick) });
+        Set(Finish(State, job, status, reason, State.Tick, suspended));
         if (suspended) SuspendedToken = Guid.Empty;
         else CurrentToken = Guid.Empty;
+    }
+
+    private static ExecutionState Finish(ExecutionState state, Activity job, EndStatus status,
+        string reason, long endedAt, bool suspended)
+    {
+        // 여러 기한을 건너뛰어도 각 취소 시점부터 쿨다운을 재고 가장 늦은 결과를 보존한다.
+        var cooldowns = state.Cooldowns;
+        var remaining = job.Policy.Cooldown - (state.Tick - endedAt);
+        if (remaining > 0)
+#if NETSTANDARD2_1
+            cooldowns = [.. cooldowns, new Cooldown(job.ActionId, job.TargetId, remaining)];
+#else
+            cooldowns = cooldowns.Add(new(job.ActionId, job.TargetId, remaining));
+#endif
+        var last = state.Last?.Tick > endedAt ? state.Last : new Outcome(job.Order.Id, job.ActionId, status, reason, endedAt);
+        return state with { Current = suspended ? state.Current : null, Suspended = suspended ? null : state.Suspended,
+            Cooldowns = cooldowns, Last = last };
     }
 
     private void Set(ExecutionState next, bool retainOrder = false)

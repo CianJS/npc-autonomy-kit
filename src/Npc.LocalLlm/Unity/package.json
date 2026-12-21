@@ -1,0 +1,8 @@
+{
+  "name": "com.cianjs.npc-local-llm",
+  "displayName": "NPC Autonomy Kit Local LLM",
+  "version": "0.5.0",
+  "description": "Optional loopback client for llama.cpp. Install the NPC Autonomy Kit package alongside it.",
+  "unity": "6000.0",
+  "dependencies": { "com.cianjs.npc-autonomy": "0.5.0" }
+}

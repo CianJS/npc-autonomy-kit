@@ -20,10 +20,20 @@ public partial class Greenhouse : Node
     private ActionRunner _runner = new("gardener");
     private int _waterCount;
 
+#if LOCAL_DIALOGUE
+    public override async void _Ready()
+#else
     public override void _Ready()
+#endif
     {
         try
         {
+#if PORTABLE_KIT
+            GD.Print("PORTABLE_ENGINE_PASS Rpg Cafe Survival Strategy Life Sports " + EngineProbe.Run());
+#endif
+#if LOCAL_DIALOGUE
+            GD.Print(await EngineDialogueProbe.Run(int.Parse(OS.GetCmdlineUserArgs()[0])));
+#endif
             var soil = GetNode("Soil");
             soil.SetMeta("wet", false);
             var stale = Decide("water");

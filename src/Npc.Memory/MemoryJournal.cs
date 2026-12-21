@@ -1,4 +1,6 @@
+#if !NETSTANDARD2_1
 using System.Text.Json.Serialization;
+#endif
 
 namespace Npc.Memory;
 
@@ -10,11 +12,20 @@ public sealed class MemoryJournal
     public long Tick { get; }
     public IReadOnlyList<Entry> History { get; }
 
+#if NETSTANDARD2_1
+    internal bool MissingHistory { get; }
+
+    public MemoryJournal(int capacity = 64, long lastId = 0, long tick = 0, IReadOnlyList<Entry>? history = null)
+    {
+        MissingHistory = history == null;
+        history ??= Array.Empty<Entry>();
+#else
     public MemoryJournal(int capacity = 64) : this(capacity, 0, 0, []) { }
 
     [JsonConstructor]
     public MemoryJournal(int capacity, long lastId, long tick, IReadOnlyList<Entry> history)
     {
+#endif
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         ArgumentOutOfRangeException.ThrowIfNegative(lastId);
         ArgumentOutOfRangeException.ThrowIfNegative(tick);
@@ -36,6 +47,14 @@ public sealed class MemoryJournal
         LastId = lastId;
         Tick = tick;
         History = Array.AsReadOnly(history.ToArray());
+    }
+
+    private MemoryJournal(MemoryJournal previous, long tick)
+    {
+        Capacity = previous.Capacity;
+        LastId = previous.LastId;
+        Tick = tick;
+        History = previous.History;
     }
 
     // ID 범위 외에 양쪽 링크와 사건 당사자를 함께 검사한다.
@@ -74,7 +93,11 @@ public sealed class MemoryJournal
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(tick, Tick);
         if (tick == Tick) return this;
-        return new(Capacity, LastId, tick, History.Where(x => !x.Expired(tick)).ToArray());
+        // 만료된 기억이 없으면 검증을 마친 불변 목록을 그대로 공유한다.
+        for (int i = 0; i < History.Count; i++)
+            if (History[i].Expired(tick))
+                return new(Capacity, LastId, tick, History.Where(x => !x.Expired(tick)).ToArray());
+        return new(this, tick);
     }
 
     /// <summary>이미 처리한 순번은 무시한다. 해결 사건은 같은 대상의 유효한 원인 한 건만 닫는다.</summary>
@@ -111,19 +134,25 @@ public sealed class MemoryJournal
 
     /// <summary>관련 사건 중 강한 기억을 추린 후 판단기에 필요한 과거→현재 순서로 반환한다.</summary>
     public IReadOnlyList<Experience> Recall(string? subjectId = null, string? kind = null, int limit = 8,
-        PerceptionType? perception = null)
+        PerceptionType? perception = null) =>
+        RecallWhere(e => (perception is null || e.Perception == perception)
+            && (subjectId is null || e.SubjectId == subjectId)
+            && (kind is null || e.Kind == kind), limit);
+
+    public IReadOnlyList<Experience> RecallWhere(Func<Experience, bool> include, int limit = 8,
+        bool prioritizePinned = false)
     {
+        ArgumentNullException.ThrowIfNull(include);
         ArgumentOutOfRangeException.ThrowIfNegative(limit);
-        return History.Where(x => x.ResolvedBy is null
-                && (perception is null || x.Event.Perception == perception)
-                && (subjectId is null || x.Event.SubjectId == subjectId)
-                && (kind is null || x.Event.Kind == kind))
-            .OrderByDescending(x => x.Strength(Tick))
+        var matches = History.Where(x => x.ResolvedBy is null && include(x.Event));
+        if (History.Count <= limit) return matches.Select(x => x.Event).ToArray();
+        return matches.OrderByDescending(x => prioritizePinned && x.Event.Pinned)
+            .ThenByDescending(x => x.Strength(Tick))
             .ThenByDescending(x => x.Event.Id)
             .Take(limit).Select(x => x.Event).OrderBy(x => x.Id).ToArray();
     }
 
-    private static void Validate(Experience e)
+    public static void Validate(Experience e)
     {
         ArgumentNullException.ThrowIfNull(e);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(e.Id);

@@ -1,4 +1,6 @@
+#if !NETSTANDARD2_1
 using System.Text.Json.Serialization;
+#endif
 
 namespace Npc.Memory;
 
@@ -10,7 +12,10 @@ public sealed record Experience(long Id, long Tick, string SubjectId, string Kin
     string? TargetId = null, string? ObserverId = null, PerceptionType Perception = PerceptionType.Direct,
     string? LocationId = null, long? SourceEventId = null)
 {
-    [JsonIgnore] public string ActorId => SubjectId;
+#if !NETSTANDARD2_1
+    [JsonIgnore]
+#endif
+    public string ActorId => SubjectId;
     public bool Expired(long now) => Lifetime is long life && now - Tick >= life;
 }
 

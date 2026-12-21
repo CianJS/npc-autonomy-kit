@@ -1,4 +1,6 @@
+#if !NETSTANDARD2_1
 using System.Text.Json.Serialization;
+#endif
 
 namespace Npc.Emotion;
 
@@ -11,14 +13,30 @@ public sealed class EmotionState
     public long LastId { get; }
     public IReadOnlyList<Feeling> Active { get; }
 
+#if NETSTANDARD2_1
+    internal bool MissingActive { get; }
+
+    public EmotionState(long tick = 0, long lastId = 0, IReadOnlyList<Feeling>? active = null)
+    {
+        MissingActive = active == null;
+        active ??= Array.Empty<Feeling>();
+#else
     public EmotionState() : this(0, 0, []) { }
 
     [JsonConstructor]
     public EmotionState(long tick, long lastId, IReadOnlyList<Feeling> active)
     {
+#endif
         ArgumentOutOfRangeException.ThrowIfNegative(tick);
         ArgumentOutOfRangeException.ThrowIfNegative(lastId);
         ArgumentNullException.ThrowIfNull(active);
+        Tick = tick;
+        LastId = lastId;
+        if (active.Count == 0)
+        {
+            Active = Array.Empty<Feeling>();
+            return;
+        }
         var keys = new HashSet<(string, string)>();
         foreach (var f in active)
         {
@@ -28,8 +46,6 @@ public sealed class EmotionState
                 || f.Intensity is < 1 or > 100 || !keys.Add((f.SubjectId, f.Kind)))
                 throw new ArgumentException("Invalid or duplicate feeling.", nameof(active));
         }
-        Tick = tick;
-        LastId = lastId;
         Active = Array.AsReadOnly(active.ToArray());
     }
 
@@ -40,6 +56,7 @@ public sealed class EmotionState
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(tick, Tick);
         if (tick == Tick) return this;
+        if (Active.Count == 0) return new(tick, LastId, Active);
         // 최대 강도는 100이고 매 틱 최소 1이 감소한다. 큰 시간 점프도 곱셈 전에 제한한다.
         int elapsed = (int)Math.Min(100, tick - Tick);
         var remaining = Active.Select(f => f with { Intensity = f.Intensity - elapsed * f.DecayPerTick })

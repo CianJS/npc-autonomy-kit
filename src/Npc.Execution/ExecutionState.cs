@@ -1,4 +1,6 @@
+#if !NETSTANDARD2_1
 using System.Collections.Immutable;
+#endif
 using Npc.Decision;
 
 namespace Npc.Execution;
@@ -20,18 +22,33 @@ public sealed record ActionPolicy(long Duration = 0, long Cooldown = 1, int MaxR
 public sealed record Intent(long Id, string? RequestedId, string? TargetId, string? RequesterId);
 public sealed record Activity(Intent Order, string ActionId, string? TargetId, CommandResult Command, string Reason,
     ActionPolicy Policy, ActionPhase Phase, long Remaining, int Retries, long RetryIn, string? LastFailure,
-    bool ConsentGranted, string? EvidenceId);
+    bool ConsentGranted, string? EvidenceId)
+{
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public long? GoalUntil { get; init; }
+}
 public sealed record Cooldown(string ActionId, string? TargetId, long Remaining);
 public sealed record Outcome(long OrderId, string ActionId, EndStatus Status, string Reason, long Tick);
 
 /// <summary>게임이 저장할 논리 상태. 실행 중에 발급한 토큰은 포함하지 않는다.</summary>
 public sealed record ExecutionState(string NpcId, long Tick, long Version, Intent? Pending,
+#if NETSTANDARD2_1
+    Activity? Current, Activity? Suspended, IReadOnlyList<Cooldown> Cooldowns, Outcome? Last)
+#else
     Activity? Current, Activity? Suspended, ImmutableArray<Cooldown> Cooldowns, Outcome? Last)
+#endif
 {
     public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(NpcId);
-        if (Tick < 0 || Version < 0 || Version == long.MaxValue || Cooldowns.IsDefault)
+#if NETSTANDARD2_1
+        if (Cooldowns == null) throw new ArgumentException("Missing cooldowns.");
+#else
+        if (Cooldowns.IsDefault) throw new ArgumentException("Missing cooldowns.");
+#endif
+        if (Tick < 0 || Version < 0 || Version == long.MaxValue)
             throw new ArgumentException("Invalid execution clock.");
         var ids = new HashSet<long>();
         var keys = new HashSet<(string, string?)>();
@@ -61,7 +78,7 @@ public sealed record ExecutionState(string NpcId, long Tick, long Version, Inten
             job.Policy.Validate();
             ArgumentException.ThrowIfNullOrWhiteSpace(job.Reason);
             var policy = job.Policy;
-            if (!Enum.IsDefined(job.Phase) || !Enum.IsDefined(job.Command)
+            if (job.GoalUntil <= Tick || !Enum.IsDefined(job.Phase) || !Enum.IsDefined(job.Command)
                 || (job.Order.RequestedId == null) != (job.Command == CommandResult.None)
                 || (job.Order.RequestedId == job.ActionId) != (job.Command == CommandResult.Accepted)
                 || job.ConsentGranted != (policy.NeedsConsent && job.Phase != ActionPhase.AwaitingConsent)

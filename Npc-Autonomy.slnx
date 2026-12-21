@@ -1,5 +1,7 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Npc.Autonomy/Npc.Autonomy.csproj" />
+    <Project Path="src/Npc.LocalLlm/Npc.LocalLlm.csproj" />
     <Project Path="src/Npc.Decision/Npc.Decision.csproj" />
     <Project Path="src/Npc.Memory/Npc.Memory.csproj" />
     <Project Path="src/Npc.Relationship/Npc.Relationship.csproj" />
@@ -14,5 +16,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Npc.Decision.Tests/Npc.Decision.Tests.csproj" />
+    <Project Path="tests/Npc.LocalLlm.Tests/Npc.LocalLlm.Tests.csproj" />
   </Folder>
 </Solution>

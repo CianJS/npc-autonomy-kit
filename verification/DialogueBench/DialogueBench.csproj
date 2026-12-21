@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Npc.Autonomy" HintPath="../../artifacts/com.cianjs.npc-autonomy/Npc.Autonomy.dll" />
+    <Reference Include="Npc.LocalLlm" HintPath="../../artifacts/com.cianjs.npc-local-llm/Npc.LocalLlm.dll" />
+    <Compile Include="../../samples/Dialogue/DialogueExamples.cs" />
+  </ItemGroup>
+</Project>

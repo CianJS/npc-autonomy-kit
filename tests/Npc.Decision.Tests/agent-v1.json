@@ -1,0 +1,110 @@
+{
+  "Version": 1,
+  "Game": "village",
+  "Execution": {
+    "NpcId": "ariel",
+    "Tick": 0,
+    "Version": 4,
+    "Pending": null,
+    "Current": {
+      "Order": {
+        "Id": 3,
+        "RequestedId": "follow",
+        "TargetId": "gate",
+        "RequesterId": null
+      },
+      "ActionId": "follow",
+      "TargetId": "gate",
+      "Command": 1,
+      "Reason": "accepted",
+      "Policy": {
+        "Duration": 2,
+        "Cooldown": 1,
+        "MaxRetries": 0,
+        "RetryDelay": 1,
+        "NeedsConsent": false
+      },
+      "Phase": 1,
+      "Remaining": 2,
+      "Retries": 0,
+      "RetryIn": 0,
+      "LastFailure": null,
+      "ConsentGranted": false,
+      "EvidenceId": null,
+      "GoalUntil": null
+    },
+    "Suspended": null,
+    "Cooldowns": [],
+    "Last": null
+  },
+  "Journal": {
+    "Capacity": 64,
+    "LastId": 2,
+    "Tick": 0,
+    "History": [
+      {
+        "Event": {
+          "Id": 1,
+          "Tick": 0,
+          "SubjectId": "player",
+          "Kind": "gift",
+          "Importance": 70,
+          "Lifetime": null,
+          "Pinned": true,
+          "TargetId": "ariel",
+          "ObserverId": "ariel",
+          "Perception": 0,
+          "LocationId": null,
+          "SourceEventId": null,
+          "ActorId": "player"
+        },
+        "ResolvedBy": null,
+        "Resolution": null,
+        "Resolves": null
+      },
+      {
+        "Event": {
+          "Id": 2,
+          "Tick": 0,
+          "SubjectId": "aid",
+          "Kind": "npc.feedback.positive",
+          "Importance": 12,
+          "Lifetime": 48,
+          "Pinned": false,
+          "TargetId": "ariel",
+          "ObserverId": "ariel",
+          "Perception": 0,
+          "LocationId": null,
+          "SourceEventId": null,
+          "ActorId": "aid"
+        },
+        "ResolvedBy": null,
+        "Resolution": null,
+        "Resolves": null
+      }
+    ]
+  },
+  "Trust": {
+    "Initial": 50,
+    "Links": {
+      "player": {
+        "Value": 60,
+        "LastEventId": 1
+      }
+    }
+  },
+  "Emotions": {
+    "Tick": 0,
+    "LastId": 1,
+    "Active": [
+      {
+        "SubjectId": "player",
+        "Kind": "joy",
+        "Intensity": 20,
+        "DecayPerTick": 1,
+        "SourceEventId": 1
+      }
+    ]
+  },
+  "Preferences": {}
+}

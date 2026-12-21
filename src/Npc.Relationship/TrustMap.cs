@@ -1,5 +1,9 @@
+#if NETSTANDARD2_1
+using System.Collections.ObjectModel;
+#else
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
+#endif
 
 namespace Npc.Relationship;
 
@@ -10,6 +14,15 @@ public sealed record Trust(int Value, long LastEventId);
 public sealed class TrustMap
 {
     public int Initial { get; }
+#if NETSTANDARD2_1
+    public IReadOnlyDictionary<string, Trust> Links { get; }
+    internal bool MissingLinks { get; }
+
+    public TrustMap(int initial = 50, IReadOnlyDictionary<string, Trust>? links = null)
+    {
+        MissingLinks = links == null;
+        links ??= new Dictionary<string, Trust>();
+#else
     public ImmutableDictionary<string, Trust> Links { get; }
 
     public TrustMap(int initial = 50) : this(initial, ImmutableDictionary<string, Trust>.Empty) { }
@@ -17,6 +30,7 @@ public sealed class TrustMap
     [JsonConstructor]
     public TrustMap(int initial, ImmutableDictionary<string, Trust> links)
     {
+#endif
         if (initial is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(initial));
         ArgumentNullException.ThrowIfNull(links);
         foreach (var (key, entry) in links)
@@ -26,13 +40,22 @@ public sealed class TrustMap
                 throw new ArgumentException("Invalid trust entry.", nameof(links));
         }
         Initial = initial;
+#if NETSTANDARD2_1
+        Links = new ReadOnlyDictionary<string, Trust>(new Dictionary<string, Trust>(links, StringComparer.Ordinal));
+#else
         Links = links.WithComparers(StringComparer.Ordinal);
+#endif
     }
 
     private TrustMap(TrustMap source, string targetId, Trust value)
     {
         Initial = source.Initial;
+#if NETSTANDARD2_1
+        Links = new ReadOnlyDictionary<string, Trust>(new Dictionary<string, Trust>(source.Links, StringComparer.Ordinal)
+            { [targetId] = value });
+#else
         Links = source.Links.SetItem(targetId, value);
+#endif
     }
 
     public int Get(string targetId)

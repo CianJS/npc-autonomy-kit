@@ -21,7 +21,7 @@ dotnet restore --locked-mode
 dotnet build -c Release --no-restore -warnaserror
 for module in "${modules[@]}"; do
     dll="src/$module/bin/Release/net10.0/$module.dll"
-    sha256sum "$dll" | sed 's|  .*/|  |' >> "$temp/dlls"
+    (cd "$(dirname "$dll")" && sha256sum "$module.dll") >> "$temp/dlls"
 done
 
 # 임시 폴더에 게임과 연결 코드만 복사한다. 공통 프로젝트 참조는 모두 DLL 참조로 교체한다.
@@ -66,10 +66,12 @@ done
 # DLL로 참조 방식을 바꿔 임시 테스트 프로젝트의 패키지 의존성을 다시 계산한다.
 work="$temp/regression"
 prepare "$work"
+cp src/Npc.Autonomy/bin/Release/net10.0/Npc.Autonomy.dll "$work/lib/"
+(cd src/Npc.Autonomy/bin/Release/net10.0 && sha256sum Npc.Autonomy.dll) >> "$temp/dlls"
 for project in samples/Rpg samples/Cafe tests/Npc.Decision.Tests; do
     copy_project "$project" "$work"
 done
-cp tests/Npc.Decision.Tests/{NPC-판단-검증사례,cases.v01}.json "$work/tests/Npc.Decision.Tests/"
+cp tests/Npc.Decision.Tests/{NPC-판단-검증사례,cases.v01,agent-v1}.json "$work/tests/Npc.Decision.Tests/"
 (
     cd "$work"
     test ! -e src
