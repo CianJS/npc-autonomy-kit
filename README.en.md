@@ -21,7 +21,9 @@ Look for both `INN_PASS first=greet` and `INN_PASS first=tidy`. To play in Korea
 
 ## Add it to a game
 
-Run `dotnet pack src/Npc.Autonomy -c Release` from the repository root. Choose one integration.
+For prebuilt binaries, download [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip) and follow the [installation guide](docs/install.md). The [release page](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) also provides two NuGet packages and SHA-256 checksums.
+
+To build from source, run `dotnet pack src/Npc.Autonomy -c Release` from the repository root. Choose one integration.
 
 | Host | Use |
 | --- | --- |
@@ -65,5 +67,7 @@ The demo runs inference on the CPU. In [one test on a Ryzen 9 5900X](docs/verifi
 ## Contributing and license
 
 [Issues and pull requests](CONTRIBUTING.md) are welcome in English or Korean. A short example of what the player did and what the NPC did next helps us reproduce a problem. Please remove private data before posting.
+
+[Kit CI](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml) tests each PR against seven genres, both distribution formats, and .NET 10 and 11.
 
 The kit and samples use the [MIT License](LICENSE.md). Keep the copyright and license notice with redistributions. The optional [llama.cpp](https://github.com/ggml-org/llama.cpp), [Kanana](https://huggingface.co/kakaocorp/kanana-1.5-2.1b-instruct-2505), and [Qwen3](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF) downloads have their own licenses.

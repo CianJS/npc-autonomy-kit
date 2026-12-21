@@ -22,6 +22,8 @@ dotnet run --project samples/Rpg -c Release --no-build -- --lifecycle
 dotnet run --project samples/Cafe -c Release --no-build -- --lifecycle
 ```
 
+솔루션 빌드와 두 `dotnet pack`이 끝나면 PowerShell 7에서 `./verification/verify-package.ps1`로 빈 캐시에 설치해 보고 `./tools/Pack-Release.ps1`로 배포 파일을 만든다. `artifacts/release/1.0.0`에 [설치 안내](install.md)를 포함한 ZIP, NuGet 패키지 두 개와 `SHA256SUMS`가 생성된다. [Kit CI](../.github/workflows/ci.yml)는 여기까지 검증하고 GitHub 릴리스는 별도로 발행한다.
+
 `--lifecycle`로 실행과 복원까지 확인한다. RPG에서는 같은 사건을 겪은 동료, 목격한 동료, 전해 들은 동료의 선택을 비교한다. 동행 제안을 저장한 뒤 복원하고 승인·중단·재개를 거쳐 한 번만 완료한다. 카페에서는 동료를 돕다 실패한 직원이 저장 후 재시도해 일을 마친다. 직후 10회 판단에서 같은 보답이 반복되는지 검사한다.
 
 `--story`는 한 인물의 상태를 사건 순서대로 갱신한다. 중간에 JSON으로 저장한 뒤 새 객체로 복원한다. 기존의 독립 장면은 `dotnet run --project samples/Rpg -- --scout`과 `dotnet run --project samples/Cafe`로 실행한다.

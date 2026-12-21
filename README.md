@@ -2,7 +2,7 @@
 
 **게임 속 인물이 경험을 기억하고, 할 일을 고르고, 동료에게 도움을 청하게 만드는 C# 라이브러리입니다.**
 
-[English quick start](README.en.md) · [게임에 연결하기](docs/ports.md) · [생성 대화](docs/conversation.md) · [이슈 등록](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose) · [기여하기](CONTRIBUTING.md) · [MIT](LICENSE.md)
+[1.0.0 다운로드](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) · [English quick start](README.en.md) · [게임에 연결하기](docs/ports.md) · [생성 대화](docs/conversation.md) · [이슈 등록](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose) · [기여하기](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
 여관 주인이 쟁반을 들고 나오면 직원 누리가 손님을 맞습니다. 주인이 먼저 손님을 맞으면 누리는 빈 그릇을 치웁니다. 혼자 몇 번 더 상을 나른 누리가 도와 달라고 했을 때 계속 거절하면, 이번엔 **“그럼 계산대에서 장부 보면서 셈만 받아 주실래요?”** 하고 제안합니다.
 
@@ -64,7 +64,9 @@ Ryzen 9 5900X에서 GPU를 끄고 추론 스레드를 제한했을 때 대사 23
 
 ## 내 게임에 넣기
 
-1.0.0은 저장소에서 직접 빌드합니다. 다음 명령은 단일 DLL, Unity 패키지 폴더, 로컬 NuGet 패키지를 만듭니다. 두 번째 명령은 로컬 모델을 연결할 때만 필요합니다.
+**빌드 없이 설치하려면** [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip)을 풀고 [설치 안내](docs/install.md)에 따라 `Packages`나 `Modules`에서 필요한 파일을 가져가세요. NuGet 패키지와 SHA-256 목록은 [릴리스 페이지](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에 있습니다.
+
+소스에서 직접 빌드하면 아래 경로에 파일이 만들어집니다. 두 번째 명령은 로컬 모델을 연결할 때만 필요합니다.
 
 ```sh
 dotnet pack src/Npc.Autonomy -c Release
@@ -91,6 +93,8 @@ dotnet pack src/Npc.LocalLlm -c Release
 - 직접 고쳤다면 [기여 안내](CONTRIBUTING.md)를 따라 PR을 보내 주세요. 문서 수정이나 새 장르 예제도 환영합니다.
 
 공개 이슈나 PR에는 개인 대화, 인증 정보, 원본 세이브, 미공개 게임 자료를 올리지 마세요.
+
+[GitHub Actions 검사 결과](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)에서 PR별 테스트와 7개 장르의 이식 결과를 확인할 수 있습니다.
 
 ## 라이선스
 
