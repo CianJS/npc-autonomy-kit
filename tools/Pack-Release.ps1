@@ -1,12 +1,17 @@
-# PowerShell 7. Run after a Release solution build and both dotnet pack commands.
+# PowerShell 7. Run after a Release solution build in a Git checkout.
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot -Parent
+$epoch = git -C $kit log -1 --format=%ct
+if ($LASTEXITCODE -or !$epoch) { throw 'Missing commit timestamp' }
+$timestamp = [DateTimeOffset]::FromUnixTimeSeconds([long]$epoch)
 $core = 'com.cianjs.npc-autonomy'
 $client = 'com.cianjs.npc-local-llm'
 $version = (Get-Content -LiteralPath "$kit/artifacts/$core/package.json" -Raw | ConvertFrom-Json).version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable package version' }
 $out = Join-Path $kit "artifacts/release/$version"
-$null = New-Item -ItemType Directory -Force -Path $out
+$null = New-Item -ItemType Directory -Force -Path $out,"$kit/artifacts/packages"
+# Incremental pack can reuse a .nupkg produced with different timestamp settings.
+$stage = Join-Path $kit ('artifacts/pack-' + [Guid]::NewGuid().ToString('N'))
 $bundle = "NPC-Autonomy-Kit-$version.zip"
 $assets = @($bundle)
 
@@ -34,15 +39,22 @@ foreach ($package in $core,$client) {
             $entries["Packages/$package/$path"] = "artifacts/$package/$path"
         }
     }
+    dotnet pack "$kit/src/$name" -c Release --no-build -warnaserror -p:DeterministicTimestamp=$epoch -o $stage
+    if ($LASTEXITCODE) { throw "Cannot pack $name" }
     $nuget = "CianJS.$name.$version.nupkg"
-    Copy-Item -LiteralPath "$kit/artifacts/packages/$nuget" -Destination $out
+    Copy-Item -LiteralPath "$stage/$nuget" -Destination $out
+    Move-Item -LiteralPath "$stage/$nuget" -Destination "$kit/artifacts/packages/$nuget" -Force
     $assets += $nuget
 }
+Remove-Item -LiteralPath $stage
 
 $zip = [IO.Compression.ZipArchive]::new([IO.File]::Create("$out/$bundle"), 'Create')
 try {
     foreach ($item in $entries.GetEnumerator()) {
-        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$kit/$($item.Value)", $item.Key)
+        $entry = $zip.CreateEntry($item.Key)
+        $entry.LastWriteTime = $timestamp
+        $stream = $entry.Open()
+        try { $stream.Write([IO.File]::ReadAllBytes("$kit/$($item.Value)")) } finally { $stream.Dispose() }
     }
 } finally { $zip.Dispose() }
 

@@ -31,16 +31,14 @@ jobs:
             10.0.x
             11.0.x
       - run: dotnet restore --locked-mode
-      - run: dotnet build -c Release --no-restore -warnaserror
+      - run: dotnet build -c Release --no-restore -warnaserror -p:ContinuousIntegrationBuild=true
       - run: dotnet test -c Release --no-build
       - name: Check choices, refusals, save and replay without a model
         run: dotnet run --project samples/Inn -c Release -- --verify
-      - run: dotnet pack src/Npc.Autonomy -c Release --no-build -warnaserror
-      - run: dotnet pack src/Npc.LocalLlm -c Release --no-build -warnaserror
-      - name: Install both packages in clean consumers
-        run: ./verification/verify-package.ps1
       - name: Assemble and check the distributable files
         run: ./tools/Pack-Release.ps1
+      - name: Install both packages in clean consumers
+        run: ./verification/verify-package.ps1
       - run: git diff --exit-code HEAD -- src
 
   ports:
