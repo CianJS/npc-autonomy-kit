@@ -19,6 +19,15 @@
 3. 아래에서 변경한 부분에 맞는 검사를 실행합니다. 오탈자 수정은 링크나 미리보기 확인만으로 충분합니다.
 4. 원본 저장소의 `main`을 대상으로 PR을 엽니다. 관련 이슈가 있으면 연결하고, 재현 순서·수정 전후 결과·검증 범위를 적어 주세요.
 
+## PR을 열면 자동으로 확인하는 내용
+
+[Kit CI](.github/workflows/ci.yml)는 PR 생성·새 커밋·재개 시 실행됩니다. 같은 PR에 새 커밋을 올리면 이전 실행은 취소됩니다. 문서 변경도 검사합니다. 외부 포크의 첫 기여는 GitHub가 [관리자의 실행 승인](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)을 요청할 수 있습니다.
+
+- Windows에서 잠금 파일로 복원하고 빌드·테스트합니다. 여관의 선택과 복원, 두 NuGet 패키지의 빈 캐시 설치, 배포 ZIP의 파일을 검사합니다.
+- Linux에서는 .NET 10·11과 단일 DLL·모듈 방식 네 조합으로 [장르 검사](verification/verify-genres.sh)를 실행합니다. 카페·생활·리듬·스포츠·전략·RPG·생존을 각각 임시 프로젝트로 옮겨 같은 바이너리를 참조합니다. 장르가 빠지거나, 실행 버전이 다르거나, 이식 중 공통 소스나 DLL 해시가 달라지면 실패합니다.
+
+PR의 **Checks**에서 실패한 조합과 장르를 확인하세요. 각 게임의 `PORT_PASS`에 표시되는 `source_delta=0`은 해당 빌드를 게임별로 수정하지 않았다는 뜻입니다. 검사에는 실제 모델 다운로드나 게임 엔진이 필요 없습니다. 생성 품질과 엔진 실행은 [별도 검증](docs/verification-speech.md)입니다.
+
 ## 로컬 확인 · Local checks
 
 [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)를 설치한 뒤 저장소 루트에서 실행합니다. 기본 테스트에 엔진이나 모델은 필요 없습니다.
@@ -43,5 +52,7 @@ dotnet test -c Release --no-build
 [Search existing issues](https://github.com/CianJS/npc-autonomy-kit/issues?q=is%3Aissue) first. [Report a bug](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml) with a small scene, exact steps, expected behavior, and what happened. For [a feature request](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml), describe what a player should be able to do and how to tell it works. Reports are useful even if you cannot submit a patch.
 
 Fork the repository, work on a branch, and open a focused PR against `main`. Include a regression test when practical. Keep game-specific rules in the sample. Use the .NET 11 commands above for code changes and select relevant checks from the table. For a docs fix, check the links and preview. Describe the before/after result and any untested conditions.
+
+Check the **Checks** tab on your PR. Windows tests the kit and packages. Linux builds each genre outside the checkout, checking the runtime and comparing shared sources and binaries across games. CI uses a test model for conversation logic. It does not measure generation quality or run Unity or Godot. First-time contributors may need a maintainer to approve the run.
 
 Everything posted is public. Use fictional data. Leave out credentials, private paths, personal conversations, saves, unpublished assets, build output, and model weights. The [MIT License](LICENSE.md) covers the kit and samples.

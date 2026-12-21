@@ -4,7 +4,9 @@
 
 ## 1. 설치
 
-저장소 루트에서 .NET 11 SDK로 아래 두 명령을 실행한다.
+[1.0.0 릴리스](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에는 빌드된 DLL과 패키지가 있다. 배포용 ZIP을 받았다면 [압축 해제 후 설치 방법](install.md)을 따른다. 아래의 파일 경로는 소스에서 빌드할 때 적용된다.
+
+직접 빌드하려면 저장소 루트에서 .NET 11 SDK로 아래 두 명령을 실행한다.
 
 ```sh
 dotnet restore --locked-mode

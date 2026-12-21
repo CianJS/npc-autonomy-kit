@@ -44,6 +44,8 @@ if [[ "$flavor" == portable ]]; then
         cd "bin/Release/$tfm"
         sha256sum -c "$work/hashes"
     )
+else
+    test "$(wc -l < "$work/hashes")" -eq 6
 fi
 count=0
 for game in samples/Ports/*; do
@@ -55,6 +57,8 @@ for game in samples/Ports/*; do
     cat > "$dest/PortCheck.cs" <<EOF
 public static class PortCheck {
     public static void Main() {
+        if ("net" + System.Environment.Version.Major + ".0" != "$tfm")
+            throw new System.Exception("Expected $tfm, got " + System.Environment.Version);
         ${name}Port.Main();
         PortScenarios.Verify("$name", ${name}Port.Duties);
     }
