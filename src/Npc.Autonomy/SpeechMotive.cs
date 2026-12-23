@@ -64,6 +64,85 @@ public sealed partial class NpcAgent
         CuesFor(scene.Listener).Contains(cue) && (cue.Kind != SpeechCueKind.Goal || context.GoalRun == _goalRun) &&
         scene.Motive?.Invoke(cue)?.Trim() == context.Motive;
 
+    // 명사 뒤의 조사와 서술·연결 어미. 여기 없는 꼴은 다른 낱말로 보아 말을 그대로 둔다. 부정, 부탁, 추측은 일부러 넣지 않았다.
+    private static readonly HashSet<string> Particles = new(StringComparer.Ordinal)
+        { "이", "가", "은", "는", "을", "를", "에", "에서", "에게", "한테", "께", "의", "와", "과", "로", "으로" };
+    private static readonly HashSet<string> Endings = new(StringComparer.Ordinal)
+    {
+        "다", "고", "아", "어", "아요", "어요", "아서", "어서", "네", "네요", "지", "지요", "죠", "는데", "은데", "는다", "습니다",
+        "았다", "었다", "았어", "었어", "았어요", "었어요", "았습니다", "었습니다", "이다", "야", "이야", "예요", "이에요", "입니다"
+    };
+    private static readonly HashSet<string> Myself = new(StringComparer.Ordinal) { "나", "난", "나는", "내가", "저", "전", "저는", "제가" };
+
+    /// <summary>
+    /// 동기만 말해 달라고 한 첫마디가 동기는 빼고 장면 설명만 되풀이했는지 본다. 뜻을 판정하지 않으므로 확실할 때만 참이다.
+    /// 장면에 없는 낱말, 동기와 이어지는 낱말, 물음표가 하나라도 있으면 거짓이다.
+    /// </summary>
+    private static bool OnlyRepeatsScene(SpeechTurn turn, string line)
+    {
+        var scene = turn.Scene;
+        // MakeSpeechPrompt가 동기를 직접 부탁하는 조건과 같다. 대답이거나 다른 할 말이 있으면 동기가 없어도 된다.
+        if (turn.Context.Motive is not { } motive || turn.Conversation.Last != null || scene.Intent != null || scene.Focus != null ||
+            scene.RequestOutcome != CommandResult.None || line.Contains('?')) return false;
+
+        List<string> setting = WordsOf(scene.Situation), reason = WordsOf(motive), names = WordsOf(scene.ListenerName), spoken = WordsOf(line);
+        bool Kept(string w) => spoken.Any(s => SameWord(s, w));
+        // 장면의 부정을 빼면 반대말이다.
+        if (setting.Any(w => (w == "안" || w[0] is '못' or '않' or '없' || w.StartsWith("아니", StringComparison.Ordinal)) && !Kept(w))) return false;
+        bool repeated = false;
+        foreach (var word in spoken)
+        {
+            if (word == "지금" || names.Any(n => word == n || word == n + "아" || word == n + "야")) continue;
+            if (Myself.Contains(word))
+            {
+                // 장면의 주어를 빼고 자신을 넣었다면 되풀이가 아니라 다른 말이다.
+                if (setting.Any(w => w.Length > 1 && w[^1] is '이' or '가' or '은' or '는' && !Kept(w))) return false;
+                continue;
+            }
+            if (!setting.Any(w => SameWord(w, word))) return false;
+            if (word[0] == '있' && EndsAt(word, 1)) continue; // 동기에도 흔한 말이라 겹쳐도 동기를 말한 것은 아니다.
+            if (reason.Any(w => SameWord(w, word) || MayBeSameWord(word, w))) return false;
+            repeated = true;
+        }
+        return repeated;
+    }
+
+    private static List<string> WordsOf(string text)
+    {
+        var words = new List<string>();
+        int start = 0;
+        for (int i = 0; i <= text.Length; i++)
+        {
+            if (i < text.Length && char.IsLetterOrDigit(text[i])) continue;
+            if (i > start) words.Add(text[start..i]);
+            start = i + 1;
+        }
+        return words;
+    }
+
+    private static bool EndsAt(string word, int stem) =>
+        stem == word.Length || Particles.Contains(word[stem..]) || Endings.Contains(word[stem..]);
+
+    private static bool SameWord(string a, string b)
+    {
+        int stem = 0;
+        while (stem < a.Length && stem < b.Length && a[stem] == b[stem]) stem++;
+        for (; stem > 0; stem--)
+            if (EndsAt(a, stem) && EndsAt(b, stem)) return true;
+        return false;
+    }
+
+    // 춥다·추워서, 아프다·아파서처럼 활용으로 글자가 바뀐 동기를 놓치지 않도록 넉넉하게 본다. 겹쳐 보이면 말을 버리지 않는다.
+    private static bool MayBeSameWord(string word, string other)
+    {
+        if (Open(word[0]) != Open(other[0]) || word.Length < 2 || other.Length < 2) return false;
+        return Endings.Contains(word[1..]) || Initial(word[1]) == Initial(other[1]);
+    }
+
+    private static bool IsSyllable(char c) => c is >= '가' and <= '힣';
+    private static int Open(char c) => IsSyllable(c) ? c - (c - '가') % 28 : c; // 받침을 뺀 글자
+    private static int Initial(char c) => IsSyllable(c) ? (c - '가') / 588 : c; // 첫소리
+
     private static UsedMotive Used(string listener, SpeechCue cue) => new(listener, cue.Kind, cue.Id, cue.Since);
 
     private void MarkUsed(string listener, SpeechCue cue)

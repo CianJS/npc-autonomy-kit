@@ -18,6 +18,9 @@ public sealed class PacedLlamaCppModel : IDialogueModel, IDisposable
     private const int MaxLineBytes = 32768, ExitGraceMs = 2000;
     private static readonly TimeSpan StartupLimit = TimeSpan.FromSeconds(120);
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    // 단계만 알리는 줄은 프레임마다 나가므로 다시 만들지 않는다.
+    private static readonly byte[][] FrameLines =
+        { Utf8.GetBytes("F 0\n"), Utf8.GetBytes("F 1\n"), Utf8.GetBytes("F 2\n"), Utf8.GetBytes("F 3\n") };
 
     // 테스트가 기다리지 않도록 할 때만 바꾼다. 취소나 요청 제한 뒤에는 실제 종료 응답을 DrainLimit까지 기다린다.
     internal TimeSpan RequestLimit = TimeSpan.FromSeconds(30), DrainLimit = TimeSpan.FromSeconds(5);
@@ -286,9 +289,9 @@ public sealed class PacedLlamaCppModel : IDialogueModel, IDisposable
         try
         {
             using (toWorker)
-                while (NextLines() is { } lines)
+                while (NextLines(out int level, out var rest))
                 {
-                    var bytes = Utf8.GetBytes(lines);
+                    var bytes = rest == null ? FrameLines[level] : Utf8.GetBytes(level < 0 ? rest : $"F {level}\n{rest}");
                     toWorker.Write(bytes, 0, bytes.Length);
                     toWorker.Flush();
                 }
@@ -299,19 +302,21 @@ public sealed class PacedLlamaCppModel : IDialogueModel, IDisposable
         }
     }
 
-    private string? NextLines()
+    // 보낼 단계가 없으면 level은 -1, 단계뿐이면 rest는 null이다. 끝났으면 거짓이다.
+    private bool NextLines(out int level, out string? rest)
     {
+        level = -1;
+        rest = null;
         lock (_gate)
         {
             while (_stopped == null && _generate == null && !_frame && !_cancel) Monitor.Wait(_gate);
-            if (_stopped != null) return null;
-            var lines = "";
-            if (_frame || _generate != null) lines = $"F {_budget.LevelAt(_clock())}\n";
-            if (_generate != null) lines += $"G {_id} {_generate}\n";
-            if (_cancel) lines += $"C {_id}\n";
+            if (_stopped != null) return false;
+            if (_frame || _generate != null) level = _budget.LevelAt(_clock());
+            if (_generate != null) rest = $"G {_id} {_generate}\n";
+            if (_cancel) rest += $"C {_id}\n";
             _generate = null;
             _frame = _cancel = false;
-            return lines;
+            return true;
         }
     }
 

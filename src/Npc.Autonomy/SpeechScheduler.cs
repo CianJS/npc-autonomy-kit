@@ -251,7 +251,7 @@ public sealed class SpeechScheduler : IDisposable
         else job.Reply!.TrySetCanceled();
     }
 
-    // TryPresentSpeech에서 반드시 거절될 결과다.
+    // TryPresentSpeech에서 반드시 거절될 결과다. 장면만 되풀이한 말은 세지 않는다. 같은 입력을 자동으로 다시 생성하게 되기 때문이다.
     private static bool Failed(SpeechTurn draft)
     {
         if (!draft.Ready.IsCompleted) return false;

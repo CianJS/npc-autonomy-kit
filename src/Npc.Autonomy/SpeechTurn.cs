@@ -124,7 +124,7 @@ public sealed partial class NpcAgent
         {
             if (!ValidTurn() || turn.Source != DialogueSource.Model) return false;
             var reply = turn.Reply.GetAwaiter().GetResult();
-            if (!Conversation.ValidSpeech(reply.Text) || conversation.Lines.Any(l => l.Text == reply.Text) ||
+            if (!Conversation.ValidSpeech(reply.Text) || conversation.Lines.Any(l => l.Text == reply.Text) || OnlyRepeatsScene(turn, reply.Text) ||
                 approve != null && (!approve(reply.Text) || !ValidTurn())) return false;
 
             var context = DescribeForSpeech(scene.Listener, scene.Speaker, turn.Describe, conversation.Last?.Text);

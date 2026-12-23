@@ -149,6 +149,17 @@ internal static class Program
 
     private static bool Accept(string line)
     {
+        // 프레임마다 오는 줄이라 나누어 새 문자열을 만들지 않는다. 다른 표기는 아래에서 전과 같이 검사한다.
+        if (line is ['F', ' ', >= '0' and <= '3'])
+        {
+            lock (Gate)
+            {
+                _level = line[2] - '0';
+                _levelAt = Stopwatch.GetTimestamp();
+                Monitor.PulseAll(Gate);
+                return true;
+            }
+        }
         var part = line.Split(' ', 3);
         lock (Gate)
         {

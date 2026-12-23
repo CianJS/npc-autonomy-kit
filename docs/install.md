@@ -1,5 +1,20 @@
 # NPC Autonomy Kit 1.0.0
 
+> **승인되지 않은 로컬 통합 1.0.0 후보입니다.** 공개된 `v1.0.0`과 다른 빌드이며 배포 승인을 받지 않았습니다. 패키지 이름과 버전이 공개판과 같으므로, 파일의 SHA-256을 확인한 뒤 이 후보만 담은 별도 로컬 피드와 별도 NuGet 캐시(`NUGET_PACKAGES`)에 설치하세요. 공개판 파일과 섞거나 캐시에 남은 공개판 DLL을 다시 쓰지 마세요. 아래의 `v1.0.0` 링크와 릴리스 파일은 공개판의 것입니다.
+>
+> **저장 호환성.** 욕구, 개입, 이력, 배운 것, 말한 동기 등이 담긴 저장은 스키마 3이며 공개판 `v1.0.0`으로 되돌려 열 수 없습니다. 업데이트하기 전에 기존 저장을 백업하세요. 단일 DLL을 System.Text.Json 기본 설정으로 저장하면 쓰지 않는 필드가 `null`로 남습니다. 빼려면 저장할 때만 다음 옵션을 선택하세요.
+>
+> ```csharp
+> using System.Text.Json;
+> using System.Text.Json.Serialization;
+>
+> var compact = new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+> var json = JsonSerializer.Serialize(npc.Capture("my-game"), compact);
+> var data = JsonSerializer.Deserialize<AgentSnapshot>(json)!; // 읽을 때는 옵션이 필요 없습니다.
+> ```
+>
+> 이 후보는 두 모양을 모두 읽고, 다시 저장한 상태와 이후 행동이 같은지 시험했습니다. 옵션은 스키마 번호를 바꾸지 않습니다. 0과 빈 목록까지 빼는 `WhenWritingDefault`는 쓰지 마세요. 스키마 2의 짧은 저장을 공개판으로 여는 것은 시험하지 않았으므로, 공개판과 주고받을 저장에는 기본 모양을 쓰세요.
+
 [한국어 문서](https://github.com/CianJS/npc-autonomy-kit/tree/v1.0.0) · [English quick start](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/README.en.md) · [Issues](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose)
 
 ## 압축을 푼 뒤
