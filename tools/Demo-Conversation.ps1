@@ -3,11 +3,18 @@ param(
     [ValidateRange(1,64)][int]$Threads = 2,
     [ValidateSet('Inn','Cafe','Life','Rpg','Sports','Strategy','Rhythm','Survival')][string]$Genre = 'Inn',
     [switch]$Pair,
+    [switch]$Social,
+    [switch]$Change,
     [switch]$Compare,
     [switch]$Verify,
-    [string]$Directory
+    [string]$Directory,
+    [string]$GpuLayers = 'auto',
+    [switch]$PreferGame,
+    [switch]$SingleSentence
 )
 $ErrorActionPreference = 'Stop'
+if ($Change -and !$Social) { throw 'Use -Change with -Social.' }
+if ($Social -and ($Pair -or $Compare -or $Genre -ne 'Inn')) { throw '-Social runs the inn scene on its own.' }
 $kit = Split-Path $PSScriptRoot -Parent
 if ($Directory) { $Directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory) }
 Push-Location -LiteralPath $kit
@@ -17,10 +24,13 @@ try {
         if ($LASTEXITCODE) { throw "Build failed for $project" }
     }
     $flags = @($Genre)
+    if ($Social) { $flags += '--social' }
+    if ($Change) { $flags += '--change' }
+    if ($SingleSentence) { $flags += '--single-sentence' }
     if ($Verify) { $flags += '--verify' }
     elseif ($Compare) { $flags += '--compare' }
     elseif ($Pair) { $flags += '--pair' }
-    & "$PSScriptRoot/Start-LocalModel.ps1" -Conversation -Directory $Directory -Port 0 -Threads $Threads -Run {
+    & "$PSScriptRoot/Start-LocalModel.ps1" -Conversation -Directory $Directory -Port 0 -Threads $Threads -GpuLayers $GpuLayers -PreferGame:$PreferGame -Run {
         param($apiPort,$worker)
         if ($Verify -and $Threads -le 2) {
             $allowed = $worker.ProcessorAffinity.ToInt64()
@@ -31,13 +41,20 @@ try {
                 $mask = $mask -bor $(if ($others -band 4) { 4 } else { $others -band (-$others) })
             }
             $worker.ProcessorAffinity = [IntPtr]$mask
-            Write-Host "VERIFY cpu_mask=$($worker.ProcessorAffinity) gpu_layers=0"
+            Write-Host "VERIFY cpu_mask=$($worker.ProcessorAffinity)"
         }
         dotnet samples/Conversation/bin/Release/net11.0/Conversation.dll $apiPort @flags
         $status = $LASTEXITCODE
         if ($Verify) {
             $worker.Refresh()
             Write-Host "SERVER peak_MiB=$([math]::Round($worker.PeakWorkingSet64 / 1MB, 1))"
+            # WDDM reports a snapshot for this process, independently of the host working set.
+            if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
+                $prefix = "pid_$($worker.Id)_"
+                Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -Filter "Name LIKE '$prefix%'" -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name.StartsWith($prefix) -and $_.DedicatedUsage + $_.SharedUsage -gt 0 } |
+                    ForEach-Object { Write-Host "GPU_PROCESS dedicated_MiB=$([math]::Round($_.DedicatedUsage / 1MB, 1)) shared_MiB=$([math]::Round($_.SharedUsage / 1MB, 1))" }
+            }
         }
         if ($status) { throw 'Conversation sample failed.' }
     }

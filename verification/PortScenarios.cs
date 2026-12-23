@@ -21,20 +21,116 @@ public static class PortScenarios
         Perspectives(game, duties(0)[0]);
         Conversation(game, duties(0)[0]);
         GeneratedConversation(game, duties(0)[0]);
+        ScheduledSpeech(game, duties(0)[0]);
+        SharedPlans(game, duties(0)[0]);
+        Audience(game, duties(0));
+        Offscreen(game, duties);
     }
 
     // This deterministic model checks the portable host contract, not the quality of live generation.
 #nullable enable
     private sealed class ProbeModel : IDialogueModel
     {
+        public int Calls { get; private set; }
         public DialoguePrompt? Last { get; private set; }
         public Task<string?> GenerateAsync(DialoguePrompt prompt, CancellationToken token)
         {
             const string opening = "곧 갈게요!";
+            Calls++;
             Last = prompt;
             return Task.FromResult<string?>(!prompt.IsAutomatic ? "기억나요." :
                 prompt.Messages![1].Content == opening ? "기다릴게요." : opening);
         }
+    }
+
+    private static void SharedPlans(string game, Opportunity task)
+    {
+        var agenda = new SharedAgenda();
+        if (!agenda.TryInvite(1, task.Id, "friend", 2, 9, "player", "other") ||
+            agenda.FindConflict("player", 5, 12) != null || !agenda.TryRespond(1, "player", true) ||
+            !agenda.TryRespond(1, "other", false) || agenda.FindConflict("player", 5, 12)?.Id != 1 ||
+            !agenda.TryRequestChange(1, "player") ||
+            agenda.TryInvite(2, "alternative", "player", 5, 12, "other"))
+            throw new Exception("Consent or conflict was not preserved");
+        var save = PortSave.RoundTrip(agenda.Capture());
+        foreach (bool keep in new[] { true, false })
+        {
+            var copy = SharedAgenda.Restore(save);
+            copy.AdvanceTo(2);
+            bool Present(SharedActivity a) => a.ActionId == task.Id && a.Includes("player") && !a.Includes("other");
+            if (copy.TryRequestChange(1, "player") || copy.TryComplete(1, Present) ||
+                !copy.TryReconfirm(1, "player", keep) || copy.TryReconfirm(1, "player", !keep) ||
+                (copy.FindConflict("player", 5, 12) != null) != keep ||
+                copy.TryComplete(1, Present) != keep || copy.TryComplete(1, Present))
+                throw new Exception("Invalid shared completion or repeated reminder");
+        }
+        Console.WriteLine($"AGENDA_PASS {game} activity={task.Id} keep=1 change=0 reminders=1");
+    }
+
+    private static void Audience(string game, Opportunity[] duties)
+    {
+        var reaction = new[] { new Reaction("like", 0, true), new Reaction("dislike", 0, true) };
+        using var worker = new NpcAgent("worker", preferences: new Dictionary<string, int> { ["like"] = 25 });
+        using var guest = new NpcAgent("guest", preferences: new Dictionary<string, int> { ["dislike"] = 15 });
+        using var quiet = new NpcAgent("quiet");
+        using var away = new NpcAgent("away");
+        using var audience = new ReactionScene(1);
+        if (worker.Pursue(duties, _ => true).Step != PursuitStep.Started) throw new Exception("No work");
+        var work = worker.CurrentToken;
+        var incident = new Experience(1, 0, "player", duties[1].Id, 35, Perception: PerceptionType.Witness);
+        foreach (var actor in new[] { guest, quiet, worker }) actor.Observe(incident);
+        if (audience.Consider(guest, reaction)?.Id != "dislike" || audience.Consider(quiet, reaction) != null ||
+            audience.Consider(away, reaction) != null || audience.Consider(worker, reaction)?.Id != "like" ||
+            quiet.Journal.LastId != 1 || away.Journal.LastId != 0)
+            throw new Exception("Reactions ignored presence or personal preferences");
+        var first = audience.NextSpeaker(3) ?? throw new Exception("No speaker");
+        if (first.Agent != worker) throw new Exception("Wrong speaker priority");
+        var chat = new Npc.Autonomy.Conversation(worker.Id, "player");
+        var scene = new SpeechScene(new SpeechProfile("봄", "침착함", "존댓말"), "player", "민호", game)
+            { WhileWorking = true };
+        var model = new ProbeModel();
+        var turn = audience.TryBeginSpeech(3, first, chat, scene, new DialogueService(model))
+            ?? throw new Exception("Working NPC could not speak");
+        turn.Ready.GetAwaiter().GetResult();
+        if (!worker.TryPresentSpeech(turn, chat, scene, out _) || audience.NextSpeaker(30) != null ||
+            model.Calls != 1 || worker.CurrentToken != work || worker.Tick != 0)
+            throw new Exception("Speech cost or action continuity changed");
+        worker.AdvanceTo(3);
+        if (!worker.TryComplete(work, a => a.ActionId == duties[0].Id)) throw new Exception("Worker lost task");
+        Console.WriteLine($"REACTION_PASS {game} opinions=2 silent=1 absent=1 model_calls=1 work=1");
+    }
+
+    private static void Offscreen(string game, Func<int, Opportunity[]> duties)
+    {
+        var queue = new WakeSchedule();
+        using var before = new NpcAgent("helper");
+        var calm = duties(0);
+        var busy = duties(100);
+        before.Pursue(calm, _ => true);
+        queue.Schedule(before.Id, 3);
+        queue.Schedule("visitor", 3);
+        if (queue.AdvanceTo(30, 1, w =>
+        {
+            before.AdvanceTo(w.Tick);
+            if (w.AgentId != before.Id || !before.TryComplete(before.CurrentToken, a => a.ActionId == calm[0].Id) ||
+                before.Pursue(busy, _ => true).Step != PursuitStep.Started) throw new Exception("Missing transition");
+            queue.Schedule(w.AgentId, w.Tick + 1);
+        }) != 1 || queue.Tick != 3) throw new Exception("Catch-up exceeded its budget");
+        using var after = NpcAgent.Restore(game, before.Id, PortSave.RoundTrip(before.Capture(game)));
+        var resumed = WakeSchedule.Restore(PortSave.RoundTrip(queue.Capture()));
+        var calls = new List<string>();
+        resumed.AdvanceTo(30, 2, w =>
+        {
+            calls.Add(w.AgentId);
+            if (w.AgentId != after.Id) return;
+            after.AdvanceTo(w.Tick);
+            if (after.TryComplete(before.CurrentToken, _ => true) ||
+                !after.TryComplete(after.CurrentToken, a => a.ActionId == busy[1].Id))
+                throw new Exception("Offscreen activity was lost or replayed");
+        });
+        if (resumed.Count != 0 || resumed.Tick != 30 || !calls.SequenceEqual(new[] { "visitor", "helper" }))
+            throw new Exception("Lost a pending alarm or changed its order");
+        Console.WriteLine($"WAKE_PASS {game} {calm[0].Id} -> {busy[1].Id} ticks=30 callbacks=3 effects=2");
     }
 
     private static void GeneratedConversation(string game, Opportunity task)
@@ -76,6 +172,99 @@ public static class PortScenarios
         if (!friend.TryPresentSpeech(fresh, pair, second, out _) || pair.Lines[1].Speaker != friend.Id)
             throw new Exception("Wrong reply after resuming dialogue");
         Console.WriteLine($"CONVERSATION_PORT_PASS {game} player=1 npc=2 save=1 stale=0 model=probe");
+    }
+
+    // Numbers every generation, so a displayed line proves which prompt produced it.
+    private sealed class QueueModel : IDialogueModel
+    {
+        private readonly List<DialoguePrompt> _prompts = new List<DialoguePrompt>();
+        public DialoguePrompt[] Prompts { get { lock (_prompts) return _prompts.ToArray(); } }
+        public static string Line(int call) => call + "번째 말이에요.";
+        public Task<string?> GenerateAsync(DialoguePrompt prompt, CancellationToken token)
+        {
+            lock (_prompts)
+            {
+                _prompts.Add(prompt);
+                return Task.FromResult<string?>(Line(_prompts.Count));
+            }
+        }
+    }
+
+    private static void ScheduledSpeech(string game, Opportunity task)
+    {
+        var model = new QueueModel();
+        using var npc = new NpcAgent(game + ".speaker");
+        using var queue = new SpeechScheduler(new DialogueService(model));
+        var chat = new Npc.Autonomy.Conversation(npc.Id, "player");
+        var scene = new SpeechScene(new SpeechProfile("봄", "침착함", "존댓말"), "player", "민호", game);
+        Func<Experience, string?> describe = e => e.Kind;
+
+        void Frames(Func<bool> done)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (queue.Pump(); !done(); queue.Pump())
+            {
+                if (clock.ElapsedMilliseconds > 10000) throw new TimeoutException("Scheduled speech did not finish");
+                Thread.Sleep(1);
+            }
+        }
+        void Predict(int call)
+        {
+            if (!queue.Prefetch(npc, chat, scene, describe: describe)) throw new Exception("Prediction was not queued");
+            Frames(() => model.Prompts.Length == call);
+        }
+        SpeechTurn Ask()
+        {
+            var turn = queue.Request(npc, chat, scene, describe: describe) ?? throw new Exception("Speech was not queued");
+            Frames(() => turn.Ready.IsCompleted);
+            return turn;
+        }
+        void Show(SpeechTurn turn, int call)
+        {
+            if (!npc.TryPresentSpeech(turn, chat, scene, out var line) || line?.Text != QueueModel.Line(call) ||
+                model.Prompts.Length != call || npc.TryPresentSpeech(turn, chat, scene, out _))
+                throw new Exception("Expected exactly one display of generation " + call);
+        }
+
+        Predict(1);
+        if (chat.Lines.Count != 0 || npc.LastSpokeAt != null) throw new Exception("A prediction was recorded as speech");
+        Show(Ask(), 1);
+
+        // A new experience makes the finished prediction obsolete.
+        var kind = "missed-" + task.Id;
+        chat.Hear("player", "무슨 일이에요?");
+        Predict(2);
+        npc.Observe(new Experience(1, 0, "player", kind, 50, TargetId: npc.Id));
+        Show(Ask(), 3);
+        if (model.Prompts[1].Messages![0].Content.Contains(kind) || !model.Prompts[2].Messages![0].Content.Contains(kind))
+            throw new Exception("Regeneration did not use the new experience");
+
+        // A finished answer is also rejected when the scene changes before display.
+        chat.Hear("player", "지금은 어때요?");
+        var old = Ask();
+        scene = scene with { Situation = task.Id };
+        if (npc.TryPresentSpeech(old, chat, scene, out _) || chat.Lines.Last().Speaker != "player")
+            throw new Exception("A stale answer was displayed");
+        Show(Ask(), 5);
+        if (model.Prompts[4].Scene != task.Id || chat.Lines.Any(l => l.Text == QueueModel.Line(2) || l.Text == QueueModel.Line(4)))
+            throw new Exception("Stale context survived");
+
+        // All three wait before the first pump, in the opposite order of their priority.
+        var arrivals = new[] { SpeechPriority.Background, SpeechPriority.Nearby, SpeechPriority.Player };
+        var actors = arrivals.Select(p => new NpcAgent(game + "." + p)).ToArray();
+        var chats = actors.Select(a => new Npc.Autonomy.Conversation(a.Id, "player")).ToArray();
+        var scenes = arrivals.Select(p => scene with { Situation = p.ToString() }).ToArray();
+        var turns = arrivals.Select((p, i) => queue.Request(actors[i], chats[i], scenes[i], p)
+            ?? throw new Exception("Request was not queued")).ToArray();
+        Frames(() => turns.All(t => t.Ready.IsCompleted));
+        if (!model.Prompts.Skip(5).Select(p => p.Scene).SequenceEqual(new[] { "Player", "Nearby", "Background" }))
+            throw new Exception("Queued speech ignored priority");
+        for (int i = 0; i < turns.Length; i++)
+        {
+            if (!actors[i].TryPresentSpeech(turns[i], chats[i], scenes[i], out _)) throw new Exception("Queued speech was lost");
+            actors[i].Dispose();
+        }
+        Console.WriteLine($"SCHEDULE_PORT_PASS {game} order=player,nearby,background prefetch=1 stale=0 generations=8 model=probe");
     }
 #nullable restore
 

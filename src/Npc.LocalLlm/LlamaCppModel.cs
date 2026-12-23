@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Text.RegularExpressions;
 using Npc.Autonomy;
 
 namespace Npc.LocalLlm;
@@ -9,9 +10,14 @@ namespace Npc.LocalLlm;
 public sealed class LlamaCppModel : IDialogueModel, IDisposable
 {
     private readonly HttpClient _http;
+    private readonly bool _singleSentence;
 
-    public LlamaCppModel(int port = 18083)
+    public LlamaCppModel(int port = 18083) : this(port, false) { }
+
+    /// <summary>singleSentence를 켜면 사용자 말에 대한 일반 생성 대답을 완결된 한 문장으로 제한한다. 다른 형식은 그대로다.</summary>
+    public LlamaCppModel(int port, bool singleSentence)
     {
+        _singleSentence = singleSentence;
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         _http = new HttpClient(new HttpClientHandler
         {
@@ -42,7 +48,7 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var selection = prompt.Choices.Count > 0;
         var options = selection ? string.Concat(prompt.Choices.Select((line, i) => $"\n{(char)('A' + i)} {line}")) : "";
-        var request = prompt.Messages != null ? ConversationRequest(prompt) : new Request
+        var request = prompt.Messages != null ? ConversationRequest(prompt, _singleSentence) : new Request
         {
             Prompt = selection ? $"대사 선택\n{prompt.Voice}\n{prompt.Scene}{options}\n답:"
                 : $"<|im_start|>system\n짧은 한국어 한 문장으로 대답해. {prompt.Voice}.<|im_end|>\n" +
@@ -52,9 +58,7 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
             Grammar = selection ? $"root ::= [{Labels.Substring(0, prompt.Choices.Count)}]" : null,
             Limit = selection ? 2 : 32
         };
-        using var buffer = new MemoryStream();
-        new DataContractJsonSerializer(typeof(Request)).WriteObject(buffer, request);
-        using var body = new ByteArrayContent(buffer.ToArray());
+        using var body = new ByteArrayContent(Serialize(request));
         body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         cancellationToken.ThrowIfCancellationRequested();
         using var response = await _http.PostAsync("completion", body, transportToken).ConfigureAwait(false);
@@ -62,10 +66,22 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         response.EnsureSuccessStatusCode();
         using var content = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        var result = (Response?)new DataContractJsonSerializer(typeof(Response)).ReadObject(content);
+        return Accept(prompt, request, (Response?)new DataContractJsonSerializer(typeof(Response)).ReadObject(content));
+    }
+
+    internal static byte[] Serialize(Request request)
+    {
+        using var buffer = new MemoryStream();
+        new DataContractJsonSerializer(typeof(Request)).WriteObject(buffer, request);
+        return buffer.ToArray();
+    }
+
+    internal static string? Accept(DialoguePrompt prompt, Request request, Response? result)
+    {
         var text = result?.Content?.Trim();
         if (result?.StopType is not ("eos" or "word") || result.Truncated != false) return null;
-        if (!selection) return prompt.Accepts(text) ? text : null;
+        if (prompt.Choices.Count == 0)
+            return prompt.Accepts(text) && (request.OnlyLine == null || MatchesLine(text!, request.OnlyLine)) ? text : null;
         if (text?.Length != 1) return null;
         int index = text[0] - 'A';
         return index >= 0 && index < prompt.Choices.Count ? prompt.Choices[index] : null;
@@ -73,8 +89,13 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
 
     private const string Labels = "ABCDEFGHIJKLMNOP";
 
-    private static Request ConversationRequest(DialoguePrompt dialogue)
+    // line 규칙은 따옴표와 공백을 빼면 정규식과 같다. 문법을 어긴 응답은 자르지 않고 버린다.
+    private static bool MatchesLine(string text, string line) =>
+        Regex.IsMatch(text, "^" + line.Replace("\"", "") + @"\z", RegexOptions.IgnorePatternWhitespace);
+
+    internal static Request ConversationRequest(DialoguePrompt dialogue, bool singleSentence)
     {
+        bool single = singleSentence && !dialogue.IsAutomatic && dialogue.Focus == null && dialogue.RequestAccepted == null;
         var prompt = new System.Text.StringBuilder();
         foreach (var message in dialogue.Messages!)
             prompt.Append("<|start_header_id|>").Append(message.Role).Append("<|end_header_id|>\n\n")
@@ -84,6 +105,12 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
         string line = polite
             ? "[가-힣] [가-힣0-9 ,]* (\"요\" | \"죠\" | \"니다\" | \"니까\") [.!?~]"
             : "[가-힣] ([가-힣0-9 ,…~-]* [가-힣])? [.!?~]";
+        if (dialogue.Focus?.Form == SpeechForm.Question)
+            line = polite ? "[가-힣] [가-힣0-9 ]* (\"요\" | \"죠\" | \"니까\") [?]" : "[가-힣] [가-힣0-9 ]* [?]";
+        if (dialogue.Focus?.Form == SpeechForm.Request)
+            line = "[가-힣] [가-힣0-9 ]* " + (polite
+                ? "(\"주세요.\" | \"주시겠어요?\" | \"주실래요?\" | \"주실 수 있을까요?\" | \"부탁드려요.\")"
+                : "(\"줘.\" | \"줘!\" | \"줄래?\" | \"부탁해.\")");
         // 게임이 이미 처리한 요청에만 동의·거절의 말머리를 제한한다. 사용자 입력은 문법에 넣지 않는다.
         string root = dialogue.RequestAccepted switch
         {
@@ -91,7 +118,8 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
                 : "(\"응, \" | \"좋아, \" | \"그럼, \") line",
             false => polite
                 ? "(\"아니요, \" | \"미안하지만 \" | \"죄송하지만 \") line" : "(\"아니, \" | \"미안하지만 \" | \"미안, \") line",
-            _ => dialogue.IsAutomatic ? "line" : "line (\" \" line)?"
+            _ when dialogue.Focus?.FirstPerson == true => polite ? "\"제가 \" line" : "\"내가 \" line",
+            _ => single || dialogue.IsAutomatic || dialogue.Focus != null ? "line" : "line (\" \" line)?"
         };
         return new Request
         {
@@ -100,14 +128,15 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
             Temperature = 0,
             RepeatPenalty = 1.06,
             Stop = new[] { "\n", "<|eot_id|>" },
-            Limit = 64
+            Limit = dialogue.Focus == null ? 64 : 40,
+            OnlyLine = single ? line : null
         };
     }
 
     public void Dispose() => _http.Dispose();
 
     [DataContract]
-    private sealed class Request
+    internal sealed class Request
     {
         [DataMember(Name = "prompt")] public string Prompt { get; set; } = "";
         [DataMember(Name = "grammar", EmitDefaultValue = false)] public string? Grammar { get; set; }
@@ -116,10 +145,12 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
         [DataMember(Name = "repeat_penalty", EmitDefaultValue = false)] public double RepeatPenalty { get; set; }
         [DataMember(Name = "cache_prompt")] public bool CachePrompt { get; set; } = true;
         [DataMember(Name = "stop")] public string[] Stop { get; set; } = new[] { "\n", "<|im_end|>" };
+        // DataMember가 아니므로 전송하지 않는다. 응답이 이 규칙 한 번과 정확히 맞아야 할 때만 채운다.
+        public string? OnlyLine { get; set; }
     }
 
     [DataContract]
-    private sealed class Response
+    internal class Response
     {
         [DataMember(Name = "content")] public string? Content { get; set; }
         [DataMember(Name = "stop_type")] public string? StopType { get; set; }

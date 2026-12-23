@@ -14,6 +14,8 @@ dotnet test -c Release --no-build
 dotnet pack src/Npc.Autonomy -c Release --no-build
 dotnet pack src/Npc.LocalLlm -c Release --no-build
 dotnet run --project samples/Inn -c Release -- --verify
+dotnet run --project samples/Conversation -c Release -- --social --offline --change --verify
+dotnet run --project verification/Soak -c Release -f net10.0 -- --social
 dotnet run --project samples/Ports/Rhythm -c Release
 bash verification/verify-genres.sh portable net10.0
 dotnet run --project samples/Rpg -c Release --no-build -- --story
@@ -51,6 +53,7 @@ dotnet build -c Release --no-restore -warnaserror -p:ContinuousIntegrationBuild=
 | 프로젝트 | 공개 형식 | 책임 |
 | --- | --- | --- |
 | [Npc.Autonomy](../src/Npc.Autonomy) | `NpcAgent`, `Goal`, `Opportunity`, `WorkBoard`, `AgentSnapshot`, `DialogueService` | 행동 후보 평가, 성향과 경험 반영, 예약, 실행, 장기 기억, 대화, 저장·복원 |
+| [Npc.Autonomy의 공동 활동](social.md) | `SharedAgenda`, `ReactionScene`, `WakeSchedule` | 동행 동의와 재확인, 목격자별 반응과 발언 순서, 화면 밖 일정 처리 |
 | [Npc.LocalLlm](../src/Npc.LocalLlm) | `LlamaCppModel` | 로컬 모델에 대화 기록과 공개 사실을 전달해 문장을 생성하거나, 검수한 표현 중 하나를 선택 |
 | [Npc.Decision](../src/Npc.Decision) | `Decider` | 명령 수락·거부·불가 구분, 대안 선택, 후보별 점수와 사유 반환 |
 | [Npc.Memory](../src/Npc.Memory) | `MemoryJournal` | 사건 기록, 관련 기억 회상, 중요도와 시간에 따른 보존, 만료와 해결 |
