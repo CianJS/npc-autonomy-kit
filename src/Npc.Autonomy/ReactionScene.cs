@@ -127,17 +127,5 @@ public sealed partial class NpcAgent
         if (_pendingSpeech == turn) _pendingSpeech = null;
     }
 
-    internal bool Perceived(long eventId)
-    {
-        if (_disposed) return false;
-        var rows = Journal.History;
-        for (int i = rows.Count - 1; i >= 0; i--)
-        {
-            var row = rows[i];
-            if (row.Event.Id < eventId) break;
-            if (row.Event.Id == eventId)
-                return row.ResolvedBy == null && row.Event.Perception != PerceptionType.Hearsay && !IsFeedback(row.Event);
-        }
-        return false;
-    }
+    internal bool Perceived(long eventId) => !_disposed && Noticed(eventId) != null;
 }

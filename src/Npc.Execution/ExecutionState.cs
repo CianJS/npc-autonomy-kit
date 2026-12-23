@@ -8,13 +8,31 @@ namespace Npc.Execution;
 public enum ActionPhase { AwaitingConsent, Running, RetryWait }
 public enum EndStatus { Completed, Failed, Cancelled }
 
+/// <summary>욕구 하나와 완료 시 덜어 낼 양(1~100). 그 욕구가 없는 NPC에게는 영향이 없다.</summary>
+public sealed record Relief(string Need, int Amount);
+
 public sealed record ActionPolicy(long Duration = 0, long Cooldown = 1, int MaxRetries = 0,
     long RetryDelay = 1, bool NeedsConsent = false)
 {
+    /// <summary>이 행동이 돕는 욕구. 진행 중인 행동과 함께 저장되며 완료가 확인될 때만 한 번 반영된다.</summary>
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public Relief? Serves { get; init; }
+
+    /// <summary>이 행동으로 경험을 쌓을 상황. 같은 행동도 상황이 다르면 다른 이름을 준다. 진행 중인 행동과 함께 저장된다.</summary>
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public string? Teaches { get; init; }
+
     internal void Validate()
     {
         if (Duration < 0 || Cooldown < 0 || MaxRetries < 0 || RetryDelay < 1)
             throw new ArgumentException("Invalid duration, cooldown or retry policy.");
+        if (Serves != null && (string.IsNullOrWhiteSpace(Serves.Need) || Serves.Amount is < 1 or > 100))
+            throw new ArgumentException("Invalid relief.");
+        if (Teaches != null) ArgumentException.ThrowIfNullOrWhiteSpace(Teaches);
     }
 }
 
@@ -28,6 +46,12 @@ public sealed record Activity(Intent Order, string ActionId, string? TargetId, C
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 #endif
     public long? GoalUntil { get; init; }
+
+    /// <summary>이 시도를 시작하게 한 사건의 순번. 끝날 때까지 바뀌지 않으며 사건과 무관한 일이면 없다.</summary>
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public long? CauseEventId { get; init; }
 }
 public sealed record Cooldown(string ActionId, string? TargetId, long Remaining);
 public sealed record Outcome(long OrderId, string ActionId, EndStatus Status, string Reason, long Tick);
@@ -78,7 +102,7 @@ public sealed record ExecutionState(string NpcId, long Tick, long Version, Inten
             job.Policy.Validate();
             ArgumentException.ThrowIfNullOrWhiteSpace(job.Reason);
             var policy = job.Policy;
-            if (job.GoalUntil <= Tick || !Enum.IsDefined(job.Phase) || !Enum.IsDefined(job.Command)
+            if (job.GoalUntil <= Tick || job.CauseEventId <= 0 || !Enum.IsDefined(job.Phase) || !Enum.IsDefined(job.Command)
                 || (job.Order.RequestedId == null) != (job.Command == CommandResult.None)
                 || (job.Order.RequestedId == job.ActionId) != (job.Command == CommandResult.Accepted)
                 || job.ConsentGranted != (policy.NeedsConsent && job.Phase != ActionPhase.AwaitingConsent)

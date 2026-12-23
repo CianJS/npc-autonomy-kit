@@ -49,7 +49,7 @@
 
 ### 신뢰와 감정
 
-[TrustMap](../src/Npc.Relationship/TrustMap.cs)은 A가 B에게 갖는 신뢰를 0~100으로 관리한다. 기본값은 50이고 변경된 상대만 저장한다. B가 A에게 갖는 신뢰는 B의 상태에서 따로 바꾼다. 관계마다 마지막으로 반영한 사건 순번을 기록한다.
+[TrustMap](../src/Npc.Relationship/TrustMap.cs)은 A가 B에게 갖는 신뢰를 0~100으로 관리한다. 기본값은 50이고 변경된 상대만 저장한다. B가 A에게 갖는 신뢰는 B의 상태에서 따로 바꾼다. 관계마다 마지막으로 반영한 사건 순번을 기록한다. 통합 창구의 `ObserveDeed`는 상대가 부탁받은 일을 실제로 끝냈는지로 이 값을 바꾸고, 어긴 일은 같은 일을 끝낸 증거가 올 때까지 [다툼](ports.md#약속의-결과로-관계-쌓기)으로 남긴다.
 
 [EmotionState](../src/Npc.Emotion/EmotionState.cs)는 상대와 감정 종류별로 강도를 0~100으로 제한한다. `경과 틱 × 틱당 감소량`을 차감하고 0이면 제거한다. 새 자극은 기존 강도에 더하며 이후에는 새 감소량을 사용한다. 매 프레임 호출할 필요가 없다. 신뢰는 감정 감소나 기억 만료만으로 복원되지 않는다.
 
@@ -117,4 +117,4 @@
 | [Baldur’s Gate 3 호감도 API](https://docs.baldursgate3.game/index.php?title=ChangeApprovalRating) | 관계에는 방향을 두고 사건의 전달 범위는 게임이 결정한다. |
 | [Square Enix GDC 발표](https://media.gdcvault.com/gdc2019/presentations/Boeda_Gautier_NPCs%20Have%20Feelings.pdf) | 일시적인 감정과 개인 성향을 분리한다. |
 | [Generative Agents 논문](https://arxiv.org/abs/2304.03442) | 관련성·중요도·최근성이라는 기준을 참고했다. 이 예제는 정확한 키 비교와 시간 계산만 사용한다. |
-| [Ubisoft의 GOAP 개발 회고](https://www.gamedeveloper.com/programming/postmortem-ai-action-planning-on-assassins-creed-odyssey-and-immortals-fenyx-rising-) | 복수 행동을 탐색하는 비용과 진단 도구 부담을 고려해 현재는 한 번에 행동 한 개를 선택한다. |
+| [Ubisoft의 GOAP 개발 회고](https://www.gamedeveloper.com/programming/postmortem-ai-action-planning-on-assassins-creed-odyssey-and-immortals-fenyx-rising-) | 복수 행동을 탐색하는 비용과 진단 도구 부담을 고려해 기본은 한 번에 행동 한 개를 선택한다. [여러 단계 계획](ports.md#여러-단계를-스스로-이어-가기)은 목표마다 선택해서 쓰며 단계와 상태 수를 제한하고 경로와 제외 사유를 남긴다. |

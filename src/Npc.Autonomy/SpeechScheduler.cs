@@ -20,7 +20,7 @@ public sealed class SpeechScheduler : IDisposable
         public NpcAgent Agent { get; } = agent;
         public Conversation Conversation { get; } = conversation;
         public SpeechLine? Last { get; } = conversation.Last;
-        public SpeechScene Scene { get; } = scene;
+        public SpeechScene Scene { get; set; } = scene;
         public Func<Experience, string?>? Describe { get; set; } = describe;
         public SpeechPriority Priority { get; set; } = priority;
         public long Expires { get; set; } = expires;
@@ -64,29 +64,27 @@ public sealed class SpeechScheduler : IDisposable
     /// <summary>
     /// 곧 필요할 대사를 미리 생성하도록 등록한다. NPC와 대화마다 하나만 두며, 같은 맥락이면 기한만 늘리고 달라졌으면 교체한다.
     /// 이 맥락의 예측이 대기·생성·보관 중이면 true다. 실패한 예측은 기한이 지날 때까지 다시 시도하지 않는다.
+    /// 지금 말할 수 없거나 새로 꺼낼 동기가 없는 장면이면 false이고, 이 대화의 이전 예측도 거둔다.
     /// </summary>
     public bool Prefetch(NpcAgent agent, Conversation conversation, SpeechScene scene,
         SpeechPriority priority = SpeechPriority.Nearby, Func<Experience, string?>? describe = null)
     {
         Check(agent, conversation, scene, priority);
-        if (_disposed || _working || agent.IsAwaitingDialogue) return false;
+        // 다른 답을 기다리는 동안 새로 등록하지는 않지만, 이미 있는 예측은 지금 장면에 맞춘다.
+        if (_disposed || _working || agent.IsAwaitingDialogue && FindPrediction(agent, conversation) == null) return false;
         _working = true;
         try
         {
             Sweep();
-            var context = agent.PrepareSpeech(conversation, scene, describe, out _);
-            if (context == null || _disposed) return false;
+            var context = agent.PrepareSpeech(conversation, scene, describe);
+            var old = Refresh(agent, conversation, scene, describe, context);
+            if (context == null || _disposed || agent.IsAwaitingDialogue) return false;
 
-            var old = FindPrediction(agent, conversation);
             if (old != null)
             {
-                if (old.Draft == null ? scene == old.Scene : agent.SameSpeech(old.Draft, scene, context))
-                {
-                    if (old.Draft != null && Failed(old.Draft)) return false;
-                    (old.Describe, old.Priority, old.Expires) = (describe, priority, _clock.ElapsedMilliseconds + _lifetime);
-                    return true;
-                }
-                Remove(old);
+                if (old.Draft != null && Failed(old.Draft)) return false;
+                (old.Priority, old.Expires) = (priority, _clock.ElapsedMilliseconds + _lifetime);
+                return true;
             }
             var job = new Job(agent, conversation, scene, describe, priority, _clock.ElapsedMilliseconds + _lifetime);
             if (!MakeRoom(job)) return false;
@@ -111,7 +109,8 @@ public sealed class SpeechScheduler : IDisposable
         try
         {
             Sweep();
-            var context = agent.PrepareSpeech(conversation, scene, describe, out _);
+            var context = agent.PrepareSpeech(conversation, scene, describe);
+            var prediction = Refresh(agent, conversation, scene, describe, context);
             if (context == null || _disposed || cancellationToken.IsCancellationRequested) return null;
 
             var earlier = _jobs.Find(j => j.Turn != null && j.Agent == agent);
@@ -122,8 +121,7 @@ public sealed class SpeechScheduler : IDisposable
 
             var job = new Job(agent, conversation, scene, describe, priority, _clock.ElapsedMilliseconds + _lifetime)
                 { Turn = turn, Reply = reply };
-            var prediction = FindPrediction(agent, conversation);
-            if (prediction?.Draft is { } draft && !Failed(draft) && agent.SameSpeech(draft, scene, context))
+            if (prediction?.Draft is { } draft && !Failed(draft))
             {
                 (job.Draft, job.Stop, job.Predicted) = (draft, prediction.Stop, true);
                 _jobs.Remove(prediction);
@@ -186,6 +184,20 @@ public sealed class SpeechScheduler : IDisposable
 
     private Job? FindPrediction(NpcAgent agent, Conversation conversation) =>
         _jobs.Find(j => j.Turn == null && j.Agent == agent && j.Conversation == conversation);
+
+    // 지금 장면과 맥락이 다른 예측은 거두고, 같으면 새 함수로 바꿔 돌려준다. 숨긴 동기가 옛 함수로 모델에 가지 않게 한다.
+    private Job? Refresh(NpcAgent agent, Conversation conversation, SpeechScene scene, Func<Experience, string?>? describe,
+        SpeechContext? context)
+    {
+        if (FindPrediction(agent, conversation) is not { } old) return null;
+        if (context == null || !(old.Draft == null ? scene.Matches(old.Scene) : agent.SameSpeech(old.Draft, scene, context)))
+        {
+            Remove(old);
+            return null;
+        }
+        (old.Scene, old.Describe) = (scene, describe);
+        return old;
+    }
 
     private void Sweep()
     {
@@ -276,27 +288,28 @@ public sealed partial class NpcAgent
     internal bool CanPrepareSpeech(Conversation conversation, SpeechScene scene) =>
         !_disposed && scene.CanTalk && CanSpeakDuring(scene) && conversation.CanSpeak(Id, scene.Listener);
 
-    /// <summary>읽기만 한다. 지금 말할 수 없거나 describe가 대화·행동 상태를 바꿨으면 null이다.</summary>
-    internal SpeechContext? PrepareSpeech(Conversation conversation, SpeechScene scene,
-        Func<Experience, string?>? describe, out DialoguePrompt? prompt)
+    /// <summary>
+    /// 읽기만 한다. 지금 말할 수 없거나 공개 함수가 대화·행동 상태를 바꿨으면 null이다.
+    /// 예측을 유지하는 동안 프레임마다 불릴 수 있으므로 프롬프트는 생성을 시작할 때만 만든다.
+    /// </summary>
+    internal SpeechContext? PrepareSpeech(Conversation conversation, SpeechScene scene, Func<Experience, string?>? describe)
     {
-        prompt = null;
         if (!CanPrepareSpeech(conversation, scene)) return null;
         var last = conversation.Last;
         var action = CurrentToken;
-        var context = DescribeForSpeech(scene.Listener, scene.Speaker, describe, last?.Text);
-        if (!CanPrepareSpeech(conversation, scene) || !ReferenceEquals(last, conversation.Last) ||
+        var context = ContextFor(conversation, scene, describe);
+        if (context == null || !CanPrepareSpeech(conversation, scene) || !ReferenceEquals(last, conversation.Last) ||
             action != CurrentToken) return null;
-        prompt = MakeSpeechPrompt(conversation, scene, context);
+        ValidateSpeech(scene, context);
         return context;
     }
 
     internal SpeechTurn? DraftSpeech(Conversation conversation, SpeechScene scene, DialogueService service,
         Func<Experience, string?>? describe, int timeoutMilliseconds, CancellationToken cancellationToken)
     {
-        var context = PrepareSpeech(conversation, scene, describe, out var prompt);
+        var context = PrepareSpeech(conversation, scene, describe);
         if (context == null) return null;
-        var reply = service.SpeakAsync(prompt!, timeoutMilliseconds, cancellationToken);
+        var reply = service.SpeakAsync(MakeSpeechPrompt(conversation, scene, context),timeoutMilliseconds, cancellationToken);
         return new SpeechTurn(conversation, scene, context, describe, reply, cancellationToken, CurrentToken);
     }
 
@@ -309,6 +322,6 @@ public sealed partial class NpcAgent
 
     // 감정이 자연 감쇠해도 모델에 준 표현이 같으면 같은 맥락이다. 그 밖의 차이는 새로 생성한다.
     internal bool SameSpeech(SpeechTurn draft, SpeechScene scene, SpeechContext context) =>
-        draft.IsCurrent && scene == draft.Scene && draft.ActionToken == CurrentToken &&
+        draft.IsCurrent && scene.Matches(draft.Scene) && draft.ActionToken == CurrentToken &&
         Mood(context) == Mood(draft.Context) && context with { Intensity = draft.Context.Intensity } == draft.Context;
 }

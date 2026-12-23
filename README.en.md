@@ -62,6 +62,18 @@ if (step.Step == PursuitStep.Started && npc.TryComplete(npc.CurrentToken, _ => p
 
 See the [inn simulation](samples/Inn/InnScenes.cs), [seven genre ports](samples/Ports), and [integration and save guide in Korean](docs/ports.md). The rhythm game, for example, uses the timing of each musician's last note to change parts in the next bar.
 
+In this source build, you can also give each NPC its own `Need` list. Time and observed events raise or lower a need, and the NPC forms and keeps its own goal from it. The game still supplies the available actions and applies every effect. NPCs without needs behave as before and keep the same save version. The single DLL still writes the unused new fields to JSON as `null`; the separate modules omit them. This is not in the published 1.0.0 files. The [Cafe](samples/Ports/Cafe/Program.cs), [Life](samples/Ports/Life/Program.cs) and [RPG](samples/Ports/Rpg/Program.cs) ports show it.
+
+The source build can also plan several steps. Describe what each action requires and is expected to change, and give a goal an `Aim`. The kit finds a bounded, deterministic route from the facts you pass, offers its first step, and plans again from the real facts after every result. The same three ports include failures, lost resources and goals without a route.
+
+NPCs in the source build can also learn whom to rely on. When one accepts a request, tell the one who asked how it really ended. Kept promises make it ask that partner again. A broken one makes it look elsewhere, or refuse small favours in return, until the partner actually does that same job. An apology alone does not settle it.
+
+They can also learn from what they did themselves. Name the situation in `ActionPolicy.Teaches` and, when the job has ended, pass the real result to `LearnFrom`. The NPC then leans towards or away from that action in that situation, even after it has forgotten the event, until new results say otherwise. Cancelled jobs and jobs the game stopped teach nothing.
+
+To use all of this in a new game, implement `INpcWorld` (`Options`, `Facts`, `Allows`, `Apply`) and call `NpcDriver.Step(tick)` for each NPC. The driver runs every confirmed effect and lesson once, refuses late or repeated callbacks, retries, and delivers requests between NPCs. It uses the same `NpcAgent` calls and adds nothing to the save. The Cafe, Life, RPG and [Rhythm](samples/Ports/Rhythm/Program.cs) ports each combine all five features this way.
+
+Generated dialogue can use the same state. `SpeechScene.Motive` turns the NPC's goal, a promise the listener broke, or its current job into a sentence you allow the model to see. Used motives are saved per listener, and a line whose motive ended while it was generated is dropped. When what may be disclosed changes, pass the current scene to `TryPresentSpeech` and `Prefetch` again: a line whose motive that scene hides or words differently is not shown, and an unsent prediction is withdrawn. See [the Korean guide](docs/conversation.md#자기-동기로-말하기).
+
 ## Optional local dialogue
 
 The conversation demo generates short **Korean** replies from the speaker's personality, memories, relationship, emotions, and current scene. On Windows x64 with PowerShell 7, install llama.cpp and the quantized Kanana model once. The model file is about 1.52 GB.

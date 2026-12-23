@@ -25,7 +25,27 @@ public static class PortScenarios
         SharedPlans(game, duties(0)[0]);
         Audience(game, duties(0));
         Offscreen(game, duties);
+#if NET && !GODOT && !UNITY_5_3_OR_NEWER
+        LoadedLibraries(game);
+#endif
     }
+
+#if NET && !GODOT && !UNITY_5_3_OR_NEWER
+    // Runs last, so every library the game used is loaded. Engines load DLLs their own way and skip this.
+    private static void LoadedLibraries(string game)
+    {
+        var loaded = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(a => a.GetName().Name!.StartsWith("Npc.", StringComparison.Ordinal))
+            .Select(a => a.Location).OrderBy(p => p, StringComparer.Ordinal).ToArray();
+        var shipped = Directory.GetFiles(AppContext.BaseDirectory, "Npc.*.dll").OrderBy(p => p, StringComparer.Ordinal);
+        if (loaded.Length == 0 || !loaded.SequenceEqual(shipped))
+            throw new Exception("Loaded libraries are not the ones in the output folder: " + string.Join(", ", loaded));
+        foreach (var path in loaded)
+            Console.WriteLine($"LOADED_DLL {game} {Path.GetFileName(path)} " +
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant());
+        Console.WriteLine($"LOADED_PASS {game} count={loaded.Length} dir={AppContext.BaseDirectory}");
+    }
+#endif
 
     // This deterministic model checks the portable host contract, not the quality of live generation.
 #nullable enable

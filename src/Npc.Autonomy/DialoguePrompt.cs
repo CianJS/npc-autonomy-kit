@@ -95,9 +95,9 @@ public sealed class DialoguePrompt
     internal static void Validate(string value, int limit)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
-        if (value.Length > limit || value != value.Trim() || value.Any(BreaksLine) ||
-            value.Contains("<|") || value.Contains("|>"))
-            throw new ArgumentException("Expected short, single-line dialogue text.");
+        bool valid = value.Length <= limit && value == value.Trim() && !value.Contains("<|") && !value.Contains("|>");
+        for (int i = 0; valid && i < value.Length; i++) valid = !BreaksLine(value[i]);
+        if (!valid) throw new ArgumentException("Expected short, single-line dialogue text.");
     }
 
     // U+2028, U+2029는 제어 문자가 아니지만 줄을 나눈다.

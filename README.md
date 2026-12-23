@@ -111,7 +111,7 @@ dotnet pack src/Npc.LocalLlm -c Release
 
 [첫 행동을 만드는 C# 코드](src/Npc.Autonomy/README.md) · [업무 전환과 협력, 저장과 복원](docs/ports.md) · [판단 근거와 설계](docs/design.md)
 
-같은 키트를 [카페](samples/Ports/Cafe), [생활](samples/Ports/Life), [리듬](samples/Ports/Rhythm), [스포츠](samples/Ports/Sports), [전략](samples/Ports/Strategy), [RPG](samples/Ports/Rpg), [생존](samples/Ports/Survival)에 연결한 예제가 있습니다. 예를 들어 리듬 게임에서는 연주가 늦었는지에 따라 두 NPC가 다음 마디의 파트를 바꿉니다. 박자와 판정 규칙은 게임에 둡니다. 키트가 장기 목표나 게임에 없는 행동을 만들어 내지는 않습니다.
+같은 키트를 [카페](samples/Ports/Cafe), [생활](samples/Ports/Life), [리듬](samples/Ports/Rhythm), [스포츠](samples/Ports/Sports), [전략](samples/Ports/Strategy), [RPG](samples/Ports/Rpg), [생존](samples/Ports/Survival)에 연결한 예제가 있습니다. 예를 들어 리듬 게임에서는 연주가 늦었는지에 따라 두 NPC가 다음 마디의 파트를 바꿉니다. 박자와 판정 규칙은 게임에 둡니다. 소스 빌드에서는 NPC마다 [욕구](docs/ports.md#욕구에서-스스로-목표-세우기)를 주어 시간과 겪은 일에 따라 스스로 목표를 세우게 할 수 있습니다. 행동의 조건과 예상 결과를 적어 두면 목표까지 [여러 단계](docs/ports.md#여러-단계를-스스로-이어-가기)를 스스로 이어 가고, 실패하거나 상황이 바뀌면 다시 계획합니다. NPC끼리 부탁한 일이 실제로 어떻게 끝났는지 알려 주면 [약속을 지킨 동료를 다시 찾고](docs/ports.md#약속의-결과로-관계-쌓기), 어긴 동료는 그 일을 정말로 해낼 때까지 피하거나 부탁을 거절합니다. 직접 한 일의 결과를 알려 주면 [사건을 잊은 뒤에도](docs/ports.md#직접-겪은-결과에서-배우기) 같은 상황에서 잘됐던 일을 찾고 잘못됐던 일을 피합니다. 새 게임에서는 후보, 아는 사실, 허락, 효과를 담은 [어댑터 하나](docs/ports.md#다섯-기능을-한-번에-연결하기)로 이 기능을 모두 연결할 수 있습니다. 게임에 없는 욕구나 행동을 만들어 내지는 않습니다.
 
 ## 문제를 발견했거나 아이디어가 있다면
 

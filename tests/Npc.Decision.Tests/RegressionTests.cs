@@ -52,4 +52,19 @@ public class RegressionTests
         Assert.Empty(late.Emotions.Active);
         Assert.Equal(2, late.Journal.LastId);
     }
+
+    // 단일 DLL은 System.Text.Json 특성을 참조하지 않으므로 이 저장 형식 검사는 모듈 빌드에서만 한다.
+    [Fact]
+    public void SaveWithoutNeedsHasNoNewFields()
+    {
+        using var npc = new Npc.Autonomy.NpcAgent("a");
+        npc.Pursue([new("work", null, new("daily", 0), _ => Evaluation.Allow(1, "ready"))], _ => true);
+        var save = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(npc.Capture("inn")))!.AsObject();
+        Assert.Equal(["Version", "Game", "Execution", "Journal", "Trust", "Emotions", "Preferences", "Recollections", "LastSpokeAt"],
+            save.Select(p => p.Key).OrderBy(k => Array.IndexOf(["Version", "Game", "Execution", "Journal", "Trust", "Emotions",
+                "Preferences", "Recollections", "LastSpokeAt"], k)));
+        Assert.Equal(["Duration", "Cooldown", "MaxRetries", "RetryDelay", "NeedsConsent"],
+            save["Execution"]!["Current"]!["Policy"]!.AsObject().Select(p => p.Key));
+        Assert.False(save["Execution"]!["Current"]!.AsObject().ContainsKey("CauseEventId"));
+    }
 }

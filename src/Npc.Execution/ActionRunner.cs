@@ -13,6 +13,9 @@ public sealed class ActionRunner
     public Guid SuspendedToken { get; private set; }
     public ExecutionState State { get; private set; }
 
+    /// <summary>이 실행기가 가장 최근에 끝낸 일. State.Last와 같은 종료이며 저장하지 않으므로 복원 직후에는 없다.</summary>
+    public Deed? LastDeed { get; private set; }
+
     public ActionRunner(string npcId, long tick = 0)
         : this(new ExecutionState(npcId, tick, 0, null, null, null, [], null)) { }
 
@@ -71,7 +74,10 @@ public sealed class ActionRunner
         Func<string, string?>? target = null) => TryStart(decision, policy, valid, target, null);
 
     public bool TryStart(Npc.Decision.Decision decision, ActionPolicy policy, Func<Activity, bool> valid,
-        Func<string, string?>? target, long? goalUntil)
+        Func<string, string?>? target, long? goalUntil) => TryStart(decision, policy, valid, target, goalUntil, null);
+
+    public bool TryStart(Npc.Decision.Decision decision, ActionPolicy policy, Func<Activity, bool> valid,
+        Func<string, string?>? target, long? goalUntil, long? causeEventId)
     {
         ArgumentNullException.ThrowIfNull(decision);
         ArgumentNullException.ThrowIfNull(policy);
@@ -96,7 +102,7 @@ public sealed class ActionRunner
         var evidence = requested?.Evaluation.EvidenceId ?? chosen.Evaluation.EvidenceId;
         var job = new Activity(order, action, targetId, decision.Command, decision.Reason, policy,
             policy.NeedsConsent ? ActionPhase.AwaitingConsent : ActionPhase.Running, policy.Duration, 0, 0, null, false, evidence)
-            { GoalUntil = goalUntil };
+            { GoalUntil = goalUntil, CauseEventId = causeEventId };
         if (State.TargetMoved(job)) return false;
         if (!valid(job))
         {
@@ -233,7 +239,7 @@ public sealed class ActionRunner
         else CurrentToken = Guid.Empty;
     }
 
-    private static ExecutionState Finish(ExecutionState state, Activity job, EndStatus status,
+    private ExecutionState Finish(ExecutionState state, Activity job, EndStatus status,
         string reason, long endedAt, bool suspended)
     {
         // 여러 기한을 건너뛰어도 각 취소 시점부터 쿨다운을 재고 가장 늦은 결과를 보존한다.
@@ -246,6 +252,8 @@ public sealed class ActionRunner
             cooldowns = cooldowns.Add(new(job.ActionId, job.TargetId, remaining));
 #endif
         var last = state.Last?.Tick > endedAt ? state.Last : new Outcome(job.Order.Id, job.ActionId, status, reason, endedAt);
+        // 이어지는 Set이 버전을 하나 올리므로 종료마다 번호가 다르다.
+        if (last != state.Last) LastDeed = new(state.NpcId, job, last, checked(state.Version + 1));
         return state with { Current = suspended ? state.Current : null, Suspended = suspended ? null : state.Suspended,
             Cooldowns = cooldowns, Last = last };
     }

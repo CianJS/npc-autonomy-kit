@@ -11,6 +11,17 @@ public sealed record SpeechScene(SpeechProfile Speaker, string Listener, string 
     /// <summary>게임이 대화와 병행해도 되는 동작으로 확인한 경우에만 켠다.</summary>
     public bool WhileWorking { get; init; }
     public SpeechFocus? Focus { get; init; }
+
+    /// <summary>
+    /// NPC가 가진 동기를 이 상대에게 말해도 되는 120자 이내의 문장으로 바꾼다. 숨길 동기는 null을 돌려준다.
+    /// 요청과 표시 때 여러 번 불리므로 상태를 읽기만 한다. 함수가 바뀐 것만으로는 다른 장면이 아니지만,
+    /// 표시할 때 넘긴 장면의 함수가 그 동기를 숨기거나 다른 문장을 돌려주면 이미 만든 말도 버린다.
+    /// </summary>
+    public Func<SpeechCue, string?>? Motive { get; init; }
+    /// <summary>켜면 이 상대에게 아직 말하지 않은 동기가 있을 때만 먼저 말을 건다. 대답에는 영향이 없다.</summary>
+    public bool OnlyNewMotive { get; init; }
+
+    internal bool Matches(SpeechScene other) => this == other || this with { Motive = other.Motive } == other;
 }
 
 public sealed class SpeechTurn
@@ -28,6 +39,8 @@ public sealed class SpeechTurn
     internal bool IsCurrent => !_token.IsCancellationRequested && ReferenceEquals(_last, Conversation.Last);
     public Task Ready => Reply;
     public DialogueSource? Source => Reply.IsCompletedSuccessfully ? Reply.Result.Source : null;
+    /// <summary>이 말에 쓴 동기. 게임이 표정이나 기록에 쓸 수 있다.</summary>
+    public SpeechCue? Cue => Context.Cue;
 
     internal SpeechTurn(Conversation conversation, SpeechScene scene, SpeechContext context,
         Func<Experience, string?>? describe, Task<DialogueResult> reply, CancellationToken token, Guid actionToken)
@@ -89,7 +102,8 @@ public sealed partial class NpcAgent
         if (_disposed || !scene.CanTalk || !CanSpeakDuring(scene) || HasPendingDialogue || cancellationToken.IsCancellationRequested ||
             !conversation.CanSpeak(Id, scene.Listener)) return null;
 
-        var context = DescribeForSpeech(scene.Listener, scene.Speaker, describe, conversation.Last?.Text);
+        if (ContextFor(conversation, scene, describe) is not { } context) return null;
+        ValidateSpeech(scene, context);
         var prompt = MakeSpeechPrompt(conversation, scene, context);
         var reply = service.SpeakAsync(prompt, timeoutMilliseconds, cancellationToken);
         return _pendingSpeech = new SpeechTurn(conversation, scene, context, describe, reply, cancellationToken, CurrentToken);
@@ -102,7 +116,7 @@ public sealed partial class NpcAgent
         line = null;
         if (_disposed || _pendingSpeech == null || turn != _pendingSpeech) return false;
         bool ValidTurn() => _pendingSpeech == turn && conversation == turn.Conversation &&
-            turn.IsCurrent && scene == turn.Scene && CanSpeakDuring(scene) && CurrentToken == turn.ActionToken &&
+            turn.IsCurrent && scene.Matches(turn.Scene) && CanSpeakDuring(scene) && CurrentToken == turn.ActionToken &&
             (turn.ReactionEvent is not long eventId || Perceived(eventId)) &&
             conversation.CanSpeak(Id, scene.Listener);
         if (ValidTurn() && !turn.Ready.IsCompleted) return false;
@@ -114,10 +128,13 @@ public sealed partial class NpcAgent
                 approve != null && (!approve(reply.Text) || !ValidTurn())) return false;
 
             var context = DescribeForSpeech(scene.Listener, scene.Speaker, turn.Describe, conversation.Last?.Text);
+            bool holds = MotiveHolds(scene, turn.Context);
             // 생성이 오래 걸려도 같은 감정의 자연 감쇠만으로는 답을 버리지 않는다.
-            if (!ValidTurn() || context with { Intensity = turn.Context.Intensity } != turn.Context) return false;
+            if (!ValidTurn() || !holds || context with { Intensity = turn.Context.Intensity, Cue = turn.Context.Cue,
+                Motive = turn.Context.Motive, GoalRun = turn.Context.GoalRun } != turn.Context) return false;
             conversation.Record(Id, reply.Text);
             LastSpokeAt = Tick;
+            if (turn.Cue is { } cue) MarkUsed(scene.Listener, cue);
             InvalidatePlan();
             line = reply;
             return true;
@@ -131,7 +148,8 @@ public sealed partial class NpcAgent
     private static string Mood(SpeechContext context) => context.Emotion == null ? "평온" :
         (context.Intensity >= 65 ? "강한 " : context.Intensity < 30 ? "약한 " : "") + context.Emotion;
 
-    private DialoguePrompt MakeSpeechPrompt(Conversation conversation, SpeechScene scene, SpeechContext context)
+    // 프롬프트를 만들지 않는 예약과 예측도 잘못된 장면은 바로 알린다.
+    private static void ValidateSpeech(SpeechScene scene, SpeechContext context)
     {
         var profile = scene.Speaker;
         DialoguePrompt.Validate(profile.Name, 32);
@@ -144,7 +162,13 @@ public sealed partial class NpcAgent
             throw new ArgumentException("Choose a speech focus or a command response.", nameof(scene));
         if (context.Emotion != null) DialoguePrompt.Validate(context.Emotion, 32);
         if (context.Memory != null) DialoguePrompt.Validate(context.Memory, 120);
+        if (context.Motive != null) DialoguePrompt.Validate(context.Motive, 120);
+        if (scene.RequestOutcome is < CommandResult.None or > CommandResult.Unavailable) throw new ArgumentOutOfRangeException(nameof(scene));
+    }
 
+    private DialoguePrompt MakeSpeechPrompt(Conversation conversation, SpeechScene scene, SpeechContext context)
+    {
+        var profile = scene.Speaker;
         var trust = context.Trust < 40 ? "경계" : context.Trust >= 65 ? "신뢰" : "보통";
         bool polite = profile.Voice.Contains("존댓말", StringComparison.Ordinal);
         var role = polite ? $"당신은 {profile.Name} 입니다." : $"너는 {profile.Name}.";
@@ -153,18 +177,19 @@ public sealed partial class NpcAgent
             CommandResult.None => "",
             CommandResult.Accepted => "\n상대의 요청을 수락했습니다. 내가 할 일을 말하세요.",
             CommandResult.Refused => "\n상대의 요청을 거절했습니다. 할 수 없는 이유를 내 상황에 근거해 말하세요.",
-            CommandResult.Unavailable => "\n현재 요청을 실행할 수 없습니다. 할 수 없는 이유를 내 상황에 근거해 말하세요.",
-            _ => throw new ArgumentOutOfRangeException(nameof(scene))
+            _ => "\n현재 요청을 실행할 수 없습니다. 할 수 없는 이유를 내 상황에 근거해 말하세요."
         };
         var instruction = scene.Focus == null
             ? $"한국어 일상 대화. {role}\n[나] {profile.Name} ({profile.Personality}). 반드시 {profile.Voice}.\n" +
             $"[대화 상대] {scene.ListenerName} ({trust})\n[내 기분] {Mood(context)}\n[내 상황] {scene.Situation}" +
             (context.Memory == null ? "" : $"\n[내 기억] {context.Memory}") +
+            (context.Motive == null ? "" : $"\n[내 속마음] {context.Motive}") +
             (scene.Intent == null ? "" : $"\n[내 결정] {scene.Intent}") + outcome +
             "\n사실과 명칭을 바꾸지 말고 " + (polite ? "존댓말로 짧게 답하세요." : "짧게 대답해.")
             : $"당신은 {profile.Name}, {profile.Personality}. {profile.Voice}.\n" +
                 $"내 기분은 {Mood(context)}. 상대는 {scene.ListenerName}({trust}).\n{scene.Situation}" +
-                (context.Memory == null ? "" : $"\n내 기억은 {context.Memory}");
+                (context.Memory == null ? "" : $"\n내 기억은 {context.Memory}") +
+                (context.Motive == null ? "" : $"\n내 속마음은 {context.Motive}");
         string? opening = null;
         if (scene.Focus is { } focus)
         {
@@ -179,9 +204,18 @@ public sealed partial class NpcAgent
             if (conversation.Last == null) opening = goal;
             else instruction += "\n" + goal;
         }
+        // 작은 모델은 속마음이 시스템 글에만 있으면 인사나 잡담을 한다. 옮길 문장을 마지막 요청에 직접 넣는다.
+        else if (conversation.Last == null && context.Motive != null && scene.Intent == null && scene.RequestOutcome == CommandResult.None)
+            opening = $"{scene.ListenerName}에게 직접 하는 말로 속마음 바꾸기. 말하는 사람은 {profile.Name} 본인, 말투는 {profile.Voice}.\n" +
+                $"속마음: {context.Motive}\n" +
+                // 욕구를 적은 문장에는 주어가 없을 때가 많아, 작은 모델이 상대의 것으로 말하거나 원인을 지어냈다.
+                (context.Cue?.Kind != SpeechCueKind.Goal ? "" :
+                    $"이 상태와 바람은 {scene.ListenerName}의 것이 아니라 {profile.Name} 자신의 것. 주어가 없으면 모두 {profile.Name} 자신이므로 1인칭으로 말하기. " +
+                    "적힌 원인, 상태, 바람을 그대로 담고, 없는 행위자를 지어내거나 원인을 주변 상황으로 바꾸지 않기.\n") +
+                "누가 무엇을 했고 하지 않았는지, 어떤 감정인지 뜻을 그대로 담아 자연스러운 대사 한 문장만. 인사, 설명, 군말 생략.";
         var messages = new List<SpeechMessage> { new("system", instruction) };
         if (conversation.Last == null)
-            messages.Add(new("user", opening ?? $"({profile.Name}의 차례. {scene.ListenerName}에게 먼저 말 걸기. {scene.Intent})"));
+            messages.Add(new("user", opening ?? $"({profile.Name}의 차례. {scene.ListenerName}에게 먼저 말 걸기. {scene.Intent ?? (context.Motive == null ? null : "속마음에서 우러난 말")})"));
         else
             foreach (var entry in conversation.Lines)
                 messages.Add(new(entry.Speaker == Id ? "assistant" : "user", entry.Text));
