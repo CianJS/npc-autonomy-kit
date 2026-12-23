@@ -229,7 +229,10 @@ public sealed partial class NpcAgent : IDisposable
             var (score, total) = Rate(option, evaluation, null, partner);
             // 직접 겪은 경향은 스스로 고를 때만 쓴다. 명령을 거부하거나 받아들이는 이유가 되지 않는다.
             if (ordered) total -= score.Lesson;
-            if (total + (FindNeed(option.Policy?.Serves?.Need) is { Pressing: true } want ? want.Level : 0) > 0) return evaluation;
+            // Serves와 Aim.Need가 함께 있어도 점수처럼 욕구 하나만 센다. 더하지 않고 급한 것 중 높은 쪽을 쓴다.
+            string? serves = option.Policy?.Serves?.Need, aimed = goal.Aim?.Need;
+            int Want(string? id) => id != null && FindNeed(id) is { Pressing: true } need ? need.Level : 0;
+            if (total + Math.Max(Want(serves), aimed == serves ? 0 : Want(aimed)) > 0) return evaluation;
             if (conflict == null) return Evaluation.Block("no_motive");
             return ordered ? Evaluation.Refuse("conflict", conflict.EventId.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 : Evaluation.Block("conflict");
