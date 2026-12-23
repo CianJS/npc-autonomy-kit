@@ -206,7 +206,14 @@ public sealed partial class NpcAgent
         }
         // 작은 모델은 속마음이 시스템 글에만 있으면 인사나 잡담을 한다. 옮길 문장을 마지막 요청에 직접 넣는다.
         else if (conversation.Last == null && context.Motive != null && scene.Intent == null && scene.RequestOutcome == CommandResult.None)
-            opening = $"{scene.ListenerName}에게 직접 하는 말로 속마음 바꾸기. 말하는 사람은 {profile.Name} 본인, 말투는 {profile.Voice}.\n" +
+            opening = !polite && context.Cue?.Kind == SpeechCueKind.Goal
+                // 반말에서는 주어 없는 욕구를 두고 장면만 설명하기도 했다. 역할문과 같은 반말로 부탁하고 속마음을 맨 끝에 둔다.
+                ? $"너는 {profile.Name} 본인이야. {scene.ListenerName}에게 직접 말해. 말투는 {profile.Voice}.\n" +
+                $"아래 속마음은 {scene.ListenerName}의 것이 아니라 {profile.Name} 자신의 것이고, 빠진 주어는 ‘나’야. " +
+                "주변 장면 말고 이 속마음을 내가 하는 말로 바꿔. " +
+                "누가 무엇을 했는지, 원인, 상태, 바람을 그대로 담아 자연스러운 대사 한 문장만 말해. 없는 일은 지어내지 마. 인사, 설명, 군말 생략.\n" +
+                $"‘나’({profile.Name})의 속마음: {context.Motive}"
+                : $"{scene.ListenerName}에게 직접 하는 말로 속마음 바꾸기. 말하는 사람은 {profile.Name} 본인, 말투는 {profile.Voice}.\n" +
                 $"속마음: {context.Motive}\n" +
                 // 욕구를 적은 문장에는 주어가 없을 때가 많아, 작은 모델이 상대의 것으로 말하거나 원인을 지어냈다.
                 (context.Cue?.Kind != SpeechCueKind.Goal ? "" :

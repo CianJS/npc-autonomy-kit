@@ -1,3 +1,5 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -166,8 +168,9 @@ internal sealed unsafe class PacedModel : IDisposable
             Native.llama_sampler_chain_add(chain, Require(Native.llama_sampler_init_penalties(
                 _candidates.Length, PenaltyTokens, (float)request.repeat_penalty, 0, 0), "sampler failed"));
             Native.llama_sampler_chain_add(chain, Require(Native.llama_sampler_init_greedy(), "sampler failed"));
+            var seen = new SortedSet<int>();
             foreach (int token in prompt.AsSpan(Math.Max(0, prompt.Length - PenaltyTokens)))
-                Native.llama_sampler_accept(chain, token);
+                Accept(chain, seen, token);
 
             while (pos < prompt.Length)
             {
@@ -182,7 +185,9 @@ internal sealed unsafe class PacedModel : IDisposable
             var text = new List<byte>();
             while (true)
             {
-                int token = Sample(chain, grammar);
+                float* logits = Native.llama_get_logits_ith(_context, -1);
+                if (logits == null) throw new WorkerException("missing logits");
+                int token = Sample(chain, grammar, logits, _candidates, seen);
                 reply.tokens++;
                 if (Native.llama_vocab_is_eog(_vocab, token) != 0)
                 {
@@ -191,7 +196,7 @@ internal sealed unsafe class PacedModel : IDisposable
                     return;
                 }
                 Native.llama_sampler_accept(grammar, token);
-                Native.llama_sampler_accept(chain, token);
+                Accept(chain, seen, token);
                 fixed (byte* piece = _piece)
                 {
                     int length = Native.llama_token_to_piece(_vocab, token, piece, _piece.Length, 0, 0);
@@ -262,20 +267,18 @@ internal sealed unsafe class PacedModel : IDisposable
 
     // 전체 어휘에 문법을 적용하는 비용이 크므로 먼저 고른 토큰만 검사하고, 어긋날 때만 전체에 적용한다.
     // temperature 0에서는 두 방법의 결과가 같다.
-    private int Sample(nint chain, nint grammar)
+    internal static int Sample(nint chain, nint grammar, float* logits, TokenData[] candidates, SortedSet<int> seen)
     {
-        float* logits = Native.llama_get_logits_ith(_context, -1);
-        if (logits == null) throw new WorkerException("missing logits");
-        fixed (TokenData* data = _candidates)
+        fixed (TokenData* data = candidates)
         {
-            var all = Fill(data, logits);
+            var all = FillContenders(data, logits, candidates.Length, seen);
             Native.llama_sampler_apply(chain, &all);
             var one = new TokenData { Id = Selected(all).Id, Logit = 1 };
             var single = new TokenDataArray { Data = &one, Size = 1, Selected = -1 };
             Native.llama_sampler_apply(grammar, &single);
             if (!float.IsNegativeInfinity(one.Logit)) return one.Id;
 
-            all = Fill(data, logits);
+            all = Fill(data, logits, candidates.Length);
             Native.llama_sampler_apply(grammar, &all);
             Native.llama_sampler_apply(chain, &all);
             var pick = Selected(all);
@@ -283,10 +286,48 @@ internal sealed unsafe class PacedModel : IDisposable
         }
     }
 
-    private TokenDataArray Fill(TokenData* data, float* logits)
+    private static TokenDataArray Fill(TokenData* data, float* logits, int count)
     {
-        for (int i = 0; i < _candidates.Length; i++) data[i] = new TokenData { Id = i, Logit = logits[i] };
-        return new TokenDataArray { Data = data, Size = (nuint)_candidates.Length, Selected = -1 };
+        for (int i = 0; i < count; i++) data[i] = new TokenData { Id = i, Logit = logits[i] };
+        return new TokenDataArray { Data = data, Size = (nuint)count, Selected = -1 };
+    }
+
+    /// <summary>반복 벌점이 바꿀 수 있는 토큰은 seen에 모두 들어 있어야 한다. 더 들어 있어도 결과는 같다.</summary>
+    internal static void Accept(nint chain, SortedSet<int> seen, int token)
+    {
+        Native.llama_sampler_accept(chain, token);
+        seen.Add(token);
+    }
+
+    // 벌점은 이미 나온 토큰의 값만 바꾸고 greedy는 번호 순서로 처음 만난 최댓값을 고른다. 그래서 전체 어휘 대신
+    // 나온 토큰과 나머지 중 처음 만난 최댓값만 번호 순서로 넘겨도 고르는 토큰이 같다.
+    private static TokenDataArray FillContenders(TokenData* data, float* logits, int count, SortedSet<int> seen)
+    {
+        seen.Add(0); // greedy가 비교를 시작하는 토큰. 값이 NaN이거나 모두 -inf일 때도 전체를 넘긴 것과 같게 한다.
+        // 아래는 범위 검사가 없는 포인터 접근이다. seen에는 0이 있으므로 어휘가 비어 있어도 여기서 걸린다.
+        if (seen.Min < 0 || seen.Max >= count) throw new WorkerException("token id outside the vocabulary");
+        int best = HighestUnseen(logits, count, seen);
+        if (best >= 0) seen.Add(best);
+        int size = 0;
+        foreach (int id in seen) data[size++] = new TokenData { Id = id, Logit = logits[id] };
+        return new TokenDataArray { Data = data, Size = (nuint)size, Selected = -1 };
+    }
+
+    // 응답 몇 개로는 단계별 JIT가 끝나지 않으므로 처음부터 최적화한다.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static int HighestUnseen(float* logits, int count, SortedSet<int> seen)
+    {
+        int best = -1;
+        float highest = float.NegativeInfinity;
+        for (int start = 0; start < count; start += Vector<float>.Count)
+        {
+            int end = Math.Min(count, start + Vector<float>.Count);
+            if (end - start == Vector<float>.Count &&
+                !Vector.GreaterThanAny(Vector.Load(logits + start), new Vector<float>(highest))) continue;
+            for (int i = start; i < end; i++)
+                if (logits[i] > highest && !seen.Contains(i)) (best, highest) = (i, logits[i]);
+        }
+        return best;
     }
 
     private static TokenData Selected(TokenDataArray array) =>
