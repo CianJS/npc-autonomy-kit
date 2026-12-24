@@ -398,6 +398,8 @@ npc.TryMarkMentioned("neighbor:flowers", memory.Latest.Id);
 
 1.0은 0.5.0과 같은 `AgentSnapshot` 스키마 2로 저장한다. 비어 있어도 `Preferences`와 `Recollections`는 빈 사전으로 기록한다. `LastSpokeAt`은 마지막 언급 시각이며 처음에는 null이다. 대사를 만들던 요청과 캐시는 저장하지 않는다. 0.4.0의 스키마 1은 기존 데이터를 유지하고 장기 기록은 빈 상태로 불러온다. 다시 저장하면 0.4.0에서 열 수 없으므로 원본을 보관한다. 욕구가 있거나, 이미 나선 사건을 기억하거나, `ObserveDeed`로 상대와의 이력이 생겼거나, `LearnFrom`으로 배운 것이 있거나, 자기 동기로 한 말을 기억하거나, 진행 중이거나 중단한 일에 `Teaches`가 있는 NPC만 스키마 3으로 저장하며 `Needs`와 `CurrentGoal`, `HandledEvents`, `Bonds`, `Lessons`, `UsedMotives`가 값을 가진다. 욕구 설정과 현재 값이 함께 들어 있어 복원할 때 다시 넘기지 않는다. `HandledEvents`에는 일지에 남아 있는 사건만 있다. 나서는 중인 일에는 `CauseEventId`가 함께 저장되고, 원인이 일지에 열려 있지 않으면 복원을 거부한다. `Goal.Aim`으로 찾은 경로는 저장하지 않고 불러온 뒤 관찰한 사실에서 다시 찾는다. 1.0.0은 스키마 3을 거부한다. 모두 없으면 계속 스키마 2이고 이전 저장도 그대로 읽는다. 다만 JSON의 모양은 빌드마다 다르다. System.Text.Json의 기본 설정에서 개별 모듈은 이 여섯 필드를 생략하지만, 단일 DLL은 `"Needs":null`부터 `"UsedMotives":null`까지 모두 `null`로 적는다. 두 모양 모두 읽을 수 있다. 저장 파일을 글자 단위로 비교하거나 필드가 없는지 검사하지 않는다. 기존 0.3의 `Checkpoint<T>` 저장에는 그 API를 유지한다. 게임이 가진 기존 도메인 데이터를 통합 스냅샷으로 자동 변환하지 않는다.
 
+이 빌드로 처음 저장하기 전에 `v1.0.0`의 원본을 따로 보관하고, 스키마 3을 만드는 기능은 별도 슬롯에서 쓴다. 스키마 번호를 낮추지 않는다. 모르는 필드를 거부하는 판독 설정과 공개판이 조용히 빼는 `Serves`는 [공개판과 주고받을 때](integration-1.0.md#공개판-v100과-주고받을-때)에 정리했다.
+
 단일 DLL에서 `new MemoryJournal()`의 실제 용량은 64이고 `new TrustMap()`의 기본 신뢰도는 50이다. 1.0.0의 생성자 메타데이터에는 두 선택 인수의 생략 표식으로 `int.MinValue`가 보인다. 에디터 등에서 리플렉션으로 기본 설정을 채우는 경우 인스턴스의 `Capacity`와 `Initial`을 사용한다. 생략 표식을 저장하지 않는다. Unity에서 Newtonsoft.Json이 잘못된 용량을 가진 저장을 읽을 때 생성자 예외가 `TargetInvocationException`으로 감싸질 수 있다.
 
 ## 5. 이식 결과를 직접 확인하기

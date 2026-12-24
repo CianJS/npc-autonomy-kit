@@ -183,8 +183,10 @@ public sealed partial class NpcAgent : IDisposable
             if (option.Step != null || option.Goal.Aim != null) (planning ??= new()).Add(option);
             if (held != null && option.Id == held.ActionId && option.TargetId == held.TargetId) option = AsStarted(option, held);
             index.Add(option.Id, option);
-            rules[i] = new ActionRule(option.Id, input => Evaluate(option, input, scores, drive, option.Step == null ? null
-                : () => OffRoute(option, input, planning!, library ?? index.Values, held, valid)));
+            // 단계가 없는 후보는 평가할 때마다 경로 검사용 클로저를 만들지 않도록 밖에서 나눈다.
+            rules[i] = new ActionRule(option.Id, option.Step == null
+                ? input => Evaluate(option, input, scores, drive, null)
+                : input => Evaluate(option, input, scores, drive, () => OffRoute(option, input, planning!, library ?? index.Values, held, valid)));
         }
 
         string? Target(string key) => index.TryGetValue(key, out var choice) ? choice.TargetId : null;
