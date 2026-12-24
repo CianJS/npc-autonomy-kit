@@ -4,7 +4,7 @@ using Npc.Execution;
 namespace Npc.Autonomy;
 
 /// <summary>
-/// Busy: 미처리·수락 명령, 승인 대기, 재시도 대기, 후보에 없지만 유효한 일이 있어 손대지 않음. Kept: 하던 일을 유지.
+/// Busy: 미처리·수락 명령, 승인 대기, 재시도 대기, 후보에 없지만 유효한 일이 있어 손대지 않음. 경로에서 벗어난 계획 단계만 대기 중에도 거둔다. Kept: 하던 일을 유지.
 /// Started: 새 일을 시작(중단한 일은 계속 대기). Interrupted: 하던 일을 중단하고 더 급한 일을 시작.
 /// Resumed: 중단했던 일을 남은 시간부터 재개.
 /// </summary>
@@ -47,18 +47,25 @@ public sealed partial class NpcAgent
     {
         var current = Execution.Current;
         var paused = Execution.Suspended;
+        // 동의나 재시도를 기다리던 단계도 목표에 더는 필요 없거나 할 수 없게 되면 거둔다. 계획과 무관한 일은 계속 기다린다.
+        if (current is { Command: CommandResult.None, Phase: not ActionPhase.Running } && Find(choices, current)?.Step != null &&
+            Weigh(choices, valid, facts, current, margin).Held is { Status: not Eligibility.Allowed } off)
+        {
+            TryCancel(CurrentToken, off.Reason);
+            current = null;
+        }
         if ((current != null && !Managed(current, choices)) || (paused != null && !Managed(paused, choices)))
             return new(PursuitStep.Busy, null);
 
         if (current != null)
         {
-            var (plan, held, urgent) = Weigh(choices, facts, current, margin);
+            var (plan, held, urgent) = Weigh(choices, valid, facts, current, margin);
             if (held.Status == Eligibility.Allowed)
             {
                 // 중단 슬롯이 이미 차 있으면 한 단계만 중단할 수 있다.
                 if (paused != null || urgent.Count == 0) return new(PursuitStep.Kept, plan);
                 TryPause(CurrentToken);
-                var next = StartBest(urgent, valid, facts);
+                var next = StartBest(urgent, valid, facts, null, choices);
                 if (next.Step == PursuitStep.Started) return next with { Step = PursuitStep.Interrupted };
                 if (TryResume(SuspendedToken, valid)) return new(PursuitStep.Resumed, plan);
             }
@@ -68,15 +75,15 @@ public sealed partial class NpcAgent
 
         if (paused != null)
         {
-            var (plan, held, urgent) = Weigh(choices, facts, paused, margin);
+            var (plan, held, urgent) = Weigh(choices, valid, facts, paused, margin);
             if (held.Status == Eligibility.Allowed)
             {
-                if (urgent.Count > 0 && StartBest(urgent, valid, facts) is { Step: PursuitStep.Started } next) return next;
+                if (urgent.Count > 0 && StartBest(urgent, valid, facts, null, choices) is { Step: PursuitStep.Started } next) return next;
                 if (TryResume(SuspendedToken, valid)) return new(PursuitStep.Resumed, plan);
             }
             else TryCancel(SuspendedToken, held.Reason);
         }
-        return StartBest(choices, valid, facts);
+        return StartBest(choices, valid, facts, margin, choices);
     }
 
     private static Opportunity? Find(IReadOnlyList<Opportunity> choices, Activity job)
@@ -91,9 +98,9 @@ public sealed partial class NpcAgent
 
     // 맡은 일과 나머지를 같은 점수로 비교하고 margin 이상 앞선 후보만 남긴다.
     private (Plan Plan, Evaluation Held, List<Opportunity> Urgent) Weigh(IReadOnlyList<Opportunity> choices,
-        IReadOnlyDictionary<string, int>? facts, Activity held, long margin)
+        Func<Activity, bool> valid, IReadOnlyDictionary<string, int>? facts, Activity held, long margin)
     {
-        var plan = Decide(choices, facts, null, null, held);
+        var plan = Decide(choices, facts, null, null, held, margin, valid);
         var mine = plan.Decision.Trace.First(t => t.Id == held.ActionId).Evaluation;
         var urgent = new List<Opportunity>();
         if (mine.Status != Eligibility.Allowed) return (plan, mine, urgent);
@@ -105,33 +112,39 @@ public sealed partial class NpcAgent
     }
 
     // valid나 예약에 막힌 후보를 빼고 다음 후보를 고른다.
+    // margin이 null이면 후보 일부만 받은 것이므로 Weigh가 전체 후보로 세운 목표를 그대로 쓴다. 경로는 언제나 전체 후보(all)에서 찾는다.
     private Pursuit StartBest(IReadOnlyList<Opportunity> choices, Func<Activity, bool> valid,
-        IReadOnlyDictionary<string, int>? facts)
+        IReadOnlyDictionary<string, int>? facts, long? margin, IReadOnlyList<Opportunity> all)
     {
         var pool = new List<Opportunity>(choices);
+        var library = new List<Opportunity>(all);
         Plan plan;
-        while ((plan = Decide(pool, facts)).Selected is { } pick)
+        while ((plan = Decide(pool, facts, null, null, null, margin, valid, library)).Selected is { } pick)
         {
             if (TryStart(plan, valid)) return new(PursuitStep.Started, plan);
             pool.Remove(pick);
+            library.Remove(pick);
         }
         return new(PursuitStep.Idle, plan);
     }
 
     private IReadOnlyList<IActionRule> Hold(IActionRule[] rules, Func<string, string?> target, Activity held)
     {
-        var state = Execution;
         var result = new IActionRule[rules.Length];
         for (int i = 0; i < rules.Length; i++)
         {
             var rule = rules[i];
-            var id = rule.Id;
-            var targetId = target(id);
-            bool Is(Activity? job) => job != null && job.ActionId == id && job.TargetId == targetId;
-            string? reason = Is(held) ? null : Is(state.Current) ? "busy" : Is(state.Suspended) ? "suspended"
-                : state.Cooldowns.Any(c => c.ActionId == id && c.TargetId == targetId) ? "cooldown" : null;
-            result[i] = reason == null ? rule : new ActionRule(id, _ => Evaluation.Block(reason));
+            var reason = Occupied(rule.Id, target(rule.Id), held);
+            result[i] = reason == null ? rule : new ActionRule(rule.Id, _ => Evaluation.Block(reason));
         }
         return result;
+    }
+
+    private string? Occupied(string id, string? targetId, Activity? held)
+    {
+        var state = Execution;
+        bool Is(Activity? job) => job != null && job.ActionId == id && job.TargetId == targetId;
+        return Is(held) ? null : Is(state.Current) ? "busy" : Is(state.Suspended) ? "suspended"
+            : state.Cooldowns.Any(c => c.ActionId == id && c.TargetId == targetId) ? "cooldown" : null;
     }
 }

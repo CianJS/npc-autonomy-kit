@@ -50,6 +50,12 @@ public sealed partial class NpcAgent : IDisposable
         Journal = data.Journal;
         Trust = data.Trust;
         Emotions = data.Emotions;
+        if (data.Needs != null) Needs = CopyNeeds(data.Needs, data.Execution.Tick);
+        CurrentGoal = data.CurrentGoal;
+        if (data.HandledEvents != null) _handled = Remembered(data.HandledEvents);
+        if (data.Bonds != null) Bonds = CopyBonds(data.Bonds);
+        if (data.Lessons != null) Lessons = CopyLessons(data.Lessons);
+        if (data.UsedMotives != null) UsedMotives = CopyUsed(data.UsedMotives);
         if (_board != null && Execution.Current is { TargetId: { } target, Phase: not ActionPhase.RetryWait })
             _claim = _board.TryReserve(target, Id) ?? throw new InvalidDataException("Conflicting target on load.");
     }
@@ -57,8 +63,12 @@ public sealed partial class NpcAgent : IDisposable
     public AgentSnapshot Capture(string game)
     {
         EnsureAlive();
+        var handled = Remembered(_handled);
         var data = new AgentSnapshot(AgentSnapshot.Schema, game, Execution, Journal, Trust, Emotions, Preferences)
-            { Recollections = Recollections, LastSpokeAt = LastSpokeAt };
+            { Recollections = Recollections, LastSpokeAt = LastSpokeAt, Needs = Needs.Count != 0 ? Needs : null, CurrentGoal = CurrentGoal,
+              HandledEvents = handled.Count != 0 ? handled : null, Bonds = Bonds.Count != 0 ? Bonds : null,
+              Lessons = Lessons.Count != 0 ? Lessons : null, UsedMotives = UsedMotives.Count != 0 ? UsedMotives : null };
+        if (data.HasAutonomy) data = data with { Version = AgentSnapshot.AutonomySchema };
         data.Validate(game, Id);
         return data;
     }
@@ -107,6 +117,8 @@ public sealed partial class NpcAgent : IDisposable
         ArgumentNullException.ThrowIfNull(fact);
         if (IsFeedback(fact))
             throw new ArgumentException("Reserved learning event. Use Learn.", nameof(fact));
+        if (resolves is long claimed && IsConflict(claimed))
+            throw new ArgumentException("Only an observed deed settles a broken promise. Use ObserveDeed.", nameof(resolves));
         return Apply(fact, trustDelta, feeling, resolves);
     }
 
@@ -121,7 +133,9 @@ public sealed partial class NpcAgent : IDisposable
         if (Tick == fact.Tick) InvalidatePlan();
         else AdvanceExecution(fact.Tick);
         (Journal, Trust, Emotions) = (journal, trust, emotions);
+        if (!IsFeedback(fact)) UpdateNeeds(fact.Tick, fact.Kind);
         if (resolves is long source) ResolveMemory(source, fact.Id);
+        EndUncaused();
         return true;
     }
 
@@ -138,14 +152,18 @@ public sealed partial class NpcAgent : IDisposable
         string? request = null, string? requester = null) => Decide(choices, facts, request, requester, null);
 
     // held가 있으면 그 일도 다른 후보와 같은 기준으로 점수를 매긴다. 시작은 기존 실행기 검사가 막는다.
+    // valid를 주면 게임이 거부할 단계를 경로에서 미리 뺀다. choices가 일부뿐이면 library에 경로를 찾을 전체 후보를 준다.
     private Plan Decide(IReadOnlyList<Opportunity> choices, IReadOnlyDictionary<string, int>? facts,
-        string? request, string? requester, Activity? held)
+        string? request, string? requester, Activity? held, long? margin = DefaultMargin,
+        Func<Activity, bool>? valid = null, IEnumerable<Opportunity>? library = null)
     {
         EnsureAlive();
         ArgumentNullException.ThrowIfNull(choices);
         var index = new Dictionary<string, Opportunity>(choices.Count, StringComparer.Ordinal);
         var scores = new Dictionary<string, Score>(choices.Count, StringComparer.Ordinal);
         var rules = new IActionRule[choices.Count];
+        var drive = FindNeed(CurrentGoal?.Need);
+        Planning? planning = null;
         for (int i = 0; i < choices.Count; i++)
         {
             var option = choices[i];
@@ -157,10 +175,18 @@ public sealed partial class NpcAgent : IDisposable
             if (option.TargetId != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.TargetId);
             if (option.ExperienceKey != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.ExperienceKey);
             if (option.PreferenceKey != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.PreferenceKey);
+            if (option.Partner != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.Partner);
             if (option.Goal.StartsAt < 0 || option.Goal.Until <= option.Goal.StartsAt)
                 throw new ArgumentException("Invalid goal interval.", nameof(choices));
+            if (option.Incident is { } incident && (incident.EventId < 1 || incident.Within < 1))
+                throw new ArgumentException("Invalid incident.", nameof(choices));
+            if (option.Step != null || option.Goal.Aim != null) (planning ??= new()).Add(option);
+            if (held != null && option.Id == held.ActionId && option.TargetId == held.TargetId) option = AsStarted(option, held);
             index.Add(option.Id, option);
-            rules[i] = new ActionRule(option.Id, input => Evaluate(option, input, scores));
+            // 단계가 없는 후보는 평가할 때마다 경로 검사용 클로저를 만들지 않도록 밖에서 나눈다.
+            rules[i] = new ActionRule(option.Id, option.Step == null
+                ? input => Evaluate(option, input, scores, drive, null)
+                : input => Evaluate(option, input, scores, drive, () => OffRoute(option, input, planning!, library ?? index.Values, held, valid)));
         }
 
         string? Target(string key) => index.TryGetValue(key, out var choice) ? choice.TargetId : null;
@@ -171,13 +197,18 @@ public sealed partial class NpcAgent : IDisposable
                 .Select(e => new Decision.Memory(e.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 e.Kind, e.SubjectId)).ToArray();
         var input = new NpcInput(Id, revision, request, facts ?? EmptyFacts, memories);
-        var result = Decider.Decide(input, held == null ? _runner.FilterByTarget(rules, Target) : Hold(rules, Target, held));
-        var plan = new Plan(result, result.SelectedId == null ? null : index[result.SelectedId], scores);
+        var open = held == null ? _runner.FilterByTarget(rules, Target) : Hold(rules, Target, held);
+        // 요청이 없을 때만 목표를 새로 세운다. 비교 전용 판단도 목표를 세우며, 평가가 실패하면 이전 목표를 유지한다.
+        if (request == null && margin is { } lead && Needs.Count != 0) drive = ChooseNeed(choices, open, input, lead);
+        var result = Decider.Decide(input, open);
+        if (drive?.Id != CurrentGoal?.Need) ChangeGoal(drive == null ? null : new NeedGoal(drive.Id, Tick));
+        var plan = new Plan(result, result.SelectedId == null ? null : index[result.SelectedId], scores, Found(planning));
         if (held == null) _last = plan;
         return plan;
     }
 
-    private Evaluation Evaluate(Opportunity option, NpcInput input, Dictionary<string, Score> scores)
+    // 경로와 점수를 따지기 전에 지금 이 후보가 열려 있는지 본다.
+    private Evaluation Gate(Opportunity option, NpcInput input)
     {
         var goal = option.Goal;
         if (Tick < goal.StartsAt) return Evaluation.Block("goal_pending");
@@ -186,15 +217,53 @@ public sealed partial class NpcAgent : IDisposable
         if (option.TargetId != null && _board?.OwnerOf(option.TargetId) != null
             && (_claim == null || Execution.Current?.TargetId != option.TargetId))
             return Evaluation.Block("reserved");
+        if (option.Incident is { } incident && Unready(option, Noticed(incident.EventId), Underway(option)) is { } unready)
+            return Evaluation.Block(unready);
         var evaluation = option.Evaluate(input) ?? throw new InvalidOperationException("Missing evaluation.");
-        if (evaluation.Status != Eligibility.Allowed) return evaluation;
+        // 급한 욕구는 지금의 목표가 아니어도 나설 이유가 된다. 이미 나선 일은 다시 묻지 않는다.
+        // 나설 이유가 없는 일도 여기서 막아야 경로가 그 단계를 믿고 다른 길을 버리지 않는다.
+        bool ordered = input.RequestedId == option.Id;
+        var partner = PartnerOf(option, ordered);
+        var conflict = ConflictWith(partner);
+        bool intervening = option.Incident != null && !Underway(option);
+        if (evaluation.Status == Eligibility.Allowed && (intervening || conflict != null))
+        {
+            var (score, total) = Rate(option, evaluation, null, partner);
+            // 직접 겪은 경향은 스스로 고를 때만 쓴다. 명령을 거부하거나 받아들이는 이유가 되지 않는다.
+            if (ordered) total -= score.Lesson;
+            // Serves와 Aim.Need가 함께 있어도 점수처럼 욕구 하나만 센다. 더하지 않고 급한 것 중 높은 쪽을 쓴다.
+            string? serves = option.Policy?.Serves?.Need, aimed = goal.Aim?.Need;
+            int Want(string? id) => id != null && FindNeed(id) is { Pressing: true } need ? need.Level : 0;
+            if (total + Math.Max(Want(serves), aimed == serves ? 0 : Want(aimed)) > 0) return evaluation;
+            if (conflict == null) return Evaluation.Block("no_motive");
+            return ordered ? Evaluation.Refuse("conflict", conflict.EventId.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                : Evaluation.Block("conflict");
+        }
+        return evaluation;
+    }
 
-        var score = new Score(goal.Id, evaluation.Score, goal.Priority,
-            Preference: PreferenceFor(option.PreferenceKey ?? goal.Id));
-        if (option.ExperienceKey != null) score = ApplyExperience(score, option.ExperienceKey);
-        scores.Add(option.Id, score);
-        long total = (long)evaluation.Score + goal.Priority + score.Preference + score.Learned;
+    private Evaluation Evaluate(Opportunity option, NpcInput input, Dictionary<string, Score> scores, Need? drive, Func<string?>? offRoute)
+    {
+        var evaluation = Gate(option, input);
+        if (evaluation.Status != Eligibility.Allowed) return evaluation;
+        if (offRoute?.Invoke() is { } off) return Evaluation.Block(off);
+
+        var (score, total) = Rate(option, evaluation, drive, PartnerOf(option, input.RequestedId == option.Id));
+        // 목표를 고르면서 같은 후보를 먼저 평가했을 수 있다.
+        scores[option.Id] = score;
         return evaluation with { Score = checked((int)total) };
+    }
+
+    private (Score Score, long Total) Rate(Opportunity option, Evaluation evaluation, Need? drive, string? partner)
+    {
+        var goal = option.Goal;
+        var cause = option.Incident == null ? null : Noticed(option.Incident.EventId);
+        var score = new Score(goal.Id, evaluation.Score, goal.Priority,
+            Preference: PreferenceFor(option.PreferenceKey ?? goal.Id))
+            { Need = drive != null && Helps(option, drive.Id) ? drive.Level : 0, Urgency = cause?.Importance ?? 0,
+              Bond = partner == null ? 0 : Trust.Get(partner) - Trust.Initial, Lesson = LessonFor(option.Policy?.Teaches) };
+        if (option.ExperienceKey != null) score = ApplyExperience(score, option.ExperienceKey);
+        return (score, (long)evaluation.Score + goal.Priority + score.Preference + score.Learned + score.Need + score.Urgency + score.Bond + score.Lesson);
     }
 
     private Score ApplyExperience(Score score, string key)
@@ -219,8 +288,14 @@ public sealed partial class NpcAgent : IDisposable
         if (plan != _last || plan?.Selected is not { } choice) return false;
         _last = null;
         var started = Reserve(choice.TargetId,
-            () => _runner.TryStart(plan.Decision, choice.Policy ?? DefaultPolicy, valid, _ => choice.TargetId, choice.Goal.Until));
-        if (started) DiscardDialogue();
+            () => _runner.TryStart(plan.Decision, choice.Policy ?? DefaultPolicy, valid, _ => choice.TargetId, Deadline(choice), choice.Incident?.EventId));
+        if (started)
+        {
+            _spent = LastDeed;
+            DiscardDialogue();
+        }
+        // 결과와 무관하게 사건 하나에는 한 번만 나선다. 시작 전에 거부된 사건은 남겨 둔다.
+        if (started && choice.Incident is { } incident) _handled = Remembered(_handled.Append(incident.EventId));
         return started;
     }
 
@@ -238,21 +313,34 @@ public sealed partial class NpcAgent : IDisposable
     private void AdvanceExecution(long tick)
     {
         _runner.AdvanceTo(tick);
+        UpdateNeeds(tick);
         ReleaseIfIdle();
         _last = null;
     }
 
     private void InvalidatePlan() { _last = null; _runner.Invalidate(); }
     public void Invalidate() { EnsureAlive(); DiscardDialogue(); InvalidatePlan(); }
-    public bool TryComplete(Guid token, Func<Activity, bool> valid) => !_disposed && ReleaseIfIdle(_runner.TryComplete(token, valid));
+    public bool TryComplete(Guid token, Func<Activity, bool> valid)
+    {
+        if (_disposed) return false;
+        var relief = Execution.Current?.Policy.Serves;
+        if (!ReleaseIfIdle(_runner.TryComplete(token, valid))) return false;
+        // 토큰은 한 번만 성공하므로 욕구도 확인된 완료마다 한 번만 줄어든다.
+        if (relief != null) UpdateNeeds(Tick, relief: relief);
+        return true;
+    }
     public bool TryCancel(Guid token, string reason = "cancelled") => !_disposed && ReleaseIfIdle(_runner.TryCancel(token, reason));
     public bool TryApprove(Guid token, Func<Activity, bool> valid) => !_disposed && ReleaseIfIdle(_runner.TryApprove(token, valid));
     public bool TryPause(Guid token) => !_disposed && ReleaseIfIdle(_runner.TryPause(token));
     public bool TryFail(Guid token, string reason) => !_disposed && ReleaseIfIdle(_runner.TryFail(token, reason));
 
-    public bool TryResume(Guid token, Func<Activity, bool> valid) =>
-        !_disposed && Execution.Current == null && Execution.Suspended is { } job && token == SuspendedToken &&
-        Reserve(job.TargetId, () => _runner.TryResume(token, valid));
+    public bool TryResume(Guid token, Func<Activity, bool> valid)
+    {
+        if (_disposed || Execution.Current != null || Execution.Suspended is not { } job || token != SuspendedToken ||
+            !Reserve(job.TargetId, () => _runner.TryResume(token, valid))) return false;
+        _spent = LastDeed;
+        return true;
+    }
 
     public bool TryRetry(Guid token, Func<Activity, bool> valid) =>
         TryRetry(token, valid, cancelIfReserved: false);

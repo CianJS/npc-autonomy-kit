@@ -156,5 +156,340 @@ public static class RhythmPort
         Require(late.Second[0].Track != opener && steady.Second[0].Track == opener, "the next choice did not follow the played result");
         Require(resumed.Summary == late.Summary, "restored run diverged " + resumed.Summary + " vs " + late.Summary);
         Console.WriteLine("Rhythm: late " + late.Summary + " steady " + steady.Summary + " restored=continuous");
+        Encore.Verify();
+        StageWhisper.Verify();
+    }
+}
+
+#nullable enable
+// Ana whispers to Ben while she plays. Her line is prepared in advance, so the microphone may go live before it is used. The song never waits.
+public static class StageWhisper
+{
+    private const string Nerves = "관객의 야유를 듣고 손이 떨린다";
+
+    // A SIMULATED model: it repeats the motive it was given, and answers only when it is let go.
+    private sealed class Echo : IDialogueModel
+    {
+        private int calls;
+        public readonly System.Threading.Tasks.TaskCompletionSource<bool> Thinking = new System.Threading.Tasks.TaskCompletionSource<bool>();
+        public int Calls => System.Threading.Volatile.Read(ref calls);
+        public async System.Threading.Tasks.Task<string?> GenerateAsync(DialoguePrompt prompt, System.Threading.CancellationToken token)
+        {
+            var motive = prompt.Messages![0].Content.Split('\n').First(l => l.StartsWith("[내 속마음] ")).Substring(8);
+            System.Threading.Interlocked.Increment(ref calls);
+            await Thinking.Task.ConfigureAwait(false);
+            return motive + ".";
+        }
+    }
+
+    // Nothing private goes over the speakers.
+    private static SpeechScene Scene(bool micLive) => new SpeechScene(new SpeechProfile("아나", "긴장을 잘하는 연주자", "반말"), "ben", "벤", "무대에서 연주하고 있다")
+        { WhileWorking = true, OnlyNewMotive = true, Motive = cue => cue.Kind == SpeechCueKind.Goal && !micLive ? Nerves : null };
+
+    private static readonly Opportunity Melody = new Opportunity("melody", "tune", new Goal("song", 0), _ => Evaluation.Allow(50, "on"), new ActionPolicy(Duration: 8));
+
+    private static NpcAgent Playing()
+    {
+        var ana = new NpcAgent("ana", new[] { new Need("calm", Triggers: new Dictionary<string, int> { ["boo"] = 60, ["cheer"] = -60 }) });
+        if (!ana.TryStart(ana.Decide(new[] { Melody }), _ => true)) throw new InvalidOperationException("Whisper: not playing");
+        ana.AdvanceTo(2);
+        Hear(ana, "boo");
+        return ana;
+    }
+
+    private static void Hear(NpcAgent ana, string kind)
+    {
+        ana.Observe(new Npc.Memory.Experience(ana.Journal.LastId + 1, ana.Tick, "crowd", kind, 20));
+        ana.Decide(new[] { Melody });
+    }
+
+    private static NpcAgent Load(NpcAgent ana, bool reload)
+    {
+        if (!reload) return ana;
+        var saved = PortSave.RoundTrip(ana.Capture("stage"));
+        ana.Dispose();
+        return NpcAgent.Restore("stage", "ana", saved);
+    }
+
+    private static void Frames(SpeechScheduler queue, Func<bool> done)
+    {
+        for (int i = 0; i < 1000 && !done(); i++)
+        {
+            queue.Pump();
+            System.Threading.Thread.Sleep(2);
+        }
+        if (!done()) throw new InvalidOperationException("Whisper: the line never came");
+    }
+
+    private static string Say(NpcAgent ana, SpeechScheduler queue, Conversation chat, bool micLive)
+    {
+        var turn = queue.Request(ana, chat, Scene(micLive));
+        if (turn == null) return micLive ? "dropped" : "-";
+        Frames(queue, () => turn.Ready.IsCompleted);
+        return ana.TryPresentSpeech(turn, chat, Scene(micLive), out var line) ? line!.Text == Nerves + "." ? "nerves" : line.Text : "dropped";
+    }
+
+    private static (string Lines, string Song, string State) End(NpcAgent ana, string lines)
+    {
+        var state = ana.Execution.Version + " spoke=" + ana.LastSpokeAt + " " + ana.CurrentGoal + " " + string.Join(",", ana.UsedMotives);
+        ana.AdvanceTo(8);
+        if (!ana.TryComplete(ana.CurrentToken, _ => true)) throw new InvalidOperationException("Whisper: the tune was lost");
+        var song = ana.LastDeed!.ActionId + "@" + ana.LastDeed.Tick;
+        ana.Dispose();
+        return (lines, song, state);
+    }
+
+    // The line is already being generated when the microphone goes live.
+    private static (string Lines, string Song, string State) Prepared(string change, bool reload)
+    {
+        var ana = Playing();
+        var model = new Echo();
+        var queue = new SpeechScheduler(new DialogueService(model));
+        var chat = new Conversation("ana", "ben");
+        if (!queue.Prefetch(ana, chat, Scene(false))) throw new InvalidOperationException("Whisper: nothing to prepare");
+        Frames(queue, () => model.Calls == 1);
+        if (change == "mic_live" && queue.Prefetch(ana, chat, Scene(true))) throw new InvalidOperationException("Whisper: prepared a secret");
+        model.Thinking.SetResult(true);
+        var lines = Say(ana, queue, chat, change == "mic_live");
+        if (reload)
+        {
+            queue.Dispose();
+            ana = Load(ana, reload);
+            queue = new SpeechScheduler(new DialogueService(model));
+        }
+        if (change != "mic_live" || reload) chat = new Conversation("ana", "ben");
+        lines += ">" + Say(ana, queue, chat, false) + " generations=" + model.Calls;
+        queue.Dispose();
+        return End(ana, lines);
+    }
+
+    // A cheer and a new boo within one beat are a new reason to be nervous.
+    private static (string Lines, string Song, string State) Beat(string change, bool reload)
+    {
+        var ana = Playing();
+        var model = new Echo();
+        model.Thinking.SetResult(true);
+        using var queue = new SpeechScheduler(new DialogueService(model));
+        var lines = Say(ana, queue, new Conversation("ana", "ben"), false);
+        foreach (var kind in change.Split('+'))
+        {
+            ana = Load(ana, reload);
+            if (kind != "nothing") Hear(ana, kind);
+        }
+        ana = Load(ana, reload);
+        return End(ana, lines + ">" + Say(ana, queue, new Conversation("ana", "ben"), false));
+    }
+
+    public static void Verify()
+    {
+        foreach (var (name, run, change, expected) in new (string, Func<string, bool, (string Lines, string Song, string State)>, string, string)[] {
+            ("prepared", Prepared, "nothing", "nerves>- generations=1"), ("prepared", Prepared, "mic_live", "dropped>nerves generations=2"),
+            ("same_beat", Beat, "nothing", "nerves>-"), ("same_beat", Beat, "cheer+boo", "nerves>nerves") })
+        {
+            var live = run(change, false);
+            if (live.Lines != expected || live.Song != "melody@8") throw new InvalidOperationException($"Whisper: {name} {change} was {live.Lines} {live.Song}, expected {expected}");
+            if (live != run(change, false)) throw new InvalidOperationException($"Whisper: {name} {change}: same inputs diverged");
+            if (live != run(change, true)) throw new InvalidOperationException($"Whisper: {name} {change}: loading changed the result");
+            Console.WriteLine($"PERMISSION_PASS Rhythm {name} {change} lines={live.Lines} song={live.Song} restored=continuous model=simulated");
+        }
+    }
+}
+#nullable restore
+
+// The last song of the night: tune and play a solo, cover for the singer, catch some breath, share the harmony and pick a fill by how the last one went.
+// The game only writes the Stage. The points come from the timing of the real input, never from the kit.
+public static class Encore
+{
+    private sealed class Stage : INpcWorld
+    {
+        // The one thing that differs between two runs.
+        public bool SeesSinger = true, CoverMuted, KitMisses, StickBreaks;
+        public int OffsetMs = 20, FastBannedAt = -1, FastGoneAt = -1;
+
+        public int Beat, Points, LastEvent;
+        private int tuned, solo, fill, harmony, dropout;
+        private bool silent;
+        public readonly List<string> Ledger = new List<string>();
+        public WorkBoard Board = new WorkBoard();
+        public NpcDriver Dee = null!, Kit = null!;
+
+        // Tokens whose job is over: finished, interrupted, cancelled, retried or from before a load. None may ever do anything again.
+        private readonly HashSet<Guid> over = new HashSet<Guid>();
+        private readonly Dictionary<string, Guid> running = new Dictionary<string, Guid>();
+        public int Finished, Refused;
+
+        private void Track()
+        {
+            foreach (var actor in new[] { Dee, Kit })
+            {
+                if (running.TryGetValue(actor.Agent.Id, out var before) && before != Guid.Empty && before != actor.Agent.CurrentToken) over.Add(before);
+                running[actor.Agent.Id] = actor.Agent.CurrentToken;
+            }
+        }
+
+        private void TryOldTokens()
+        {
+            foreach (var actor in new[] { Dee, Kit })
+            {
+                var (version, entries) = (actor.Agent.Execution.Version, Ledger.Count);
+                foreach (var token in over)
+                {
+                    if (actor.TryFinish(token) || actor.TryFail(token, "again") || actor.TryApprove(token)) throw new InvalidOperationException("Encore: an old token worked");
+                    Refused += 3;
+                }
+                if (actor.Agent.Execution.Version != version || Ledger.Count != entries) throw new InvalidOperationException("Encore: an old token changed something");
+            }
+        }
+
+        public void CountIn()
+        {
+            Dee = new NpcDriver(new NpcAgent("dee", new[] { new Need("tired", Rise: 5) }, board: Board,
+                preferences: new Dictionary<string, int> { ["band"] = 15 }), this);
+            Kit = new NpcDriver(new NpcAgent("kit", board: Board), this);
+        }
+
+        public void Next(int beat)
+        {
+            Beat = beat;
+            Dee.Agent.AdvanceTo(beat);
+            Kit.Agent.AdvanceTo(beat);
+            TryOldTokens();
+            if (beat == 2)
+            {
+                (silent, dropout) = (true, ++LastEvent);
+                if (SeesSinger) Dee.Agent.Observe(new Npc.Memory.Experience(dropout, beat, "singer", "silent", 60, Perception: Npc.Memory.PerceptionType.Witness));
+            }
+            if (beat == 5 || beat == 13) fill = beat;
+            if (beat == 8 || beat == 15) harmony = beat;
+            if (KitMisses && harmony == 8 && Kit.Agent.Execution.Current is { Remaining: 0 }) Kit.TryFail(Kit.Agent.CurrentToken, "missed");
+            if (StickBreaks && Dee.Agent.Execution.Current is { ActionId: "fast", Remaining: 0 })
+            {
+                StickBreaks = false;
+                // If the fast fill was taken from her by now, a broken stick is no failure: no effect, no lesson, and the fill is free at once.
+                bool stands = beat != FastBannedAt && beat != FastGoneAt;
+                if (Dee.TryFail(Dee.Agent.CurrentToken, "broke") != stands || Dee.Agent.Lessons.Sum(l => l.Level) != (stands ? -20 : 0) ||
+                    Dee.Agent.CurrentToken != Guid.Empty || Board.OwnerOf("fill:" + fill) != null) throw new InvalidOperationException("Encore: wrong end of the broken fill");
+            }
+            Dee.Step(beat);
+            Kit.Step(beat);
+            Track();
+            TryOldTokens();
+        }
+
+        public IReadOnlyList<Opportunity> Options(NpcAgent npc)
+        {
+            Opportunity Part(string id, string target, string goal, int beats, Func<NpcInput, bool> open, int score, string? teaches = null) =>
+                new Opportunity(id, target, new Goal(goal, 0), i => open(i) ? Evaluation.Allow(score, "open") : Evaluation.Block("closed"),
+                    new ActionPolicy(beats, Cooldown: 0) { Teaches = teaches });
+            string line = "harmony:" + harmony;
+            if (npc.Id == "kit") return new[] { Part("harmony", line, "help", 2, i => harmony > 0 && i.RequestedId == "harmony", 20) };
+
+            var finale = new Goal("solo", 0) { Aim = new Aim(new[] { new FactRange("solo") }) };
+            var parts = new List<Opportunity> {
+                Part("groove", "drums", "song", 1, _ => true, 15),
+                Part("tune", "strings", "solo", 1, _ => true, 50)
+                    with { Goal = finale, Step = new PlanStep(Array.Empty<FactRange>(), new[] { new FactChange("tuned", 1) }) },
+                Part("solo", "spotlight", "solo", 2, _ => true, 50)
+                    with { Goal = finale, Step = new PlanStep(new[] { new FactRange("tuned") }, new[] { new FactChange("solo", 1) }) },
+                Part("fast", "fill:" + fill, "song", 1, _ => fill > 0, 45, "fill:fast"),
+                Part("simple", "fill:" + fill, "song", 1, _ => fill > 0, 40, "fill:simple"),
+                Part("ask-kit", "kit", "song", 1, _ => harmony > 0 && Board.OwnerOf(line) == null, 45)
+                    with { Partner = "kit", Asks = new Errand(Kit.Agent, "harmony", line) },
+                Part("harmony", line, "song", 2, _ => harmony > 0, 30),
+                Part("breath", "stool", "song", 1, _ => true, 10) with { Policy = new ActionPolicy(1, Cooldown: 0) { Serves = new Relief("tired", 80) } }
+            };
+            if (dropout > 0) parts.Add(Part("cover", "microphone", "band", 1, _ => silent, 0) with { Incident = new Incident(dropout, Within: 4) });
+            if (Beat == FastGoneAt) parts.RemoveAll(p => p.Id == "fast");
+            return parts;
+        }
+
+        public IReadOnlyDictionary<string, int>? Facts(NpcAgent npc) => new Dictionary<string, int> { ["tuned"] = tuned, ["solo"] = solo };
+
+        public bool Allows(NpcAgent npc, Activity job) => job.ActionId switch
+        {
+            "solo" => tuned > 0, "cover" => silent && !CoverMuted, "fast" => fill > 0 && Beat != FastBannedAt, "simple" => fill > 0, "harmony" => harmony > 0, _ => true
+        };
+
+        public int Apply(NpcAgent npc, Deed deed)
+        {
+            bool done = deed.Status == EndStatus.Completed;
+            if (!over.Add(running[npc.Id])) throw new InvalidOperationException("Encore: two effects for one token");
+            Finished++;
+            if (deed.ActionId != "groove") Ledger.Add(Beat + ":" + (npc.Id == "kit" ? "kit." : "") + (done ? deed.ActionId : deed.Reason));
+            if (deed.RequesterId == "dee") Dee.Agent.ObserveDeed(++LastEvent, deed, 60);
+            if (!done) return deed.ActionId == "fast" ? -80 : 0;
+            switch (deed.ActionId)
+            {
+                case "tune": tuned = 1; break;
+                case "solo": solo = 1; Points += 5; break;
+                case "cover": silent = false; Points++; break;
+                case "harmony": harmony = 0; Points += 2; break;
+                case "fast": case "simple":
+                    fill = 0;
+                    bool hit = OffsetMs <= (deed.ActionId == "fast" ? 60 : 120);
+                    if (hit) Points += deed.ActionId == "fast" ? 3 : 1;
+                    return hit ? 60 : -80;
+            }
+            return 0;
+        }
+
+        public void Reload()
+        {
+            Board = new WorkBoard();
+            foreach (var old in new[] { Dee, Kit })
+            {
+                var token = old.Agent.CurrentToken;
+                var saved = PortSave.RoundTrip(old.Agent.Capture("rhythm"));
+                old.Agent.Dispose();
+                var next = new NpcDriver(NpcAgent.Restore("rhythm", old.Agent.Id, saved, Board), this);
+                if (old.TryFinish(token) || next.TryFinish(token)) throw new InvalidOperationException("Encore: callback from before the load");
+                if (old == Dee) Dee = next; else Kit = next;
+            }
+            Track();
+        }
+    }
+
+    private static (string Ledger, string State, int Points, int Finished) Run(Action<Stage> change, bool reload, out int refused)
+    {
+        var stage = new Stage();
+        change(stage);
+        stage.CountIn();
+        for (int beat = 0; beat <= 18; beat++)
+        {
+            stage.Next(beat);
+            if (reload) stage.Reload();
+        }
+        string Mind(NpcAgent n) => n.Execution.Version + " " + n.Execution.Current + " " + n.Execution.Last + " " +
+            string.Join(",", n.Needs.Select(x => x.Id + x.Level)) + " " + string.Join(",", n.Lessons) + " " +
+            string.Join(",", n.Bonds.Select(b => b.PartnerId + b.LastDeed + "/" + b.Open.Count)) + " " + n.Trust.Get("kit");
+        var state = Mind(stage.Dee.Agent) + " | " + Mind(stage.Kit.Agent) + " | events=" + stage.LastEvent;
+        stage.Dee.Agent.Dispose();
+        stage.Kit.Agent.Dispose();
+        refused = stage.Refused;
+        return (string.Join(" ", stage.Ledger), state, stage.Points, stage.Finished);
+    }
+
+    public static void Verify()
+    {
+        void Check(string what, Action<Stage> change, string ledger, int points)
+        {
+            var run = Run(change, false, out int refused);
+            if (run.Ledger != ledger || run.Points != points) throw new InvalidOperationException("Encore: " + what + ": " + run);
+            if (Run(change, false, out _) != run || Run(change, true, out _) != run) throw new InvalidOperationException("Encore: loading or repeating changed " + what + ": " + run);
+            Console.WriteLine("DRIVER_PASS Rhythm " + what + " [" + run.Ledger + "] points=" + run.Points +
+                " finished=" + run.Finished + " old_tokens_refused=" + refused + " restored=continuous");
+        }
+        const string start = "1:tune 3:cover 4:solo 6:fast 9:ask-kit", alone = "1:tune 3:solo 6:fast 9:ask-kit";
+        const string middle = " 11:breath 11:kit.harmony", end = " 16:ask-kit 18:kit.harmony";
+        Check("on_time", _ => { }, start + middle + " 14:fast" + end, 16);
+        Check("late", s => s.OffsetMs = 90, start + middle + " 14:simple" + end, 11);
+        Check("kit_missed", s => s.KitMisses = true, start + " 11:kit.missed 11:breath 13:harmony 14:fast 17:harmony", 16);
+        Check("singer_unseen", s => s.SeesSinger = false, alone + middle + " 14:fast" + end, 15);
+        Check("cover_muted", s => s.CoverMuted = true, alone + middle + " 14:fast" + end, 15);
+        // The stick breaks in the fast fill. The simple one that follows goes well, so she repeats it; only a real failure also counts against the fast one.
+        const string intro = "1:tune 3:cover 4:solo", saved = " 7:simple 9:ask-kit" + middle + " 14:simple" + end;
+        Check("stick_breaks", s => s.StickBreaks = true, intro + " 6:broke" + saved, 12);
+        Check("stick_breaks_when_banned", s => (s.StickBreaks, s.FastBannedAt) = (true, 6), intro + saved, 12);
+        Check("stick_breaks_when_gone", s => (s.StickBreaks, s.FastGoneAt) = (true, 6), intro + saved, 12);
     }
 }

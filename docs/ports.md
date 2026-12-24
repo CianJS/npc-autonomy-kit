@@ -2,6 +2,8 @@
 
 각 게임은 인물 ID, 관찰할 사실, 행동 후보, 성공 조건을 정의한다. 키트는 후보의 허용 여부와 점수를 비교하고 선택한 일의 실행 상태를 관리한다. 한 세계의 시간과 상태 변경은 게임 스레드 하나에서 처리한다.
 
+함께할 일정은 `SharedAgenda`, 같은 사건을 본 인물들의 반응은 `ReactionScene`, 화면 밖의 다음 판단 시각은 `WakeSchedule`로 관리할 수 있다. [1.0 소스 빌드의 연동 예제](social.md)에서 저장 범위와 호출 순서를 설명한다.
+
 ## 1. 설치
 
 [1.0.0 릴리스](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에는 빌드된 DLL과 패키지가 있다. 배포용 ZIP을 받았다면 [압축 해제 후 설치 방법](install.md)을 따른다. 아래의 파일 경로는 소스에서 빌드할 때 적용된다.
@@ -37,6 +39,8 @@ dotnet add package CianJS.Npc.Autonomy --version 1.0.0 --source "/path/to/npc-au
 장기 기억과 검수된 대화는 위 구성만으로도 동작한다. 한국어 문장을 새로 만들 때는 [생성 대화 연결 가이드](conversation.md), 검수된 표현을 고를 때는 [선택형 대화](dialogue.md)를 따른다.
 
 ## 2. 역할과 시간을 정하기
+
+새 게임이라면 [`INpcWorld`와 `NpcDriver`](#다섯-기능을-한-번에-연결하기)로 시작하는 편이 짧다. 아래는 그 안에서 일어나는 일과 직접 제어하는 방법이다.
 
 [첫 실행 예제](../src/Npc.Autonomy/README.md)는 한 건을 즉시 처리한다. 이동이나 애니메이션이 필요하면 다음 순서로 진행한다.
 
@@ -92,6 +96,123 @@ if (npc.TryComplete(clean, Exists)) dirty = false;
 
 후보에서 항목을 빼는 것만으로는 게임이 직접 시작한 일과 사라진 일을 구별할 수 없다. 없어진 대상은 `valid`가 현재·중단 작업에도 `false`를 반환하게 한다. 유효한 외부 작업, 대기 중인 명령은 그대로 둔다. 대본이 모든 작업을 중단해야 할 때는 `Stop`을 호출한다. 저장 후 처리하지 않은 요청은 게임이 다시 `Decide`로 평가한다.
 
+### 욕구에서 스스로 목표 세우기
+
+NPC마다 다른 욕구를 주면 게임이 매번 정답을 고르지 않아도 시간과 관찰한 사건에 따라 목표를 세운다. 욕구를 주지 않은 NPC의 판단과 저장 버전은 그대로다. 단일 DLL은 쓰지 않는 새 필드도 [`null`로 적는다](#4-저장불러오기와-버전-변경). 이 기능은 소스 빌드에 있으며 공개된 `v1.0.0` 파일에는 없다.
+
+```csharp
+using Npc.Autonomy;
+using Npc.Decision;
+using Npc.Execution;
+
+using var npc = new NpcAgent("barista", new[] {
+    new Need("food", Threshold: 50, Rise: 5),                 // 매 틱 5씩 오른다.
+    new Need("safety", Rise: -2,                              // 매 틱 2씩 가라앉는다.
+        Triggers: new Dictionary<string, int> { ["hit"] = 25 }) // "hit"를 관찰할 때마다 25 오른다.
+}, board: new WorkBoard());
+var jobs = new[] {
+    new Opportunity("brew", "machine", new Goal("shift", 0), _ => Evaluation.Allow(55, "order"), new ActionPolicy(2, Cooldown: 0)),
+    new Opportunity("lunch", "staff-table", new Goal("shift", 0), _ => Evaluation.Allow(25, "free"),
+        new ActionPolicy(2) { Serves = new Relief("food", 80) }) // 완료하면 80을 덜어 낸다.
+};
+npc.Pursue(jobs, _ => true);   // brew
+npc.AdvanceTo(10);             // food가 50이 된다.
+npc.TryComplete(npc.CurrentToken, _ => true);
+npc.Pursue(jobs, _ => true);   // CurrentGoal은 food, 점수는 25 + 50이라 brew의 55보다 높은 lunch
+```
+
+- `Level`은 0~100이다. `Every`틱마다 `Rise`만큼 변하고 `Triggers`는 `Observe`와 `Remember`로 전달한 사건의 `Kind`를 본다. 같은 틱이나 같은 순번을 다시 전달해도 변하지 않는다. 한 번에 건너뛴 시간은 나눠 진행한 시간과 결과가 같다.
+- 요청 없이 판단할 때 `Threshold` 이상인 욕구 하나가 `CurrentGoal`이 된다. 지금 허용된 일이 있는 욕구를 먼저 고르고, 그 안에서 가장 높은 것을 고른다. 동점이면 ID의 Ordinal 순이다.
+- 목표는 욕구가 `Threshold` 아래로 내려가면 끝난다. 다른 욕구가 `margin`(`Decide`에서는 20) 이상 앞서거나, 지금 목표로 할 수 있는 일은 없고 다른 급한 욕구에는 있을 때 옮긴다. 할 수 있는 일이 없으면 목표를 간직한 채 다른 일을 한다.
+- 목표를 돕는 후보에만 욕구의 `Level`을 더하고 `Plan.Scores[id].Need`에 남긴다. 후보, 허용 여부, 실제 효과는 계속 게임이 정한다. 규칙 점수가 충분히 높은 일은 목표보다 먼저 할 수 있다.
+- 욕구는 `TryComplete`가 성공한 한 번만 줄어든다. 실패, 취소, 중단, 기한 만료로는 줄지 않는다. `Ask`로 전달한 요청 행동은 상대가 거절해도 완료되므로, 상대의 수락이 필요한 욕구는 요청 행동의 `Serves`에 넣지 않는다.
+- 목표를 고를 때 후보의 평가 함수를 한 판단에서 두 번 부를 수 있다. 기존 계약대로 읽기만 해야 한다.
+
+[카페](../samples/Ports/Cafe/Program.cs)의 배고픈 직원과 지친 직원, [생활](../samples/Ports/Life/Program.cs)의 같은 소식을 들은 두 주민, [RPG](../samples/Ports/Rpg/Program.cs)의 같은 늑대와 싸우는 두 전사가 실행 예제다.
+
+### 본 일에 스스로 나서기
+
+플레이어가 부탁하지 않아도 NPC가 본 사건에 나설 수 있다. 후보에 `Incident`를 붙이고 모든 NPC에게 같은 목록을 준다. 누가 나설지는 각자의 관찰 기록과 성향, 욕구, 하던 일에 따라 달라진다. 이 기능도 소스 빌드에만 있다.
+
+```csharp
+using Npc.Autonomy;
+using Npc.Decision;
+using Npc.Execution;
+using Npc.Memory;
+
+using var npc = new NpcAgent("colleague", board: new WorkBoard(),
+    preferences: new Dictionary<string, int> { ["lend-a-hand"] = 20 });
+bool helpAllowed = true;
+int queue = 1;
+var jobs = new[] {
+    new Opportunity("wash", "sink", new Goal("shift", 0), _ => Evaluation.Allow(40, "dirty"), new ActionPolicy(4)),
+    new Opportunity("serve-next", "queue", new Goal("lend-a-hand", 0),
+        _ => helpAllowed && queue > 0 ? Evaluation.Allow(10, "could help") : Evaluation.Block("not_now"), new ActionPolicy(2))
+        { Incident = new Incident(EventId: 1, Within: 8) }
+};
+bool Valid(Activity a) => a.ActionId != "serve-next" || helpAllowed && queue > 0;
+npc.Pursue(jobs, Valid);       // wash
+npc.Observe(new Experience(1, 0, "player", "counter-rush", 45, Perception: PerceptionType.Witness));
+npc.Pursue(jobs, Valid);       // Interrupted. 10 + 선호 20 + 중요도 45가 wash보다 20점 이상 높다.
+npc.AdvanceTo(2);
+if (npc.TryComplete(npc.CurrentToken, Valid)) queue--; // 효과 직전에 권한을 다시 묻는다.
+npc.Pursue(jobs, Valid);       // Resumed. 남은 설거지를 이어간다.
+```
+
+- 사건을 `Direct`나 `Witness`로 받은 NPC만 나선다. 전달받지 않았거나 전해 들었거나 이미 해결됐거나 잊은 사건이면 `event_unnoticed`로 제외한다. 순번은 `ReactionScene`과 같이 모든 관찰자에게 같은 값을 쓴다.
+- 사건 시각부터 `Within`틱 직전까지만 유효하다. 지나면 `event_stale`이고, 그때까지 끝내지 못한 개입은 `goal_expired`로 취소된다. 걸리는 시간보다 넉넉하게 준다.
+- 나선 일에는 원인 사건의 순번이 `Activity.CauseEventId`로 남아 승인 대기, 실행, 중단, 재시도 대기와 저장을 거쳐도 바뀌지 않는다. NPC가 그 사건이 해결됐다고 관찰하거나 일지에서 잃으면 `Pursue`를 부르지 않아도 그 자리에서 `event_unnoticed`로 취소되고 예약도 풀린다. 이전 토큰으로는 승인, 재개, 재시도, 완료를 할 수 없다. 사건의 `Lifetime`이 `Within`보다 먼저 끝나면 그때가 기한이다.
+- 같은 행동과 대상에 다른 사건을 붙여 넘겨도 하던 일은 처음 사건으로 평가하고 이어 간다. 새 사건에는 그 일이 끝난 뒤 따로 나서며 동의와 시간도 새로 받는다.
+- 사건의 `Importance`가 점수에 더해지고 `Plan.Scores[id].Urgency`에 남는다. 합계가 0 이하이면 한가해도 `no_motive`로 나서지 않는다. 성가신 참견일수록 규칙 점수를 음수로 둔다.
+- 시작에 성공하면 완료, 실패, 취소, 거절, 권한 회수와 무관하게 그 사건에는 다시 나서지 않는다(`event_handled`). 같은 시도를 되풀이하는 것은 `MaxRetries`뿐이다. 시작 전에 막힌 사건은 유효 시간 안에 허용되면 나설 수 있다. 비슷한 사건이 잇따르면 후보 ID를 그대로 두고 `Cooldown`으로 간격을 둔다.
+- 권한은 `valid`가 정한다. 시작, `Pursue`, 승인, 재개, 재시도와 완료 때마다 묻는다. 미리 아는 금지는 평가 함수에서도 `Block`으로 막아야 하던 일을 잠깐 멈췄다 잇는 일이 없다. 플레이어의 동의가 필요하면 `NeedsConsent`를 쓰고, 거절하면 `TryCancel`을 호출한다.
+- 플레이어 명령으로 하는 일은 중단하지 않는다. 다른 NPC도 같은 사건을 봤다면 앞사람이 끝낸 뒤 나설 수 있으므로, 이미 해결된 상황은 평가 함수에서 막거나 해결 사건으로 알린다.
+
+[카페](../samples/Ports/Cafe/Program.cs)의 붐비는 계산대, [생활](../samples/Ports/Life/Program.cs)의 떨어진 장바구니, [RPG](../samples/Ports/Rpg/Program.cs)의 늑대에게 물린 플레이어가 나서지 않는 경우까지 포함한 실행 예제다.
+
+### 여러 단계를 스스로 이어 가기
+
+행동마다 필요한 조건과 예상 결과를 적어 주면 키트가 지금 관찰한 사실에서 목표까지의 경로를 찾고 첫 단계만 내놓는다. 순서는 게임이 정하지 않는다. 언어 모델은 쓰지 않는다. 이 기능도 소스 빌드에만 있다.
+
+```csharp
+using Npc.Autonomy;
+using Npc.Decision;
+using Npc.Execution;
+
+using var npc = new NpcAgent("barista", board: new WorkBoard());
+int fridge = 0, coins = 5, milk = 0, served = 0;
+var latte = new Goal("latte", 30) { Aim = new Aim(new[] { new FactRange("served") }) }; // served가 1 이상이면 이룬 목표
+Opportunity Step(string id, int ticks, int cost, FactRange needs, params FactChange[] changes) =>
+    new(id, id, latte, _ => Evaluation.Allow(10, "guest"), new ActionPolicy(ticks, Cooldown: 0))
+        { Step = new PlanStep(new[] { needs }, changes, cost) };
+var jobs = new[] {
+    Step("serve", 1, 1, new FactRange("milk"), new FactChange("served", 1), new FactChange("milk", -1)),
+    Step("take-milk", 1, 1, new FactRange("fridge"), new FactChange("milk", 1), new FactChange("fridge", -1)),
+    Step("buy-milk", 3, 3, new FactRange("coins", 3), new FactChange("milk", 1), new FactChange("coins", -3))
+};
+bool Valid(Activity a) => a.ActionId switch { "serve" => milk > 0, "take-milk" => fridge > 0, _ => coins >= 3 };
+Dictionary<string, int> Facts() => new() { ["fridge"] = fridge, ["coins"] = coins, ["milk"] = milk, ["served"] = served };
+
+var step = npc.Pursue(jobs, Valid, Facts()); // 냉장고가 비어 buy-milk. step.Plan.Routes["latte"]는 buy-milk, serve
+npc.AdvanceTo(3);
+if (npc.TryComplete(npc.CurrentToken, Valid)) { coins -= 3; milk++; } // 실제 결과는 게임이 적용한다.
+npc.Pursue(jobs, Valid, Facts());            // 바뀐 사실에서 다시 찾아 serve
+```
+
+- `Goal.Aim`과 후보의 `Step`은 함께 준다. 같은 목표 ID의 후보는 `Aim`이 같아야 한다. `FactRange`는 `Min`~`Max` 범위이고 기본은 1 이상이다. `FactChange`는 더하며 `Set: true`이면 그 값으로 바꾼다.
+- 사실은 `Pursue`나 `Decide`에 넘긴 `facts`만 쓴다. NPC가 아는 것만 넣는다. 없는 사실은 모르는 것으로 보아 어떤 조건도 만족하지 않는다. 예상 결과는 경로를 찾을 때만 쓰므로 시작했거나 시간이 지났다고 다음 단계로 넘어가지 않는다. 완료 뒤에도 사실이 그대로면 같은 단계를 다시 고른다.
+- `Cost`의 합이 가장 작은 경로를 고른다. 비용이 같으면 하던 단계, 적은 단계 수, ID의 Ordinal 순이다. 하던 단계의 비용은 남은 시간만큼만 센다. 조건을 잃거나 결과가 더는 필요 없거나 더 싼 길이 생기면 하던 단계를 취소하고 바꾼다. 동의나 재시도를 기다리는 단계도 `Pursue`에서 같은 기준으로 거둔다.
+- 앞 단계로 채울 수 있는 조건은 `Requires`에, 권한이나 능력처럼 단계로 바꿀 수 없는 조건은 평가 함수에 둔다. 평가 함수가 막은 행동, 예약되거나 쿨다운 중인 행동, `no_motive`처럼 지금 나설 수 없는 개입은 뒤 단계로도 쓰지 않는다. 한 경로에서 되풀이할 행동은 `Cooldown: 0`으로 둔다. 실패한 행동에 쿨다운을 두면 그동안 다른 길을 찾는다.
+- `Pursue`는 `Requires`를 갖춘 단계를 `valid`에도 미리 묻고, 거부되면 그 단계가 없는 경로를 바로 찾는다. 아직 조건을 갖추지 못한 단계의 금지는 알 수 없어 도착해서야 드러난다. 미리 아는 금지는 평가 함수에서 막아야 헛걸음이 없다. `Decide`를 직접 쓰면 `valid`는 `TryStart`에서만 확인한다.
+- 목표마다 `MaxSteps`단계, 한 판단에서 `MaxStates`개 상태까지만 찾는다. 기본은 8과 512다. 판단할 때마다 다시 찾으므로 매 프레임이 아니라 상황이 바뀔 때 `Pursue`를 부른다. 조건에 나오지 않는 사실은 계산을 늘리지 않는다.
+- 제외 사유는 `Trace`에 남는다. `goal_met`은 이미 이룬 목표, `no_route`는 길이 없음, `plan_budget`은 한도 안에서 찾지 못함, `not_next`는 다음 단계가 아님, `need_quiet`은 욕구가 급하지 않음이다. 길이 없으면 다른 일을 한다.
+- `Aim.Need`를 주면 그 욕구가 급할 때만 목표를 좇고, 모든 단계에 욕구 점수를 더한다. 욕구는 여전히 `Serves`가 있는 행동을 완료할 때만 줄어들므로 마지막 단계에 붙인다. 중간 단계에서 욕구가 가라앉으면 남은 단계를 멈춘다.
+- `no_motive`나 `conflict`로 막을지 정하는 합계에는 `Serves`와 `Aim.Need`가 가리키는 급한 욕구 중 `Level`이 가장 높은 하나만 넣는다. 점수에도 욕구는 하나만 들어가므로 둘이 다른 욕구여도 더하지 않고, 같은 욕구면 한 번만 센다. 지금 목표가 아닌 욕구도 나설 이유로는 세지만 `Score.Need`에는 더하지 않는다.
+- 플레이어가 단계 하나를 직접 명령하면 경로와 무관하게 그 단계의 `Requires`만 확인한다. 갖추지 못했으면 `precondition`이다.
+- 경로는 `Goal.Until`까지 끝낼 수 있는지 따지지 않는다. 기한이 되면 하던 단계를 취소한다.
+
+[카페](../samples/Ports/Cafe/Program.cs)의 우유 없는 라테, [생활](../samples/Ports/Life/Program.cs)의 비 새는 지붕, [RPG](../samples/Ports/Rpg/Program.cs)의 갑옷 입은 오거가 중간에 실패하거나 자원을 잃는 경우까지 포함한 실행 예제다.
+
 ### 동료에게 일을 부탁하기
 
 두 NPC는 같은 세계의 `WorkBoard`를 쓴다. 부탁도 하나의 후보로 넣는다. 아래 코드에서 `host`와 `peer`는 각각 부탁하는 NPC와 답하는 NPC다. 실제 주문과 동료의 ID를 혼동하지 않도록 대상마다 고유한 키를 준다.
@@ -130,12 +251,113 @@ host.Pursue(choices, _ => true); // 같은 주문을 둘이 맡지 않는다.
 
 사건을 누구에게 알릴지는 게임이 정한다. 직접 겪은 NPC에게 `PerceptionType.Direct`, 현장에 있던 NPC에게 `Witness`, 전해 들은 NPC에게 `Hearsay`로 전달하고 나머지에게는 전달하지 않는다. 화해했다면 같은 주체·대상의 새 사건을 `Observe(..., resolves: 원인순번)`로 넣는다. 원인은 일지에 근거로 남아도 미해결 사건을 찾는 `Journal.Recall`에서 빠진다. 수신자의 기존 신뢰와 감정을 얼마나 회복할지도 게임이 정한다.
 
+### 약속의 결과로 관계 쌓기
+
+수락한 부탁이 실제로 어떻게 끝났는지 알려 주면, 부탁한 NPC가 그 상대를 다시 찾을지 피할지 스스로 정한다. 누구와 사이가 나빠질지, 언제 화해할지는 게임이 정하지 않는다. 이 기능도 소스 빌드에만 있다. 위 코드에서 `host`가 `peer`에게 맡긴 배달이 끝난 시점부터 이어진다.
+
+```csharp
+ask = ask with { Partner = peer.Id };       // 이 일은 peer에게 기댄다. 신뢰가 점수에 더해진다.
+peer.AdvanceTo(3);
+host.AdvanceTo(3);
+peer.TryFail(peer.CurrentToken, "dropped"); // 맡고도 끝내지 못했다.
+host.ObserveDeed(1, peer.LastDeed!, 80);    // Broken. 신뢰가 80 내려가려다 0에서 멈추고, deliver/order:12의 다툼이 열린다.
+```
+
+- `LastDeed`는 그 NPC가 가장 최근에 끝낸 일이다. 키트만 만들 수 있으므로 "했다"는 말과 구별된다. 결과를 알게 된 NPC에게만, 그 NPC의 새 사건 순번으로 넘긴다. 넘기지 않으면 모르는 일이다. `importance`는 그 NPC에게 중요한 정도이고 1~100이다.
+- 내가 부탁한 일을 상대가 끝냈으면 `Kept`로 신뢰가 `importance`만큼 오른다. 맡고도 끝내지 않았으면 `Broken`으로 그만큼 내려가고 다툼이 열린다. 다툼이 있는 상대가 **같은 행동을 같은 대상에** 스스로, 또는 내 부탁으로 끝내면 `Repaired`다. 가장 오래된 다툼 하나가 닫히고 그때 잃은 신뢰만 돌아온다.
+- 나머지는 `None`이고 아무것도 바뀌지 않는다. 다른 NPC, 다른 행동이나 대상, 제삼자의 부탁으로 한 일, 이미 본 결과, 그 상대에게서 마지막으로 본 것보다 오래된 결과다. 사과는 `Observe`로 기억할 수 있지만 다툼을 닫지 못하고, 다툼의 순번을 `resolves`로 넘기면 예외가 난다.
+- 후보의 `Partner`에 함께할 NPC를 적으면 그 상대에 대한 신뢰에서 기본값을 뺀 값이 `Score.Bond`로 더해진다. 다툼이 열려 있고 합계가 0 이하이면 `conflict`로 제외한다. 다툼이 있는 상대가 `Ask`로 부탁해도 같은 기준으로 거절한다. 그래서 지난 신뢰가 두텁거나 일이 정말 급하면 다투는 중에도 돕는다.
+- 다른 NPC나 플레이어의 명령은 다툼의 영향을 받지 않는다. 게임의 `Block`, `Refuse`, `valid`는 언제나 먼저다. 관계는 한 방향이라 상대의 신뢰는 그대로다.
+- 상대의 책임이 아닌 취소, 이를테면 컷신의 `Stop`이나 남이 먼저 끝내 없어진 일은 넘기지 않는다. 키트는 완료되지 않은 이유를 구분하지 않는다.
+- 같은 상대의 결과는 끝난 순서대로 넘긴다. `LastDeed`는 저장하지 않으므로 저장하기 전에 넘기고, 불러온 뒤에는 이전 세계의 `Deed`를 버린다. 한 번의 `AdvanceTo`에서 진행 중인 일과 중단한 일이 함께 기한을 넘기면 늦게 끝난 하나만 남는다.
+- 어긴 쪽이 스스로 만회하게 하려면 그 NPC에게도 자신의 실패를 `Observe`로 알리고, 같은 행동과 대상의 후보에 그 사건을 `Incident`로 붙인다. 성향에 따라 나서지 않을 수 있다. `WorkBoard`를 공유하면 만회하는 동안 다른 NPC가 같은 일을 맡지 않는다.
+
+[카페](../samples/Ports/Cafe/Program.cs)의 우유 상자, [생활](../samples/Ports/Life/Program.cs)의 화분 나르기, [RPG](../samples/Ports/Rpg/Program.cs)의 열린 측면이 실행 예제다.
+
+### 직접 겪은 결과에서 배우기
+
+일이 실제로 끝난 뒤 얼마나 잘됐는지만 알려 주면, NPC가 다음에 같은 상황에서 그 일을 더 찾거나 피한다. 사건이 일지에서 사라진 뒤에도 남는다. 이 기능도 소스 빌드에만 있다.
+
+```csharp
+using var mage = new NpcAgent("mage");
+var fire = new Opportunity("fire", "drake:1", new Goal("win", 0), _ => Evaluation.Allow(55, "in range"),
+    new ActionPolicy(Duration: 1) { Teaches = "fire:drake" });
+mage.Pursue(new[] { fire }, _ => true);
+mage.AdvanceTo(1);
+if (mage.TryComplete(mage.CurrentToken, _ => true))
+    mage.LearnFrom(mage.LastDeed!, -60); // 맞았지만 드레이크가 회복했다. fire:drake의 경향이 -15가 된다.
+```
+
+- `ActionPolicy.Teaches`에는 경험을 쌓을 상황의 이름을 적는다. `fire:drake`와 `fire:wolf`처럼 나누면 서로 섞이지 않는다. 이름은 진행 중인 일과 함께 저장되므로 결과는 언제나 그 일을 시작한 상황에 남는다.
+- `LearnFrom(deed, result)`의 `result`는 0을 제외한 −100~100이다. 점수를 얼마나 바꿀지가 아니라 결과가 어땠는지를 적는다. 경향은 결과까지 남은 거리의 1/4만큼(올림) 움직인다. 같은 결과가 되풀이되면 굳어지고, 반대 결과가 나오면 빠르게 돌아선다. 총점에는 `Score.Lesson`으로 더해진다.
+- 일이 끝난 직후, 다른 일을 시작하거나 재개하거나 저장하기 전에 넘긴다. 그 뒤에 시작하거나 재개한 일이 있으면 다시 멈춰 두었더라도 늦은 결과로 보고 받지 않는다. 그 전부터 멈춰 있던 일은 상관없다. 취소와 기한 만료, `valid`가 거부해 끝난 일, 재시도 중인 일, 이미 배운 일, 다른 NPC의 일, 불러오기 전의 `Deed`는 `false`이고 아무것도 바뀌지 않는다. 최종 실패에는 음수만 받으며, 덜 나쁜 실패였더라도 경향이 올라가지는 않는다.
+- 게임의 `Block`, `Refuse`, `valid`, 예약이 먼저다. 경험은 플레이어나 다른 NPC의 명령을 따를지에 영향을 주지 않는다. 다툼 중인 상대의 부탁을 `conflict`로 거절할지 정할 때도 경향을 빼고 계산한다. 요청 없이 스스로 고르거나 `Incident`에 나설 때는 경향도 총점에 들어간다.
+- 경향은 시간만으로 약해지지 않는다. 피하게 된 일은 대안이 막히거나 더 나빠지거나 명령을 받아 다시 해 볼 때 바뀐다. 시간이 지나면 잊어야 하는 보정에는 기존 `Learn`을 쓴다. [여러 단계 계획](#여러-단계를-스스로-이어-가기)의 경로는 `Cost`로 고르므로 경향이 경로를 바꾸지는 않는다.
+- NPC마다 상황 64개까지 기억하고, 넘으면 가장 오래전에 배운 것부터 버린다. `Lessons`로 읽을 수 있다.
+
+[카페](../samples/Ports/Cafe/Program.cs)의 낡은 그라인더, [생활](../samples/Ports/Life/Program.cs)의 강 낚시, [RPG](../samples/Ports/Rpg/Program.cs)의 두 번째 드레이크가 실행 예제다.
+
+### 다섯 기능을 한 번에 연결하기
+
+위 기능을 함께 쓰는 새 게임은 `INpcWorld` 하나만 구현하고 NPC마다 `NpcDriver`를 만든다. 토큰, 완료와 효과의 순서, 한 번만 배우기, 재시도, 부탁 전달을 대신 처리한다. 내부에서는 지금까지 설명한 `NpcAgent` 호출을 그대로 쓰므로 직접 부르는 기존 코드는 바꾸지 않아도 된다. 이 기능도 소스 빌드에만 있다.
+
+```csharp
+using Npc.Autonomy;
+using Npc.Decision;
+using Npc.Execution;
+
+var kitchen = new Kitchen();
+using var cook = new NpcAgent("cook", new[] { new Need("food", Rise: 5) }, board: new WorkBoard());
+var driver = new NpcDriver(cook, kitchen);
+for (int tick = 0; tick <= 12; tick++) driver.Step(tick);
+
+sealed class Kitchen : INpcWorld
+{
+    public int Soups, Meals;
+    // 할 수 있는 일. 욕구, 계획, 사건, 상대, 학습은 필요한 후보에만 적는다.
+    public IReadOnlyList<Opportunity> Options(NpcAgent npc) => new[] {
+        new Opportunity("cook", "stove", new Goal("work", 0), _ => Evaluation.Allow(40, "order"),
+            new ActionPolicy(2, Cooldown: 0) { Teaches = "cook:stove" }),
+        new Opportunity("eat", "table", new Goal("work", 0), _ => Evaluation.Allow(10, "free"),
+            new ActionPolicy(1, Cooldown: 0) { Serves = new Relief("food", 80) })
+    };
+    public IReadOnlyDictionary<string, int>? Facts(NpcAgent npc) => null;            // 계획에 쓸, 이 NPC가 아는 사실
+    public bool Allows(NpcAgent npc, Activity job) => job.ActionId != "eat" || Soups > 0; // 마지막 허락
+    public int Apply(NpcAgent npc, Deed deed)                                        // 확인된 효과. 한 번만 불린다.
+    {
+        if (deed.ActionId == "eat") { Soups--; Meals++; return 0; }
+        Soups++;
+        return 60; // 잘됐다. 0이면 배우지 않는다.
+    }
+}
+```
+
+| 게임이 하는 일 | 맡기는 일 |
+| --- | --- |
+| 매 틱 또는 상황이 바뀔 때 `Step(tick)`. NPC가 여럿이면 먼저 모두 `AdvanceTo(tick)` | 끝난 일의 완료와 효과, 재시도, 유지·전환·복귀 |
+| 본 일을 `driver.Agent.Observe`로 전달 | 사건 하나에 한 번만 나서기 |
+| 애니메이션이나 도착 콜백으로 끝내려면 `finishOnTime: false`로 만들고, 시작할 때 읽어 둔 토큰으로 `TryFinish(token)` | 늦거나 중복된 콜백 거부 |
+| 중간에 실패하면 `TryFail(token, reason)` | 재시도가 남았으면 `Step`에서 다시 시작, 없으면 `Failed`로 `Apply` |
+| 동의를 받으면 `TryApprove(token)`, 거절하면 `driver.Agent.TryCancel(token)` | 동의 전에는 실행하지 않기 |
+| 부탁하는 후보에 `Asks = new Errand(상대, 행동, 대상)`. 후보의 `TargetId`는 상대의 ID | 때가 되면 `Ask`로 전달하고 답을 `LastAnswer`에 남기기 |
+| `Apply`에서 `deed.RequesterId`가 부탁한 NPC이고 그가 결과를 알 수 있으면 그 NPC의 `ObserveDeed` 호출 | 신뢰와 다툼 |
+
+- `Apply`만 세계를 바꾼다. 나머지 셋은 아직 시작하지 않은 일에도 여러 번 불린다. 콜백 안에서 같은 창구를 다시 부르면 예외가 난다.
+- `Apply`는 확인된 완료와 최종 실패에만 불린다. 취소, 기한 만료, `Allows`의 거부에는 불리지 않으며 그 결과는 `Agent.LastDeed`에서 읽는다. `Apply`가 예외를 내도 그 일은 이미 끝났으므로 효과를 되풀이하지 않는다. 세계를 바꾸기 전에 예외가 날 만한 검사를 마친다.
+- 하던 일은 끝날 때까지 `Options`에 남긴다. 때가 됐거나 실패를 알렸거나 재시도할 차례인데 목록에 없으면 `not_offered`로 취소한다. `Allows`가 막는 일의 실패를 `TryFail`로 알리면 `invalid`로 취소된다. 두 경우 모두 실패로 치지 않으므로 효과, 학습, 재시도가 없다. 실제 실패라면 세계를 바꾸기 전에 `TryFail`을 먼저 부르고 결과는 `Apply`에서 적용한다. 한 NPC의 일은 창구 하나로만 끝낸다.
+- `Asks`의 행동과 대상은 부탁이 전달될 때 `Options`에서 다시 읽는다. 말하러 가는 사이에 대상이 바뀔 수 있는 게임은 `ask:order:12`처럼 후보 ID에 대상을 넣는다. 상대의 후보와 허락도 같은 `INpcWorld`가 답한다.
+- `Step` 한 번에 일 하나를 끝낸다. 시간을 크게 건너뛰면 그 사이의 일은 하나만 처리된다.
+- 플레이어의 명령은 기존 `Decide`와 `TryStart`로 시작하고 `Step`이 끝낸다. 시작하지 못했으면 `Agent.Invalidate()`로 명령을 비워야 스스로 하는 일을 다시 고른다.
+- 창구에는 저장할 상태가 없다. `Step` 사이에 `Agent.Capture`로 저장하고, 복원한 `NpcAgent`로 창구를 새로 만든다.
+
+[카페](../samples/Ports/Cafe/Program.cs)의 `WholeShift`, [생활](../samples/Ports/Life/Program.cs)의 `HarvestDay`, 애니메이션 콜백을 쓰는 [RPG](../samples/Ports/Rpg/Program.cs)의 `LastGate`, [리듬](../samples/Ports/Rhythm/Program.cs)의 `Encore`가 다섯 기능을 한 세계에서 함께 쓰는 실행 예제다.
+
 ## 3. 왜 그 행동을 골랐는지 읽기
 
 `Goal`의 유효 구간은 `StartsAt <= tick < Until`이다. 기한이 없으면 종료 시각을 생략한다. 한 번에 여러 틱이 지나도 승인 대기, 실행, 재시도, 일시정지 중인 일을 기한에 취소한다. 쿨다운도 그 시점부터 센다. 대상의 소멸이나 우선순위 변경은 게임이 `valid`, `Invalidate`, `TryCancel`로 알린다.
 
 ```text
-총점 = 규칙 점수 + 목표 우선순위 + 개인 선호 + 경험 보정
+총점 = 규칙 점수 + 목표 우선순위 + 개인 선호 + 경험 보정 + 스스로 세운 목표의 욕구 + 나설 사건의 중요도 + 함께할 상대에 대한 신뢰 + 직접 겪은 결과의 경향
 ```
 
 - `Allow`인 후보만 점수 비교에 들어간다. `Block`은 물리적 불가, `Refuse`는 거절이다. 허용된 명령이 먼저이고 나머지는 최고점, 동점이면 ID의 Ordinal 순이다. 대안이 있을 때 `Decision.Reason`은 요청 결과이고 `Selected`는 실제 대안이다.
@@ -174,7 +396,9 @@ npc.TryMarkMentioned("neighbor:flowers", memory.Latest.Id);
 
 일지, 해결 근거, 장기 기억에 같은 순번이 있으면 같은 사건이어야 한다. 신뢰와 감정의 근거가 남아 있다면 주체도 일치해야 한다. 정상적으로 만료된 근거를 되살릴 필요는 없다. 수락한 고정 대상 명령은 실행 중에도 중단 중에도 그 대상을 유지한다. 거절 뒤 택한 대안은 다른 대상을 가질 수 있다. 낮은 수준의 `ActionRunner`로 자기 자신에게 하는 작업을 지시할 때는 지시 시점부터 본인을 지정한다. [카페의 이전 저장 변환](../samples/Cafe/Worker.cs)은 그 게임의 옛 주문 기록에만 적용된다.
 
-1.0은 0.5.0과 같은 `AgentSnapshot` 스키마 2로 저장한다. 비어 있어도 `Preferences`와 `Recollections`는 빈 사전으로 기록한다. `LastSpokeAt`은 마지막 언급 시각이며 처음에는 null이다. 대사를 만들던 요청과 캐시는 저장하지 않는다. 0.4.0의 스키마 1은 기존 데이터를 유지하고 장기 기록은 빈 상태로 불러온다. 다시 저장하면 0.4.0에서 열 수 없으므로 원본을 보관한다. 기존 0.3의 `Checkpoint<T>` 저장에는 그 API를 유지한다. 게임이 가진 기존 도메인 데이터를 통합 스냅샷으로 자동 변환하지 않는다.
+1.0은 0.5.0과 같은 `AgentSnapshot` 스키마 2로 저장한다. 비어 있어도 `Preferences`와 `Recollections`는 빈 사전으로 기록한다. `LastSpokeAt`은 마지막 언급 시각이며 처음에는 null이다. 대사를 만들던 요청과 캐시는 저장하지 않는다. 0.4.0의 스키마 1은 기존 데이터를 유지하고 장기 기록은 빈 상태로 불러온다. 다시 저장하면 0.4.0에서 열 수 없으므로 원본을 보관한다. 욕구가 있거나, 이미 나선 사건을 기억하거나, `ObserveDeed`로 상대와의 이력이 생겼거나, `LearnFrom`으로 배운 것이 있거나, 자기 동기로 한 말을 기억하거나, 진행 중이거나 중단한 일에 `Teaches`가 있는 NPC만 스키마 3으로 저장하며 `Needs`와 `CurrentGoal`, `HandledEvents`, `Bonds`, `Lessons`, `UsedMotives`가 값을 가진다. 욕구 설정과 현재 값이 함께 들어 있어 복원할 때 다시 넘기지 않는다. `HandledEvents`에는 일지에 남아 있는 사건만 있다. 나서는 중인 일에는 `CauseEventId`가 함께 저장되고, 원인이 일지에 열려 있지 않으면 복원을 거부한다. `Goal.Aim`으로 찾은 경로는 저장하지 않고 불러온 뒤 관찰한 사실에서 다시 찾는다. 1.0.0은 스키마 3을 거부한다. 모두 없으면 계속 스키마 2이고 이전 저장도 그대로 읽는다. 다만 JSON의 모양은 빌드마다 다르다. System.Text.Json의 기본 설정에서 개별 모듈은 이 여섯 필드를 생략하지만, 단일 DLL은 `"Needs":null`부터 `"UsedMotives":null`까지 모두 `null`로 적는다. 두 모양 모두 읽을 수 있다. 저장 파일을 글자 단위로 비교하거나 필드가 없는지 검사하지 않는다. 기존 0.3의 `Checkpoint<T>` 저장에는 그 API를 유지한다. 게임이 가진 기존 도메인 데이터를 통합 스냅샷으로 자동 변환하지 않는다.
+
+이 빌드로 처음 저장하기 전에 `v1.0.0`의 원본을 따로 보관하고, 스키마 3을 만드는 기능은 별도 슬롯에서 쓴다. 스키마 번호를 낮추지 않는다. 모르는 필드를 거부하는 판독 설정과 공개판이 조용히 빼는 `Serves`는 [공개판과 주고받을 때](integration-1.0.md#공개판-v100과-주고받을-때)에 정리했다.
 
 단일 DLL에서 `new MemoryJournal()`의 실제 용량은 64이고 `new TrustMap()`의 기본 신뢰도는 50이다. 1.0.0의 생성자 메타데이터에는 두 선택 인수의 생략 표식으로 `int.MinValue`가 보인다. 에디터 등에서 리플렉션으로 기본 설정을 채우는 경우 인스턴스의 `Capacity`와 `Initial`을 사용한다. 생략 표식을 저장하지 않는다. Unity에서 Newtonsoft.Json이 잘못된 용량을 가진 저장을 읽을 때 생성자 예외가 `TargetInvocationException`으로 감싸질 수 있다.
 

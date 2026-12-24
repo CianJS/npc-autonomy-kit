@@ -2,6 +2,8 @@
 
 [한국어](README.md) · [Report a bug](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml) · [Suggest a change](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
+> **The public release and this source are different builds.** The release to download is [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0). The source on this branch is for review only and has not been approved for release. It keeps package version 1.0.0 only so the checks can run, so do not overwrite the public files with it. To try it, use a separate NuGet feed and cache, and tell the DLLs apart by SHA-256. Saves that use the new features are schema 3, which the public release rejects. Back up existing saves and use a separate slot. See the [verified scope and remaining failures (in Korean)](docs/integration-1.0.md).
+
 Give a C# game character a set of possible actions, and let them choose based on experience, trust, and emotion. In the inn sample, Nuri greets guests when you carry a tray. Greet them yourself and she clears the table. Turn down her requests for help twice and she proposes another way to share the work.
 
 The game defines goals and valid actions, advances time, and applies the result. The kit handles choice, reservations, interruptions, cooperation, memory, and restoring an agent. The core runs without a game engine, model, GPU, or network connection.
@@ -18,6 +20,17 @@ dotnet run --project samples/Inn -c Release -- --verify
 ```
 
 Look for both `INN_PASS first=greet` and `INN_PASS first=tidy`. To play in Korean, replace `--verify` with `--play`. Choose **1** to serve food or **2** to greet a guest. At the next prompt, **1** keeps you busy with the ledger and **2** lets you help Nuri. This sample uses authored lines.
+
+## Try a shared activity
+
+One guest applauds, another wants to sleep, and a server keeps working. A friend remembers a plan after a save and asks once when the player changes course. The player can still leave. The [sample](samples/Conversation/SocialScene.cs) and [integration notes in Korean](docs/social.md) cover invitations, limited speaking turns, and scheduled updates for offscreen characters. These additions require the 1.0 source build. The original `v1.0.0` downloads predate them.
+
+```sh
+dotnet build src/Npc.LocalLlm -c Release
+dotnet run --project samples/Conversation -c Release -- --social --offline --change --verify
+```
+
+Omit `--change` to keep the plan. With the optional model installed, run `./tools/Demo-Conversation.ps1 -Threads 2 -Social` to see the Korean lines generated for the guests and the friend.
 
 ## Add it to a game
 
@@ -51,6 +64,18 @@ if (step.Step == PursuitStep.Started && npc.TryComplete(npc.CurrentToken, _ => p
 
 See the [inn simulation](samples/Inn/InnScenes.cs), [seven genre ports](samples/Ports), and [integration and save guide in Korean](docs/ports.md). The rhythm game, for example, uses the timing of each musician's last note to change parts in the next bar.
 
+In this source build, you can also give each NPC its own `Need` list. Time and observed events raise or lower a need, and the NPC forms and keeps its own goal from it. The game still supplies the available actions and applies every effect. NPCs without needs behave as before and keep the same save version. The single DLL still writes the unused new fields to JSON as `null`; the separate modules omit them. This is not in the published 1.0.0 files. The [Cafe](samples/Ports/Cafe/Program.cs), [Life](samples/Ports/Life/Program.cs) and [RPG](samples/Ports/Rpg/Program.cs) ports show it.
+
+The source build can also plan several steps. Describe what each action requires and is expected to change, and give a goal an `Aim`. The kit finds a bounded, deterministic route from the facts you pass, offers its first step, and plans again from the real facts after every result. The same three ports include failures, lost resources and goals without a route.
+
+NPCs in the source build can also learn whom to rely on. When one accepts a request, tell the one who asked how it really ended. Kept promises make it ask that partner again. A broken one makes it look elsewhere, or refuse small favours in return, until the partner actually does that same job. An apology alone does not settle it.
+
+They can also learn from what they did themselves. Name the situation in `ActionPolicy.Teaches` and, when the job has ended, pass the real result to `LearnFrom`. The NPC then leans towards or away from that action in that situation, even after it has forgotten the event, until new results say otherwise. Cancelled jobs and jobs the game stopped teach nothing.
+
+To use all of this in a new game, implement `INpcWorld` (`Options`, `Facts`, `Allows`, `Apply`) and call `NpcDriver.Step(tick)` for each NPC. The driver runs every confirmed effect and lesson once, refuses late or repeated callbacks, retries, and delivers requests between NPCs. It uses the same `NpcAgent` calls and adds nothing to the save. The Cafe, Life, RPG and [Rhythm](samples/Ports/Rhythm/Program.cs) ports each combine all five features this way.
+
+Generated dialogue can use the same state. `SpeechScene.Motive` turns the NPC's goal, a promise the listener broke, or its current job into a sentence you allow the model to see. Used motives are saved per listener, and a line whose motive ended while it was generated is dropped. When what may be disclosed changes, pass the current scene to `TryPresentSpeech` and `Prefetch` again: a line whose motive that scene hides or words differently is not shown, and an unsent prediction is withdrawn. See [the Korean guide](docs/conversation.md#자기-동기로-말하기).
+
 ## Optional local dialogue
 
 The conversation demo generates short **Korean** replies from the speaker's personality, memories, relationship, emotions, and current scene. On Windows x64 with PowerShell 7, install llama.cpp and the quantized Kanana model once. The model file is about 1.52 GB.
@@ -62,7 +87,47 @@ The conversation demo generates short **Korean** replies from the speaker's pers
 
 Ask `지난 장날에 내가 뭘 줬는지 기억나?` (“Remember what I gave you on market day?”). A blank line exits. Use `-Pair` in place of `-Genre Inn` to watch a conversation between NPCs, or `-Compare` to vary one condition at a time. For your own game, pack `src/Npc.LocalLlm` alongside the core.
 
-The demo runs inference on the CPU. In [one test on a Ryzen 9 5900X](docs/verification-speech.md), median response times were 6.17 seconds with one inference thread and 2.95 seconds with two. Results depend on hardware. Generated lines can be wrong. Missing or late replies are skipped. Game actions never depend on parsing the generated text. For precise wording, use the [approved-line sample](samples/Dialogue).
+This source build prefers Vulkan for inference and can start on the CPU if the GPU is unavailable. Run the installer again to add GPU support to an existing CPU installation. It reuses verified weights. Look for the reported layer count at startup. Use `-GpuLayers all` to require full GPU offload, `-GpuLayers 8` to limit it, or `-GpuLayers 0` to force CPU inference. See the [GPU measurements in Korean](docs/gpu.md).
+
+If the first conversation causes a frame hitch, try calling `await NpcAgent.WarmUpSpeechAsync();` once while loading. If the game and model compete for CPU time, add `-PreferGame` to the launch command and compare. Both are optional and require this source build. The [rendering measurements in Korean](docs/rendering.md) show their effects.
+
+If you are targeting 60 fps without lowering render quality or shortening replies, you can keep two servers warm and choose one for each request from recent CPU and GPU load. This is opt-in, requires the current source build, and is not in the published 1.0.0 archive or NuGet packages.
+
+```powershell
+./tools/Start-AdaptiveModel.ps1
+```
+
+```csharp
+using Npc.Autonomy;
+using Npc.LocalLlm;
+
+// Once, while loading. RunGameAsync stands for your game session.
+using var model = new AdaptiveLlamaCppModel(gpuPort: 18083, reliefPort: 18084);
+using var load = new WindowsInferenceLoad(model); // Disposed before the model.
+var dialogue = new DialogueService(model);        // Pass this one service to every NPC's TryBeginSpeech.
+await NpcAgent.WarmUpSpeechAsync();
+await RunGameAsync(dialogue);
+```
+
+The choice uses CPU load for the whole PC and GPU load for the game process only. Requests go to the GPU server right away at 90% CPU or higher, whatever the GPU load, or at 60% CPU or higher while GPU load is below 78%. Below 50% CPU, they move to the relief server once GPU load has stayed at 80% or higher for 0.40 seconds, or immediately at 90%. They return to the GPU server after 0.75 seconds in which every sample shows GPU load below 78% or CPU load at 60% or higher. The two conditions can alternate during that time. This keeps a brief CPU spike below 90% from sending requests to a busy GPU. Any other sample keeps the current server and restarts the wait. With no valid sample in the last second, requests use the relief server. A server that fails a request is avoided for 5 seconds unless the other one has also just failed. The failed request is not retried.
+
+The relief server puts 8 of the model's 33 layers on the GPU and keeps the remaining 25 on the CPU. Both servers use the same weights, prompt, grammar, and generation settings. The setup needs memory for two model copies, uses more CPU time and VRAM, and may reply later. By default the relief server uses up to 6 CPU threads to read the prompt and to generate, never more than the PC's logical processors. Add `-ReliefThreads 4` to lower that to 4. To reduce the relief server's GPU footprint, start with `-ReliefLayers 4`, or `0` for CPU only. Both use more CPU and may delay replies. None of these settings guarantees 60 fps.
+
+On some symmetric CPUs with two last-level caches, the launcher also keeps the relief server on the cores of the second cache. It does this once at startup and leaves scheduling to the OS if the CPU does not qualify. Setting `-ReliefLayers` or `-ReliefThreads` yourself turns placement off, so `-ReliefLayers 8` keeps the default layer count without it.
+
+`model.LastDecision` shows the most recently dispatched request across all NPCs, so it may not describe an earlier line. `WindowsInferenceLoad` samples load automatically on Windows x64 with any engine. On other platforms, or if you prefer metrics your engine provides, replace it with `model.ReportLoad(cpu, gpu)` about every 0.2 seconds, using total CPU and game GPU utilization from 0 to 1. Do not use both, and do not derive load from capped frame time. With limited memory or no Vulkan, keep the single server and `LlamaCppModel`. See the [exact rules and options in Korean](docs/gpu.md#부하에-맞춰-서버-고르기).
+
+The Windows x64 source build also has an opt-in worker that slows generation according to your game's frame times. Existing HTTP integrations keep working unchanged. See the [setup guide](docs/install.md#frame-paced-local-worker).
+
+Add `-SingleSentence` to keep ordinary open-ended Korean replies to one complete sentence. This option also requires this source build.
+
+```powershell
+./tools/Demo-Conversation.ps1 -GpuLayers 24 -Threads 1 -SingleSentence -Verify
+```
+
+In C#, use `new LlamaCppModel(18083, singleSentence: true)`. A grammar guides the model to write one sentence, and the text is never truncated to fit. Automatic NPC turns, focused lines, and replies to settled requests keep their existing formats. GPU layers and threads stay as you set them. A reply may omit context, such as the reason an RPG character gives, so keep the default of one or two sentences for important story scenes. See the [details in Korean](docs/conversation.md#한-문장으로-답하기).
+
+Generated lines can be wrong. Missing or late replies are skipped. Game actions never depend on parsing the generated text. For precise wording, use the [approved-line sample](samples/Dialogue).
 
 ## Contributing and license
 

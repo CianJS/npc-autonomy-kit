@@ -35,6 +35,10 @@ jobs:
       - run: dotnet test -c Release --no-build
       - name: Check choices, refusals, save and replay without a model
         run: dotnet run --project samples/Inn -c Release -- --verify
+      - name: Check 128 witnesses and offscreen updates without a model
+        run: dotnet run --project verification/Soak -c Release -f net10.0 -- --social
+      - name: Build the optional paced worker without a model
+        run: dotnet build tools/PacedWorker/PacedWorker.csproj -c Release -warnaserror
       - name: Assemble and check the distributable files
         run: ./tools/Pack-Release.ps1
       - name: Install both packages in clean consumers

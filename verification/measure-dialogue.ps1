@@ -3,7 +3,8 @@ param(
     [ValidateSet('portable','modular')][string]$Flavor = 'portable',
     [ValidateSet('full','gate','chain')][string]$Mode = 'full',
     [switch]$PinServer,
-    [string]$Directory = "$env:LOCALAPPDATA/CianJS/NpcAutonomy/qwen3-0.6b-b13368"
+    [string]$Directory = "$env:LOCALAPPDATA/CianJS/NpcAutonomy/qwen3-0.6b-b13368",
+    [string]$GpuLayers = '0'
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot -Parent
@@ -20,7 +21,7 @@ foreach ($dll in 'Npc.Autonomy','Npc.LocalLlm') {
 }
 $results = "$kit/artifacts/measure-$Mode-$Flavor-$Threads-$([Guid]::NewGuid().ToString('N')).jsonl"
 $extra = @(if ($Mode -ne 'full') { "--$Mode" })
-& "$kit/tools/Start-LocalModel.ps1" -Directory $Directory -Port 0 -Threads $Threads -Run {
+& "$kit/tools/Start-LocalModel.ps1" -Directory $Directory -Port 0 -Threads $Threads -GpuLayers $GpuLayers -Run {
     param($apiPort,$modelProcess)
     # Limit only this test server. Masks 1 and 5 match the 0.5 measurements on the 5900X.
     if ($PinServer) {

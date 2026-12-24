@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Npc.Autonomy;
+using Npc.Decision;
 using Npc.LocalLlm;
 using Xunit;
 
@@ -85,6 +86,99 @@ public sealed class LlamaCppTests
     }
 
     [Fact]
+    public async Task FocusedRequestUsesShortGrammarWithoutAddingGameOrPlayerText()
+    {
+        using var server = Listen(out int port);
+        using var model = new LlamaCppModel(port);
+        using var actor = new NpcAgent("speaker");
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var chat = new Conversation(actor.Id, "player");
+        chat.Hear("player", "무엇이 불편하니?");
+        var scene = new SpeechScene(new("현", "이른 출근", "존댓말"), "player", "민호", "늦은 저녁")
+            { Focus = new("소리", SpeechForm.Request, firstPerson: true) };
+        var turn = actor.TryBeginSpeech(chat, scene, new DialogueService(model))!;
+        using var client = await server.AcceptTcpClientAsync(guard.Token);
+        using var stream = client.GetStream();
+        var request = await ReadRequest(stream, guard.Token);
+        var grammar = request.GetProperty("grammar").GetString()!;
+        Assert.Contains("제가 ", grammar);
+        Assert.Contains("주세요.", grammar);
+        Assert.DoesNotContain("소리", grammar);
+        Assert.DoesNotContain("불편", grammar);
+        Assert.Equal(40, request.GetProperty("n_predict").GetInt32());
+        await Respond(stream, new { content = "저는 피곤해서 소리를 줄여 주세요.", stop_type = "eos", truncated = false }, guard.Token);
+        await turn.Ready.WaitAsync(guard.Token);
+        Assert.True(actor.TryPresentSpeech(turn, chat, scene, out _));
+    }
+
+    [Theory]
+    [InlineData("존댓말", "죽을 먹었어요.", "죽을 먹었어요. 맛있었어요!")]
+    [InlineData("반말", "와~ 죽을 먹었어!", "죽을 먹었어. 맛있었어!")]
+    public async Task SingleSentenceOnlyDropsTheOptionalSecondLineFromTheGrammar(string voice, string one, string two)
+    {
+        var usual = await Talk(false, two, voice: voice);
+        var single = await Talk(true, one, voice: voice);
+        Assert.Equal(two, usual.Shown);
+        Assert.Equal(one, single.Shown);
+        var grammar = usual.Request.GetProperty("grammar").GetString()!;
+        Assert.StartsWith("root ::= line (\" \" line)?\nline ::= ", grammar);
+        Assert.Equal(grammar.Replace("line (\" \" line)?", "line"), single.Request.GetProperty("grammar").GetString());
+        Assert.Equal(64, single.Request.GetProperty("n_predict").GetInt32());
+        Assert.Equal(Others(usual.Request), Others(single.Request));
+
+        static string[] Others(JsonElement request) => request.EnumerateObject()
+            .Where(p => p.Name != "grammar").Select(p => p.ToString()).ToArray();
+    }
+
+    [Theory]
+    [InlineData("존댓말", "죽을 먹었어요. 맛있었어요.", "eos")]
+    [InlineData("존댓말", "죽을 먹었어요~ 맛있었어요.", "eos")]
+    [InlineData("반말", "죽을 먹었어. 맛있었어!", "eos")]
+    [InlineData("존댓말", "죽을 먹었.", "eos")]
+    [InlineData("존댓말", "죽을 먹었어요", "eos")]
+    [InlineData("존댓말", "죽을 먹었어요.", "limit")]
+    public async Task SingleSentenceDiscardsOtherRepliesWithoutChoppingOrStoringThem(string voice, string answer, string stop)
+    {
+        var (shown, _, lines) = await Talk(true, answer, stop, voice);
+        Assert.Null(shown);
+        Assert.Equal(1, lines); // Only the player's line.
+    }
+
+    [Fact]
+    public async Task SingleSentenceLeavesEveryOtherRequestAndReplyAlone()
+    {
+        const string answer = "제가 소리를 확인했어요. 소리를 줄여 주실래요?";
+        foreach (var (hear, change) in new (bool, Func<SpeechScene, SpeechScene>)[]
+        {
+            (false, s => s),
+            (true, s => s with { RequestOutcome = CommandResult.Accepted }),
+            (true, s => s with { RequestOutcome = CommandResult.Refused }),
+            (true, s => s with { Focus = new("소리", SpeechForm.Question) }),
+            (true, s => s with { Focus = new("소리", SpeechForm.Request, firstPerson: true) })
+        })
+        {
+            var usual = await Talk(false, answer, hear: hear, change: change);
+            var single = await Talk(true, answer, hear: hear, change: change);
+            Assert.Equal(answer, usual.Shown);
+            Assert.Equal(answer, single.Shown);
+            Assert.Equal(usual.Request.GetRawText(), single.Request.GetRawText());
+        }
+        foreach (var (prompt, content, expected) in new[]
+        {
+            (new DialoguePrompt("인사", "반말", "고마워!", "반가워. 어서 와!"), "B", "반가워. 어서 와!"),
+            (new DialoguePrompt("인사", "반말"), "반가워. 어서 와!", "반가워. 어서 와!")
+        })
+        {
+            var response = new { content, stop_type = "eos", truncated = false };
+            var usual = await Exchange(prompt, response);
+            var single = await Exchange(prompt, response, singleSentence: true);
+            Assert.Equal(expected, usual.Text);
+            Assert.Equal(expected, single.Text);
+            Assert.Equal(usual.Request.GetRawText(), single.Request.GetRawText());
+        }
+    }
+
+    [Fact]
     public async Task RejectsIncompleteMetadata()
     {
         var (text, _) = await Exchange(new("인사", "반말"), new { content = "반가워!", stop_type = "word" });
@@ -159,11 +253,33 @@ public sealed class LlamaCppTests
         Assert.Equal(new DialogueResult("반가워.", DialogueSource.Model), await next.WaitAsync(guard.Token));
     }
 
-    private static async Task<(string? Text, JsonElement Request)> Exchange(
-        DialoguePrompt prompt, object response, string status = "200 OK")
+    // One generated turn from the request to the presented line, using the original constructor unless single.
+    private static async Task<(string? Shown, JsonElement Request, int Lines)> Talk(bool single, string content,
+        string stop = "eos", string voice = "존댓말", bool hear = true, Func<SpeechScene, SpeechScene>? change = null)
     {
         using var server = Listen(out int port);
-        using var model = new LlamaCppModel(port);
+        using var model = single ? new LlamaCppModel(port, true) : new LlamaCppModel(port);
+        using var actor = new NpcAgent("speaker");
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var chat = new Conversation(actor.Id, "player");
+        if (hear) chat.Hear("player", "아침 먹었어?");
+        var scene = new SpeechScene(new("누리", "수줍은 직원", voice), "player", "민호", "아침 식사");
+        if (change != null) scene = change(scene);
+        var turn = actor.TryBeginSpeech(chat, scene, new DialogueService(model))!;
+        using var client = await server.AcceptTcpClientAsync(guard.Token);
+        using var stream = client.GetStream();
+        var request = await ReadRequest(stream, guard.Token);
+        await Respond(stream, new { content, stop_type = stop, truncated = false }, guard.Token);
+        await turn.Ready.WaitAsync(guard.Token);
+        actor.TryPresentSpeech(turn, chat, scene, out var shown);
+        return (shown?.Text, request, chat.Lines.Count);
+    }
+
+    private static async Task<(string? Text, JsonElement Request)> Exchange(
+        DialoguePrompt prompt, object response, string status = "200 OK", bool singleSentence = false)
+    {
+        using var server = Listen(out int port);
+        using var model = new LlamaCppModel(port, singleSentence);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var token = timeout.Token;
         var result = model.GenerateAsync(prompt, token);

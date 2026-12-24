@@ -13,6 +13,16 @@ public sealed class DialogueService
     private readonly Queue<string> _order = new();
     private bool _busy;
 
+    internal bool CanGenerate
+    {
+        get { lock (_cache) return _model != null && !_busy; }
+    }
+
+    internal bool IsBusy
+    {
+        get { lock (_cache) return _busy; }
+    }
+
     public DialogueService(IDialogueModel? model = null, int timeoutMilliseconds = 700, int cacheCapacity = 64)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timeoutMilliseconds);
