@@ -43,7 +43,7 @@
 
 **한국어 모델.** 후보 `69fbdf8`로 실제 모델을 한 번 실행한 같은 기록에서 두 가지를 확인했다. 동기의 뜻 검사는 6 / 6이었다. 고정 기준과 프롬프트를 비교한 검사는 11 / 12로 **미달이다.** 시스템 프롬프트는 6건 모두 같았고, 사용자 프롬프트는 6건 중 5건이 같았다. 다른 1건은 `rpg_held`의 사용자 프롬프트다.
 
-이와 별도로 소스를 고정 기준과 비교하는 검사 3건도 일치하지 않았다. 대상은 모델 파일, 프롬프트 소스, `MakeSpeechPrompt`다. 이는 소스가 기준과 다르다는 뜻이며, 위의 두 결과가 서로 다른 빌드에서 나왔다는 뜻이 아니다. 뜻 검사 6 / 6으로 이 불일치를 대신하지 않는다.
+이와 별도로 소스를 고정 기준과 비교하는 검사 3건도 일치하지 않았다. 대상은 로컬 LLM 구현과 작업자의 C# 소스 묶음(`PacedLlamaCppModel.cs`, `PacedModel.cs`, `Program.cs`), 프롬프트 소스 묶음, `MakeSpeechPrompt` 메서드다. 모델 GGUF의 SHA와 렌더러 파일 5개, 호스트 하네스 파일 3개는 모두 고정 기준과 같았다. 이는 소스가 기준과 다르다는 뜻이며, 위의 두 결과가 서로 다른 빌드에서 나왔다는 뜻이 아니다. 뜻 검사 6 / 6으로 이 불일치를 대신하지 않는다.
 
 ### 남은 실패
 
@@ -92,7 +92,7 @@ dotnet run --project verification/Soak -c Release -f net11.0 -- 128 98304
 - [verify-port.sh](../verification/verify-port.sh)는 개별 모듈 DLL로 RPG와 카페, 회귀 시험을 확인한다.
 - 렌더링은 [verify-frame-budget.ps1](../verification/verify-frame-budget.ps1)을 `-Buffered`, `-ResolveOnce`, `-PreciseClock`, `-Pipeline` 없이 실행한다. 준비 방법은 [렌더링 문서](rendering.md#직접-측정하기)에 있다.
 
-[Kit CI](../.github/workflows/ci.yml)는 모델과 렌더링을 뺀 검사를 실행한다. 저장소의 명령만으로 이 문서의 모든 수치를 재현할 수 있는 것은 아니다.
+[Kit CI](../.github/workflows/ci.yml)는 잠금 복원, 경고를 오류로 처리하는 Release 빌드, 단위 시험, 여관 예제의 `--verify`, Soak의 `--social`, `PacedWorker` 빌드, 배포 파일 조립과 패키지 설치 확인, 단일판·모듈판 × .NET 10·11의 장르 이식, `src`가 바뀌지 않았는지 보는 검사를 실행한다. `verify-port.sh`, 128명 98,304틱의 긴 부하, 실제 모델 대화, 게임 엔진, GPU와 렌더링, 저장소 밖의 별도 검사는 CI에 없다. 저장소의 명령만으로 이 문서의 모든 수치를 재현할 수 있는 것은 아니다.
 
 ## 장면만 되풀이한 첫마디
 
