@@ -2,6 +2,8 @@
 
 [한국어](README.md) · [Report a bug](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml) · [Suggest a change](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
+> **The public release and this source are different builds.** The release to download is [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0). The source on this branch is for review only and has not been approved for release. It keeps package version 1.0.0 only so the checks can run, so do not overwrite the public files with it. To try it, use a separate NuGet feed and cache, and tell the DLLs apart by SHA-256. Saves that use the new features are schema 3, which the public release rejects. Back up existing saves and use a separate slot. See the [verified scope and remaining failures (in Korean)](docs/integration-1.0.md).
+
 Give a C# game character a set of possible actions, and let them choose based on experience, trust, and emotion. In the inn sample, Nuri greets guests when you carry a tray. Greet them yourself and she clears the table. Turn down her requests for help twice and she proposes another way to share the work.
 
 The game defines goals and valid actions, advances time, and applies the result. The kit handles choice, reservations, interruptions, cooperation, memory, and restoring an agent. The core runs without a game engine, model, GPU, or network connection.

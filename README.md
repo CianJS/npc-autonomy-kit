@@ -4,6 +4,8 @@
 
 [1.0.0 다운로드](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) · [English quick start](README.en.md) · [게임에 연결하기](docs/ports.md) · [생성 대화](docs/conversation.md) · [이슈 등록](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose) · [기여하기](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
+> **공개판과 검토용 코드는 다릅니다.** 내려받아 쓸 수 있는 공개판은 [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)입니다. 이 브랜치의 소스는 검토용이며 배포 승인을 받지 않았습니다. 패키지 버전 1.0.0은 검사를 위해 그대로 둔 것이므로 공개판 파일에 덮어쓰지 마세요. 시험할 때는 별도 NuGet 피드와 캐시를 쓰고 DLL의 SHA-256으로 구분하세요. 새 기능을 쓴 저장은 스키마 3이라 공개판에서 열리지 않습니다. 기존 저장을 백업하고 별도 슬롯을 쓰세요. [검증 범위와 남은 실패](docs/integration-1.0.md)
+
 여관 주인이 쟁반을 들고 나오면 직원 누리가 손님을 맞습니다. 주인이 먼저 손님을 맞으면 누리는 빈 그릇을 치웁니다. 혼자 몇 번 더 상을 나른 누리가 도와 달라고 했을 때 계속 거절하면, 이번엔 **“그럼 계산대에서 장부 보면서 셈만 받아 주실래요?”** 하고 제안합니다.
 
 게임은 할 수 있는 일과 성공 조건을 정합니다. 키트는 그 안에서 기억, 감정, 신뢰와 경험을 반영해 다음 행동을 고릅니다. **기본 동작에는 게임 엔진, GPU, 언어 모델, 네트워크가 필요 없습니다.** 대사를 직접 생성하려면 선택형 로컬 모델을 연결합니다.
