@@ -260,7 +260,23 @@ public sealed class SharedAgendaTests
         Assert.False(agenda.TryComplete(1, _ => true));   // b와 f가 함께 가도 a의 답을 기다린다.
     }
 
-    // docs/social.md의 Order와 같은 순서다. 쉴 때, 일할 때, 하던 일을 멈추고 온천에 가 있을 때 모두 한 번 거절한다.
+    private static Opportunity Job(string id, int score, bool consent = false) =>
+        new(id, null, new(id, 0), _ => Evaluation.Allow(score, "free"), new ActionPolicy(9, NeedsConsent: consent));
+
+    // 비질을 하거나, 비질을 멈추고 온천에 가 있게 한다.
+    private static void Busy(NpcAgent npc, string? doing)
+    {
+        if (doing != null) npc.Pursue([Job("sweep", 10)], _ => true);
+        if (doing == "spa") npc.Pursue([Job("sweep", 10), Job("spa", 50)], _ => true);
+        Assert.Equal((doing, doing == "spa" ? "sweep" : null), (npc.Execution.Current?.ActionId, npc.Execution.Suspended?.ActionId));
+    }
+
+    private static (Activity?, Activity?, Guid, Guid, Outcome?, Deed?, int) Work(NpcAgent npc) => (npc.Execution.Current, npc.Execution.Suspended,
+        npc.CurrentToken, npc.SuspendedToken, npc.Execution.Last, npc.LastDeed, npc.Execution.Cooldowns.Count());
+
+    private static int Refused(NpcAgent npc) => npc.Recollections.TryGetValue("refused", out var memory) ? (int)memory.Count : 0;
+
+    // 예제의 Order를 그대로 부른다. 쉴 때, 일할 때, 하던 일을 멈추고 온천에 가 있을 때 모두 한 번 거절한다.
     [Theory]
     [InlineData(null)]
     [InlineData("sweep")]
@@ -270,39 +286,78 @@ public sealed class SharedAgendaTests
         var agenda = new SharedAgenda();
         Assert.True(agenda.TryPlan(1, "spa", "nuri", 0, 16));
         using var nuri = new NpcAgent("nuri");
-        Opportunity Job(string id, int score) => new(id, null, new(id, 0), _ => Evaluation.Allow(score, "free"), new ActionPolicy(9));
-        if (doing != null) nuri.Pursue([Job("sweep", 10)], _ => true);
-        if (doing == "spa") nuri.Pursue([Job("sweep", 10), Job("spa", 50)], _ => true);
-        var job = nuri.Execution.Current;
-        Assert.Equal(doing, job?.ActionId);
-        string? Order(bool open)
-        {
-            if (nuri.Execution.Current?.ActionId == "dungeon") return "busy";
-            if (agenda.TryMarkInsisted(1, "nuri")) return "own_plan";
-            if (nuri.Execution.Current is { Phase: ActionPhase.Running }) nuri.TryCancel(nuri.SuspendedToken);   // 멈춰 둘 자리는 하나다.
-            bool paused = nuri.TryPause(nuri.CurrentToken);
-            var plan = nuri.Decide([new("dungeon", "gate", new("order", 0), _ => open ? Evaluation.Allow(50, "agreed") : Evaluation.Block("locked"))],
-                request: "dungeon", requester: "player");
-            if (!nuri.TryStart(plan, _ => true))
-            {
-                nuri.Invalidate();   // 시작하지 못한 부탁이 남으면 스스로 할 일을 고르지 못한다.
-                if (paused) Assert.True(nuri.TryResume(nuri.SuspendedToken, _ => true));
-                return plan.Decision.Reason;
-            }
-            nuri.TryCancel(nuri.SuspendedToken);
-            return null;
-        }
-        Assert.Equal("own_plan", Order(open: true));
+        Busy(nuri, doing);
+        var work = Work(nuri);
+        Assert.Equal("own_plan", OwnPlanScene.Order(nuri, agenda));
+        Assert.Equal(work, Work(nuri));
 
         var saved = JsonSerializer.Serialize(agenda.Capture());
         agenda = SharedAgenda.Restore(JsonSerializer.Deserialize<SharedAgendaSnapshot>(saved)!);
-        Assert.Equal("locked", Order(open: false));
-        Assert.Equal(job, nuri.Execution.Current);   // 시작하지 못하면 하던 일을 남은 시간부터 이어 간다.
+        Assert.Equal("invalid", OwnPlanScene.Order(nuri, agenda, _ => false));
+        Assert.Equal(work, Work(nuri));   // 시작하지 못하면 하던 일도 멈춰 둔 일도 토큰까지 그대로다.
+        Assert.Equal(1, Refused(nuri));   // 게임이 막은 일은 거절로 세지 않는다.
+        Assert.NotNull(agenda.Find(1));
         Assert.NotEqual(PursuitStep.Busy, nuri.Pursue([Job("sweep", 10), Job("spa", 50)], _ => true).Step);
-        Assert.Null(Order(open: true));
-        Assert.Equal("dungeon", nuri.Execution.Current!.ActionId);
+
+        Assert.Null(OwnPlanScene.Order(nuri, agenda));
+        Assert.Equal("storage", nuri.Execution.Current!.ActionId);
         Assert.Null(nuri.Execution.Suspended);
-        Assert.Equal("busy", Order(open: true));
+        Assert.Null(agenda.Find(1));
+        Assert.Equal("busy", OwnPlanScene.Order(nuri, agenda));
+        Assert.Equal(1, Refused(nuri));
+    }
+
+    // 이의를 낸 뒤에 키트가 다툼을 이유로 거절해도 온천도, 멈춰 둔 비질도 잃지 않는다.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALateConflictLeavesBothJobsAlone(bool reload)
+    {
+        using var player = new NpcAgent("player");
+        Assert.True(player.TryStart(player.Decide([Job("fetch", 10)], request: "fetch", requester: "nuri"), _ => true));
+        Assert.True(player.TryFail(player.CurrentToken, "forgot"));
+        var agenda = new SharedAgenda();
+        Assert.True(agenda.TryPlan(1, "spa", "nuri", 0, 16));
+        var nuri = new NpcAgent("nuri", preferences: new Dictionary<string, int> { ["order"] = -50 });
+        Assert.Equal(DeedEffect.Broken, nuri.ObserveDeed(1, player.LastDeed!, 5));
+        Busy(nuri, "spa");
+        Assert.Equal("own_plan", OwnPlanScene.Order(nuri, agenda));
+        if (reload)
+        {
+            var saved = JsonSerializer.Deserialize<AgentSnapshot>(JsonSerializer.Serialize(nuri.Capture("inn")))!;
+            nuri.Dispose();
+            nuri = NpcAgent.Restore("inn", "nuri", saved);
+            agenda = SharedAgenda.Restore(agenda.Capture());
+        }
+        using var _ = nuri;
+
+        var work = Work(nuri);
+        for (int refused = 2; refused < 4; refused++)
+        {
+            Assert.Equal("conflict", OwnPlanScene.Order(nuri, agenda));
+            Assert.Equal(work, Work(nuri));
+            Assert.Equal(refused, Refused(nuri));
+        }
+        Assert.NotNull(agenda.Find(1));
+
+        // 부탁받기 전에 받아 둔 토큰으로 온천을 마치고, 남은 비질로 돌아간다.
+        nuri.AdvanceTo(9);
+        Assert.True(nuri.TryComplete(work.Item3, job => job.ActionId == "spa"));
+        Assert.Equal(PursuitStep.Resumed, nuri.Pursue([Job("sweep", 10)], _ => true).Step);
+    }
+
+    [Fact]
+    public void AJobWaitingForConsentIsNotReplaced()
+    {
+        var agenda = new SharedAgenda();
+        using var nuri = new NpcAgent("nuri");
+        Busy(nuri, "sweep");
+        Assert.True(nuri.TryPause(nuri.CurrentToken));
+        Assert.True(nuri.TryStart(nuri.Decide([Job("deal", 10, consent: true)]), _ => true));
+        var work = Work(nuri);
+        Assert.Equal("busy", OwnPlanScene.Order(nuri, agenda));
+        Assert.Equal(work, Work(nuri));
+        Assert.Equal(0, Refused(nuri));
     }
 
     // 자기 일정이 생기기 전의 저장본이다. 숫자로 적힌 상태를 그대로 읽고, 함께해야 하는 약속으로 본다.

@@ -16,7 +16,7 @@ public sealed partial class NpcAgent : IDisposable
     private const string Positive = "npc.feedback.positive";
     private const string Negative = "npc.feedback.negative";
     internal static bool IsFeedback(Experience e) => e.Kind is Positive or Negative;
-    private readonly ActionRunner _runner;
+    private ActionRunner _runner;
     private readonly WorkBoard? _board;
     private IDisposable? _claim;
     private bool _disposed;
@@ -153,9 +153,10 @@ public sealed partial class NpcAgent : IDisposable
 
     // held가 있으면 그 일도 다른 후보와 같은 기준으로 점수를 매긴다. 시작은 기존 실행기 검사가 막는다.
     // valid를 주면 게임이 거부할 단계를 경로에서 미리 뺀다. choices가 일부뿐이면 library에 경로를 찾을 전체 후보를 준다.
+    // replacing이면 하던 일을 거둘 셈으로 보고, 다른 일을 하는 중이라는 이유로는 막지 않는다.
     private Plan Decide(IReadOnlyList<Opportunity> choices, IReadOnlyDictionary<string, int>? facts,
         string? request, string? requester, Activity? held, long? margin = DefaultMargin,
-        Func<Activity, bool>? valid = null, IEnumerable<Opportunity>? library = null)
+        Func<Activity, bool>? valid = null, IEnumerable<Opportunity>? library = null, bool replacing = false)
     {
         EnsureAlive();
         ArgumentNullException.ThrowIfNull(choices);
@@ -197,7 +198,7 @@ public sealed partial class NpcAgent : IDisposable
                 .Select(e => new Decision.Memory(e.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 e.Kind, e.SubjectId)).ToArray();
         var input = new NpcInput(Id, revision, request, facts ?? EmptyFacts, memories);
-        var open = held == null ? _runner.FilterByTarget(rules, Target) : Hold(rules, Target, held);
+        var open = held == null && !replacing ? _runner.FilterByTarget(rules, Target) : Hold(rules, Target, held);
         // 요청이 없을 때만 목표를 새로 세운다. 비교 전용 판단도 목표를 세우며, 평가가 실패하면 이전 목표를 유지한다.
         if (request == null && margin is { } lead && Needs.Count != 0) drive = ChooseNeed(choices, open, input, lead);
         var result = Decider.Decide(input, open);
@@ -289,14 +290,16 @@ public sealed partial class NpcAgent : IDisposable
         _last = null;
         var started = Reserve(choice.TargetId,
             () => _runner.TryStart(plan.Decision, choice.Policy ?? DefaultPolicy, valid, _ => choice.TargetId, Deadline(choice), choice.Incident?.EventId));
-        if (started)
-        {
-            _spent = LastDeed;
-            DiscardDialogue();
-        }
-        // 결과와 무관하게 사건 하나에는 한 번만 나선다. 시작 전에 거부된 사건은 남겨 둔다.
-        if (started && choice.Incident is { } incident) _handled = Remembered(_handled.Append(incident.EventId));
+        if (started) Began(choice);
         return started;
+    }
+
+    private void Began(Opportunity choice)
+    {
+        _spent = LastDeed;
+        DiscardDialogue();
+        // 결과와 무관하게 사건 하나에는 한 번만 나선다. 시작 전에 거부된 사건은 남겨 둔다.
+        if (choice.Incident is { } incident) _handled = Remembered(_handled.Append(incident.EventId));
     }
 
     public void AdvanceTo(long tick)

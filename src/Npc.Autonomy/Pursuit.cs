@@ -128,7 +128,7 @@ public sealed partial class NpcAgent
         return new(PursuitStep.Idle, plan);
     }
 
-    private IReadOnlyList<IActionRule> Hold(IActionRule[] rules, Func<string, string?> target, Activity held)
+    private IReadOnlyList<IActionRule> Hold(IActionRule[] rules, Func<string, string?> target, Activity? held)
     {
         var result = new IActionRule[rules.Length];
         for (int i = 0; i < rules.Length; i++)

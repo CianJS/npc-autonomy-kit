@@ -64,11 +64,11 @@ bool market = agenda.TryComplete(2, _ => true);  // false
 
 저녁에 온천에 가려는 누리에게 플레이어 민호가 창고 일을 부탁한다. 누리는 한 번 거절하고, 다시 부탁하면 온천을 포기하고 따라간다. 화가 났거나 민호를 믿지 못하면 몇 번을 불러도 거절한다. 함께 가기로 한 다미만 데려가면 누리는 말리지 않고 혼자라도 간다. 영상에서 [일정의 주인이 한 번 이의를 낸 뒤 따르는 장면](https://www.youtube.com/watch?v=_ppkGKKm0Uo&t=21s)과 [화가 나 부탁을 거절하고 혼자 가는 장면](https://www.youtube.com/watch?v=o2kBd_mWFJk&t=86s)을 여관에 맞게 바꿨다.
 
-이렇게 주인이 자기 일정을 들어 한 번 거절하는 것이 이의다. 키트는 이의를 냈다는 사실만 `Insisted`로 일정에 남긴다. 무엇에 이의를 내고 누구를 끝까지 거절할지는 게임의 규칙이 정한다. 아래는 [예제](../samples/Conversation/OwnPlanScene.cs)의 `Order`다. 거절할지 먼저 정하고 따라나설 때만 하던 일을 멈추므로, 쉬는 중에도 일하는 중에도 온천에 가는 중에도 이대로 쓴다.
+이렇게 주인이 자기 일정을 들어 한 번 거절하는 것이 이의다. 키트는 이의를 냈다는 사실만 `Insisted`로 일정에 남긴다. 무엇에 이의를 내고 누구를 끝까지 거절할지는 게임의 규칙이 정한다. 아래는 [예제](../samples/Conversation/OwnPlanScene.cs)의 `Order`다. [TryTakeOver](../src/Npc.Autonomy/Takeover.cs)는 창고 일을 실제로 시작할 때만 하던 일을 거두므로, 쉬는 중에도 일하는 중에도 온천에 가는 중에도 이대로 쓴다.
 
 ```csharp
 // 민호가 창고 일을 부탁한다. 따라나서면 null, 아니면 따라나서지 않은 이유다.
-string? Order(NpcAgent npc, SharedAgenda agenda)
+string? Order(NpcAgent npc, SharedAgenda agenda, Func<Activity, bool>? valid = null)
 {
     if (npc.Execution.Current?.ActionId == "storage") return "busy";   // 이미 하는 일을 또 부탁하면 이의도 횟수도 쓰지 않는다.
     long until = npc.Tick + Errand;
@@ -83,36 +83,30 @@ string? Order(NpcAgent npc, SharedAgenda agenda)
         return refusal;
     }
 
-    // 일하는 중에는 새 일을 맡을 수 없으므로 하던 일을 멈춘다. 멈춰 둘 자리는 하나라서 전에 멈춘 일은 거둔다.
-    if (npc.Execution.Current is { Phase: ActionPhase.Running }) npc.TryCancel(npc.SuspendedToken, "ordered");
-    bool paused = npc.TryPause(npc.CurrentToken);
+    // 하던 일과 멈춰 둔 일은 창고 일을 실제로 시작할 때만 함께 취소된다.
     var storage = new Opportunity("storage", null, new("order", 0), _ => Evaluation.Allow(50, "agreed"), new ActionPolicy(Errand));
-    var plan = npc.Decide(new[] { storage }, request: "storage", requester: Player);
-    if (!npc.TryStart(plan, _ => true))
+    if (!npc.TryTakeOver(storage, Player, valid ?? (_ => true), out var plan))
     {
-        npc.Invalidate();   // 시작하지 못한 부탁을 비워야 다음 일을 고를 수 있다.
-        if (paused) npc.TryResume(npc.SuspendedToken, _ => true);
         if (plan.Decision.Command == CommandResult.Refused) CountRefusal(npc);   // 다투는 사이라 키트가 conflict로 거절했다.
         return plan.Decision.Command == CommandResult.Accepted ? "invalid" : plan.Decision.Reason;
     }
 
-    // 따라나선 뒤에 멈춘 일과 겹친 일정을 비운다. 손님이면 자기만 빠지고 주인이면 일정을 없앤다.
-    npc.TryCancel(npc.SuspendedToken, "ordered");
+    // 따라나선 뒤에 겹친 일정을 비운다. 손님이면 자기만 빠지고 주인이면 일정을 없앤다.
     while (agenda.FindConflict(npc.Id, npc.Tick, until) is { } missed)
         if (!agenda.TryWithdraw(missed.Id, npc.Id)) agenda.TryCancel(missed.Id);
     return null;
 }
 ```
 
-`Errand`는 창고 일에 걸리는 시간이다. `Grudge`는 끝까지 거절할 이유를 돌려주고(없으면 null) `CountRefusal`은 거절 횟수를 센다. 두 함수도 예제에 있다. 게임에서는 `_ => true` 자리에 검증 함수를 넣는다. 검증에 걸리면 하던 일로 돌아가고 `invalid`를 돌려준다.
+`Errand`는 창고 일에 걸리는 시간이다. `Grudge`는 끝까지 거절할 이유를 돌려주고(없으면 null) `CountRefusal`은 거절 횟수를 센다. 두 함수도 예제에 있다. 게임에서는 `valid`에 검증 함수를 넘긴다. 이 함수는 하던 일을 거두기 전에 불리며, 검증에 걸리면 `invalid`를 돌려준다.
 
 - 거절하면 하던 일과 멈춰 둔 일이 그대로 이어지고, 따라나서면 둘 다 취소된다. 잃으면 안 되는 일이 있을 때는 `Order`의 `refusal`에서 `own_plan`보다 먼저 거절할 이유를 넣는다. `Grudge`에 넣으면 합류까지 거절한다.
-- 승인이나 재시도를 기다리는 일은 멈출 수 없다. 거절할 이유가 없는데 그런 일을 하는 중이거나, 이미 창고 일을 하는 중이면 `busy`가 돌아온다. 거절이 아니므로 횟수로 세지 않고 나중에 다시 묻는다.
+- 승인이나 재시도를 기다리는 일은 거두지 않는다. 거절할 이유가 없는데 그런 일을 하는 중이거나, 이미 창고 일을 하는 중이면 `busy`가 돌아온다. 거절이 아니므로 횟수로 세지 않고 나중에 다시 묻는다.
 - 창고가 잠겨 있는 것처럼 할 수 없는 부탁은 `Order`를 부르기 전에 거른다. 거르지 않으면 한 번뿐인 이의를 헛되이 쓴다.
 - 자기 몫을 먼저 마치고 일행을 기다리는 사람에게는 그 일정이 사라진 뒤에 `Order`를 부른다. 바로 부르면 주인은 이미 다녀온 일정을 들어 거절한다. 따라나서면 주인의 일정은 지워지고 손님은 동행에서 빠져, 함께 다녀온 일로 남지 않는다.
 - 이의는 주인만 낼 수 있다. 규칙에서 `Organizer`를 확인하지 않으면 손님은 적을 곳이 없어 끝없이 거절한다. 떠나려는 손님에게 한 번 되묻는 일은 `TryRequestChange`가 맡는다.
 - 이의는 일정마다 한 번이며 누가 부탁했는지는 구분하지 않는다. 다른 사람이 먼저 부탁했다면 민호의 첫 부탁에 바로 따라간다.
-- 따라나서지 못하고 하던 일로 돌아가면 전에 멈춰 둔 일은 취소되고 `CurrentToken`이 바뀐다. 부탁한 사람과 다투는 중이라 키트가 `conflict`로 거절할 때도 그렇다. 도착이나 애니메이션 콜백으로 끝내는 일에는 새 토큰을 넘긴다.
+- 부탁한 사람과 다투는 중이라 키트가 `conflict`로 거절하거나 검증에 걸려도 하던 일과 멈춰 둔 일, 두 토큰과 대상 예약이 그대로다. 도착이나 애니메이션 콜백에 넘겨 둔 토큰을 계속 쓴다. 따라나서면 두 토큰은 무효가 되므로 `CurrentToken`을 새로 읽는다.
 - `NpcDriver`를 쓰면 창고 일을 `Options`에도 늘 넣는다. 목록에 없으면 끝나는 순간 취소된다. 부탁받지 않았을 때 스스로 고르지 않도록, 평가 함수는 `input.RequestedId`가 `"storage"`가 아니면 `Evaluation.Block("not_asked")`를 돌려준다.
 - 다른 NPC가 부탁할 때는 `Order`, `Grudge`, `CountRefusal`의 `Player`를 모두 부탁한 NPC의 ID로 바꾼다. 횟수를 세는 키도 `refused:doyun`처럼 사람마다 나눈다. 한 키에 두 사람을 적으면 `Remember`가 예외를 낸다.
 - `Ask`로도 부탁할 수 있지만 상대가 쉬고 있을 때만 평가 함수가 불리고, 하던 일이나 멈춰 둔 일이 있으면 `Busy`가 돌아온다. 거절은 평가 함수가 정하며, 부탁한 NPC의 ID는 그 안에서 `npc.Execution.Pending?.RequesterId`로 읽는다. 답의 `Plan?.Decision.Reason`이 `own_plan`이면 이의를 적고, `Status`가 `Accepted`이면 `Order`처럼 겹친 일정을 비운다. 적지 않으면 같은 부탁을 계속 거절하고, 비우지 않으면 부탁받은 일을 마친 뒤 온천에도 간다. 평가 함수는 한 번 판단하는 동안 여러 번 불릴 수 있으므로 그 안에서 이의를 적지 않는다.

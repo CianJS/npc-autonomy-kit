@@ -31,12 +31,12 @@ if [[ "$flavor" == portable ]]; then
     dest="$work/tests"
     mkdir -p "$dest/lib"
     cp "$lib/Npc.Autonomy.dll" "$dest/lib/"
-    cp global.json tests/Npc.Decision.Tests/{Agent,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,ReactionScene,Recollection,SharedAgenda,SpeechContext,SpeechScheduler,SpeechTurn,State,WakeSchedule}Tests.cs "$dest/"
+    cp global.json tests/Npc.Decision.Tests/{Agent,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,ReactionScene,Recollection,SharedAgenda,SpeechContext,SpeechScheduler,SpeechTurn,State,Takeover,WakeSchedule}Tests.cs "$dest/"
     cp tests/Npc.Decision.Tests/agent-v1.json "$dest/"
-    cp samples/Inn/SharedShift.cs "$dest/"
+    cp samples/Inn/SharedShift.cs samples/Conversation/OwnPlanScene.cs "$dest/"
     sed -e "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" \
         -e '/<ProjectReference /d' -e '/<None Update="NPC-\|<None Update="cases\./d' \
-        -e '/<Compile Include=".*SharedShift.cs"/d' \
+        -e '/<Compile Include=".*SharedShift.cs"/d' -e '/<Compile Include=".*OwnPlanScene.cs"/d' \
         -e 's|</Project>|  <ItemGroup><Reference Include="lib/Npc.Autonomy.dll" /></ItemGroup></Project>|' \
         tests/Npc.Decision.Tests/Npc.Decision.Tests.csproj > "$dest/Portable.Tests.csproj"
     (

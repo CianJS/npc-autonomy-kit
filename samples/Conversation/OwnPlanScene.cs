@@ -3,6 +3,7 @@ using System.Text.Json;
 using Npc.Autonomy;
 using Npc.Decision;
 using Npc.Execution;
+using Activity = Npc.Execution.Activity;
 
 // 거절할 기준과 후보, 화났을 때의 문장은 이 게임이 정한다. 키트는 일정과 동의, 이의를 낸 기록과 거절 횟수를 지킨다.
 internal static class OwnPlanScene
@@ -100,7 +101,7 @@ internal static class OwnPlanScene
         : npc.Trust.Get(Player) < 40 ? "distrust" : null;
 
     // 민호가 창고 일을 부탁한다. 따라나서면 null, 아니면 따라나서지 않은 이유다.
-    private static string? Order(NpcAgent npc, SharedAgenda agenda)
+    internal static string? Order(NpcAgent npc, SharedAgenda agenda, Func<Activity, bool>? valid = null)
     {
         if (npc.Execution.Current?.ActionId == "storage") return "busy";   // 이미 하는 일을 또 부탁하면 이의도 횟수도 쓰지 않는다.
         long until = npc.Tick + Errand;
@@ -115,21 +116,15 @@ internal static class OwnPlanScene
             return refusal;
         }
 
-        // 일하는 중에는 새 일을 맡을 수 없으므로 하던 일을 멈춘다. 멈춰 둘 자리는 하나라서 전에 멈춘 일은 거둔다.
-        if (npc.Execution.Current is { Phase: ActionPhase.Running }) npc.TryCancel(npc.SuspendedToken, "ordered");
-        bool paused = npc.TryPause(npc.CurrentToken);
+        // 하던 일과 멈춰 둔 일은 창고 일을 실제로 시작할 때만 함께 취소된다.
         var storage = new Opportunity("storage", null, new("order", 0), _ => Evaluation.Allow(50, "agreed"), new ActionPolicy(Errand));
-        var plan = npc.Decide(new[] { storage }, request: "storage", requester: Player);
-        if (!npc.TryStart(plan, _ => true))
+        if (!npc.TryTakeOver(storage, Player, valid ?? (_ => true), out var plan))
         {
-            npc.Invalidate();   // 시작하지 못한 부탁을 비워야 다음 일을 고를 수 있다.
-            if (paused) npc.TryResume(npc.SuspendedToken, _ => true);
             if (plan.Decision.Command == CommandResult.Refused) CountRefusal(npc);   // 다투는 사이라 키트가 conflict로 거절했다.
             return plan.Decision.Command == CommandResult.Accepted ? "invalid" : plan.Decision.Reason;
         }
 
-        // 따라나선 뒤에 멈춘 일과 겹친 일정을 비운다. 손님이면 자기만 빠지고 주인이면 일정을 없앤다.
-        npc.TryCancel(npc.SuspendedToken, "ordered");
+        // 따라나선 뒤에 겹친 일정을 비운다. 손님이면 자기만 빠지고 주인이면 일정을 없앤다.
         while (agenda.FindConflict(npc.Id, npc.Tick, until) is { } missed)
             if (!agenda.TryWithdraw(missed.Id, npc.Id)) agenda.TryCancel(missed.Id);
         return null;
