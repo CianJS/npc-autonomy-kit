@@ -182,7 +182,11 @@ public sealed partial class NpcAgent : IDisposable
             if (option.Incident is { } incident && (incident.EventId < 1 || incident.Within < 1))
                 throw new ArgumentException("Invalid incident.", nameof(choices));
             if (option.Step != null || option.Goal.Aim != null) (planning ??= new()).Add(option);
-            if (held != null && option.Id == held.ActionId && option.TargetId == held.TargetId) option = AsStarted(option, held);
+            if (held != null && option.Id == held.ActionId && option.TargetId == held.TargetId)
+            {
+                if (option.Step != null) planning!.Offered = option;
+                option = AsStarted(option, held);
+            }
             index.Add(option.Id, option);
             // 단계가 없는 후보는 평가할 때마다 경로 검사용 클로저를 만들지 않도록 밖에서 나눈다.
             rules[i] = new ActionRule(option.Id, option.Step == null
@@ -335,7 +339,13 @@ public sealed partial class NpcAgent : IDisposable
     public bool TryCancel(Guid token, string reason = "cancelled") => !_disposed && ReleaseIfIdle(_runner.TryCancel(token, reason));
     public bool TryApprove(Guid token, Func<Activity, bool> valid) => !_disposed && ReleaseIfIdle(_runner.TryApprove(token, valid));
     public bool TryPause(Guid token) => !_disposed && ReleaseIfIdle(_runner.TryPause(token));
-    public bool TryFail(Guid token, string reason) => !_disposed && ReleaseIfIdle(_runner.TryFail(token, reason));
+    public bool TryFail(Guid token, string reason)
+    {
+        if (_disposed || !ReleaseIfIdle(_runner.TryFail(token, reason))) return false;
+        // 재시도가 남았으면 아직 끝난 일이 아니다.
+        if (Execution.Current == null) _failed = LastDeed;
+        return true;
+    }
 
     public bool TryResume(Guid token, Func<Activity, bool> valid)
     {

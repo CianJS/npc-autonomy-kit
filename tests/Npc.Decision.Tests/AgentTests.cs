@@ -1668,6 +1668,139 @@ public sealed class PlanningTests
         Assert.Equal((route, 1), (string.Join(" ", done), world["warm"]));
     }
 
+    private static Opportunity On(long eventId, Opportunity option) => option with { Incident = new Incident(eventId, Within: 10) };
+
+    private static NpcAgent Witness(params long[] events)
+    {
+        var npc = new NpcAgent("a");
+        foreach (long id in events) npc.Observe(new Npc.Memory.Experience(id, 0, "guest", "alarm", 50));
+        return npc;
+    }
+
+    // 사건 하나에는 한 번만 나설 수 있으므로 한 경로도 같은 사건을 두 번 쓰지 못한다.
+    [Theory]
+    [InlineData(1, "call")]
+    [InlineData(2, "grab save")]
+    public void ARouteUsesEachIncidentOnce(long grabEvent, string route)
+    {
+        Opportunity[] options = [On(grabEvent, Do("grab", [], [new("key", 1, true)])),
+            On(1, Do("save", [new("key")], [new("warm", 1, true)])), On(1, Do("call", [], [new("warm", 1, true)], 3))];
+        var world = new Dictionary<string, int> { ["key"] = 0, ["warm"] = 0 };
+        using var npc = Witness(1, 2);
+        var step = npc.Pursue(options, _ => true, world);
+        Assert.Equal((PursuitStep.Started, route), (step.Step, Route(step.Plan)));
+
+        var done = new List<string>();
+        for (int tick = 1; world["warm"] == 0 && npc.Execution.Current is { } job; tick++)
+        {
+            npc.AdvanceTo(tick);
+            Assert.True(npc.TryComplete(npc.CurrentToken, _ => true));
+            Apply(world, options, job.ActionId);
+            done.Add(job.ActionId);
+            npc.Pursue(options, _ => true, world);
+        }
+        Assert.Equal((route, 1), (string.Join(" ", done), world["warm"]));
+    }
+
+    [Fact]
+    public void ADearerWayToTheSameFactsIsKeptWhenItLeavesTheIncidentUnused()
+    {
+        Opportunity[] options = [On(1, Do("grab", [], [new("key", 1, true)])), On(2, Do("borrow", [], [new("key", 1, true)], 2)),
+            On(1, Do("call", [new("key")], [new("warm", 1)], 5))];
+        using var npc = Witness(1, 2);
+        Assert.Equal("borrow call", Route(npc.Decide(options, new Dictionary<string, int> { ["key"] = 0, ["warm"] = 0 })));
+    }
+
+    [Theory]
+    [InlineData(false, "gather gather light")]
+    [InlineData(true, "")]
+    public void AStepWithAnIncidentIsNotRepeated(bool incident, string route)
+    {
+        var gather = Do("gather", [], [new("wood", 1)]);
+        Opportunity[] options = [incident ? On(1, gather) : gather, Do("light", [new("wood", 2)], [new("warm", 1)])];
+        using var npc = Witness(1);
+        var plan = npc.Decide(options, new Dictionary<string, int> { ["wood"] = 0, ["warm"] = 0 });
+        Assert.Equal(route, Route(plan));
+        if (incident) Assert.Equal((null, "no_route"), (plan.Selected?.Id, Why(plan, "gather")));
+    }
+
+    // 하던 일은 이미 쓴 사건으로 이어 가고, 되풀이하려면 아직 쓰지 않은 사건이 필요하다.
+    [Theory]
+    [InlineData(1, 1, true, "gather light")]
+    [InlineData(1, 2, true, "")]
+    [InlineData(2, 2, true, "gather gather light")]
+    [InlineData(3, 2, true, "")] // 보지 못한 사건
+    [InlineData(0, 2, true, "gather gather light")]
+    [InlineData(1, 2, false, "gather gather light")] // 사건 없이 시작한 뒤 붙은 사건은 새것이다.
+    [InlineData(1, 3, false, "")]
+    public void ARunningStepContinuesButNeedsAnotherIncidentToRepeat(long offered, int wood, bool caused, string route)
+    {
+        var gather = Do("gather", [], [new("wood", 1)]);
+        var light = Do("light", [new("wood", wood)], [new("warm", 1)]);
+        var world = new Dictionary<string, int> { ["wood"] = 0, ["warm"] = 0 };
+        using var npc = Witness(1, 2);
+        Opportunity[] first = [caused ? On(1, gather) : gather, Do("light", [new("wood")], [new("warm", 1)])];
+        Assert.Equal(PursuitStep.Started, npc.Pursue(first, _ => true, world).Step);
+        Assert.Equal(caused ? 1L : null, npc.Execution.Current!.CauseEventId);
+
+        var token = npc.CurrentToken;
+        var step = npc.Pursue([offered == 0 ? gather : On(offered, gather), light], _ => true, world);
+        if (route != "") Assert.Equal((PursuitStep.Kept, route, token), (step.Step, Route(step.Plan), npc.CurrentToken));
+        else Assert.Equal((EndStatus.Cancelled, "no_route"), (npc.Execution.Last!.Status, npc.Execution.Last.Reason));
+    }
+
+    // 사건을 헛되이 쓴 상태는 따로 펼치지 않는다. 그러지 않으면 무관한 개입의 조합이 한도를 채운다.
+    [Fact]
+    public void UselessIncidentsDoNotUseUpTheStateBudget()
+    {
+        var aim = new Aim([new("warm")], MaxSteps: 12, MaxStates: 3);
+        var options = Toward(aim, [Do("cut", [], [new("wood", 1, true)], 2), Do("light", [new("wood")], [new("warm", 1)], 2),
+            .. Enumerable.Range(1, 10).Select(i => On(i, Do("fuss-" + i, [], [new("noise", 1)])))]);
+        using var npc = Witness([.. Enumerable.Range(1, 10).Select(i => (long)i)]);
+        Assert.Equal("cut light", Route(npc.Decide(options, new Dictionary<string, int> { ["wood"] = 0, ["warm"] = 0 })));
+    }
+
+    [Fact]
+    public void RandomIncidentProblemsMatchTryingEverySequence()
+    {
+        var random = new Random(7);
+        int solved = 0, changed = 0;
+        for (int round = 0; round < 400; round++)
+        {
+            string Fact() => "f" + random.Next(3);
+            var world = Enumerable.Range(0, 3).ToDictionary(i => "f" + i, _ => random.Next(2));
+            var aim = new Aim([new(Fact(), 2, 3), new(Fact(), 1, 3)], MaxSteps: 4, MaxStates: 100000);
+            var options = Toward(aim, [.. Enumerable.Range(0, 5).Select(i =>
+            {
+                var step = Do("s" + i, [new(Fact(), random.Next(2), 3)], [new(Fact(), 1), new(Fact(), random.Next(3) - 1)], 1 + random.Next(4));
+                int cause = random.Next(4);
+                return cause == 0 ? step : On(cause, step);
+            })]);
+
+            bool Met(IEnumerable<FactRange> ranges, Dictionary<string, int> state) => ranges.All(r => state[r.Fact] >= r.Min && state[r.Fact] <= r.Max);
+            IEnumerable<(int Cost, string[] Path)> Ways(Dictionary<string, int> state, int cost, string[] path, long[] spent, bool once)
+            {
+                if (Met(aim.Done, state)) return [(cost, path)];
+                return path.Length == 4 ? [] : options.Where(o => Met(o.Step!.Requires, state) &&
+                    !(once && o.Incident is { } used && spent.Contains(used.EventId))).SelectMany(o =>
+                {
+                    var next = new Dictionary<string, int>(state);
+                    Apply(next, options, o.Id);
+                    return Ways(next, cost + o.Step!.Cost, [.. path, o.Id], o.Incident is { } i ? [.. spent, i.EventId] : spent, once);
+                });
+            }
+            string? Best(bool once) => Ways(world, 0, [], [], once).OrderBy(w => w.Cost).ThenBy(w => w.Path.Length)
+                .ThenBy(w => string.Join(" ", w.Path), StringComparer.Ordinal).Select(w => string.Join(" ", w.Path)).FirstOrDefault();
+
+            using var npc = Witness(1, 2, 3);
+            var expected = Best(once: true);
+            Assert.Equal(expected ?? "", Route(npc.Decide(options, world)));
+            if (!string.IsNullOrEmpty(expected)) solved++;
+            if (expected != Best(once: false)) changed++;
+        }
+        Assert.True(solved >= 50 && changed >= 50, $"{solved} {changed}");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -2489,6 +2622,43 @@ public sealed class LearningTests
         Assert.Equal(new Lesson("risky:rain", expected, 3), Assert.Single(npc.Lessons));
     }
 
+    // 게임의 거부와 실제 실패는 사유의 글자가 아니라 어떻게 끝났는지로 구별한다.
+    [Theory]
+    [InlineData("complete", 0)]
+    [InlineData("approve", 0)]
+    [InlineData("resume", 0)]
+    [InlineData("retry", 0)]
+    [InlineData("fail", -15)]
+    [InlineData("fail after a veto", -15)]
+    public void OnlyARealFailureTeachesWhateverItsReasonSays(string how, int level)
+    {
+        using var npc = new NpcAgent("a");
+        void Begin(int retries = 0, bool consent = false) => Assert.True(npc.TryStart(npc.Decide([Risky with
+            { Policy = new ActionPolicy(1, 0, retries, NeedsConsent: consent) { Teaches = "risky:rain" } }]), _ => true));
+        switch (how)
+        {
+            case "complete": Begin(); npc.AdvanceTo(1); Assert.False(npc.TryComplete(npc.CurrentToken, _ => false)); break;
+            case "approve": Begin(consent: true); Assert.False(npc.TryApprove(npc.CurrentToken, _ => false)); break;
+            case "resume": Begin(); Assert.True(npc.TryPause(npc.CurrentToken)); Assert.False(npc.TryResume(npc.SuspendedToken, _ => false)); break;
+            case "retry":
+                Begin(retries: 1);
+                Assert.True(npc.TryFail(npc.CurrentToken, "target_unavailable"));
+                npc.AdvanceTo(1);
+                Assert.False(npc.TryRetry(npc.CurrentToken, _ => false));
+                break;
+            case "fail after a veto":
+                Begin();
+                npc.AdvanceTo(1);
+                Assert.False(npc.TryComplete(npc.CurrentToken, _ => false));
+                goto default;
+            default: Begin(); Assert.True(npc.TryFail(npc.CurrentToken, "target_unavailable")); break;
+        }
+        Assert.Equal((EndStatus.Failed, "target_unavailable"), (npc.LastDeed!.Status, npc.LastDeed.Reason));
+        Assert.False(npc.LearnFrom(npc.LastDeed, 60));
+        Assert.Equal(level != 0, npc.LearnFrom(npc.LastDeed, -60));
+        Assert.Equal(level, npc.Lessons.Sum(l => l.Level));
+    }
+
     [Fact]
     public void AMildFailureDoesNotCountAsImprovement()
     {
@@ -2912,6 +3082,20 @@ public sealed class DriverTests
         driver.Step(3);
         Assert.Equal([expected], world.Log);
         Assert.Equal(level, Assert.Single(npc.Lessons).Level);
+    }
+
+    [Theory]
+    [InlineData("slipped")]
+    [InlineData("target_unavailable")]
+    public void AReportedFailureIsAppliedAndTaughtWhateverItsReasonSays(string reason)
+    {
+        using var npc = new NpcAgent("a");
+        var world = new World(Job("job", 50)) { Effect = (_, _) => -60 };
+        var driver = new NpcDriver(npc, world);
+        driver.Step(0);
+        Assert.True(driver.TryFail(npc.CurrentToken, reason));
+        Assert.Equal(["0:a.job/Failed"], world.Log);
+        Assert.Equal((reason, -15), (npc.LastDeed!.Reason, Assert.Single(npc.Lessons).Level));
     }
 
     [Fact]

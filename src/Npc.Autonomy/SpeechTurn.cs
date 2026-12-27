@@ -28,15 +28,17 @@ public sealed class SpeechTurn
 {
     internal Conversation Conversation { get; }
     internal SpeechScene Scene { get; }
-    // SpeechScheduler에서 기다린 턴은 생성을 시작할 때의 맥락과 행동으로 갱신한다.
+    // SpeechScheduler에서 기다린 턴은 생성을 시작할 때의 맥락으로 갱신한다. 행동은 요청할 때의 것이어야 한다.
     internal SpeechContext Context { get; set; }
     internal Func<Experience, string?>? Describe { get; }
     internal Task<DialogueResult> Reply { get; }
-    internal Guid ActionToken { get; set; }
+    internal Guid ActionToken { get; }
     internal long? ReactionEvent { get; set; }
+    // SpeechScheduler가 준비된 답에 정한 표시 기한. 직접 요청한 턴에는 없다.
+    internal Func<bool>? Overdue { get; set; }
     private readonly SpeechLine? _last;
     private readonly CancellationToken _token;
-    internal bool IsCurrent => !_token.IsCancellationRequested && ReferenceEquals(_last, Conversation.Last);
+    internal bool IsCurrent => !_token.IsCancellationRequested && ReferenceEquals(_last, Conversation.Last) && Overdue?.Invoke() != true;
     public Task Ready => Reply;
     public DialogueSource? Source => Reply.IsCompletedSuccessfully ? Reply.Result.Source : null;
     /// <summary>이 말에 쓴 동기. 게임이 표정이나 기록에 쓸 수 있다.</summary>
