@@ -2,6 +2,59 @@
 
 2026-12-21 Windows x64 로컬 빌드. [생성 대화 실행법](conversation.md) · [실행 코드](../samples/Conversation/Program.cs) · [기존 기능 개발 단계별 기록](verification-1.0.md)
 
+## 2026-12-23 선택형 PacedWorker의 CPU와 GPU 대화
+
+이 절은 Windows x64용 1.0 소스 후보에서 직접 켜는 [PacedWorker](gpu.md#프레임에-맞춰-생성-늦추기)의 기록이다. 이미 공개된 `v1.0.0` 압축 파일과 NuGet 패키지에는 이 기능이 없다. 다음 절부터는 12월 21일에 HTTP 서버로 측정한 별도 기록이며, 실행 방식과 측정 조건이 달라 두 기록의 차이를 성능 향상이나 저하로 볼 수 없다.
+
+**이 절은 측정 당시의 작업자와 클라이언트로 얻은 과거 기록이다.** 이후의 프레임 전송 개선과 온도 0 생성 경로 개선은 들어 있지 않으므로 현재 소스의 결과로 인용하지 않는다. 이후 변경과 검증 범위는 [1.0 통합 기록](integration-1.0.md)에 있다.
+
+Ryzen 9 5900X와 RTX 3070 Ti가 있는 PC에서 1단계 최소 계산 간격이 56ms인 당시 작업자와 클라이언트를 설정마다 한 번씩 실행했다. CPU 실행은 작업자 프로세스에만 논리 CPU 마스크를 적용했고 Vulkan 백엔드가 로드되지 않은 것을 확인했다. 모델은 아래 HTTP 기록과 같은 Kanana 1.5 2.1B Q4_K_M이다.
+
+| 추론 | 마스크 | 대사 표시 | 내용 검사 | 중앙값 | p95 | 최장 | 작업자 시작 | 최대 작업 집합 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU 1스레드 | 1 | 23/23 | 23/23 | 5.714초 | 7.787초 | 8.904초 | 2.645초 | 1,885.7 MiB |
+| CPU 2스레드 | 5 | 23/23 | 23/23 | 3.102초 | 4.867초 | 4.916초 | 2.526초 | 1,885.8 MiB |
+| GPU 33/33 레이어, 2스레드 | 없음 | 23/23 | 23/23 | 0.150초 | 0.332초 | 0.340초 | 3.618초 | 1,217.8 MiB |
+
+세 실행 모두 조건을 바꾼 대답 4쌍과 수락·거절 2건까지 검사를 통과했다. p95는 오름차순 23건 중 22번째다. 시작 시간에는 파일 해시 확인, 모델 적재, 준비 추론이 들어간다. 작업 집합에는 게임과 운영체제의 사용량이 들어가지 않으며 GPU 메모리는 따로 재지 않았다.
+
+이 실행들에는 화면 렌더링과 프레임 보고가 없어 작업자가 쉰 횟수도 0회였다. 56ms 간격은 모든 레이어가 GPU에 있고 조절 단계가 켜질 때만 적용되므로, 이 표는 조절하지 않은 기준값이지 프레임 조절의 효과가 아니다.
+
+위 표보다 앞선 빌드로 CPU 설정마다 두 번씩 실행한 기록도 있다. 1스레드의 중앙값과 최장은 첫 실행에서 6.953초와 11.729초, 다음 실행에서 6.344초와 9.537초였다. 2스레드는 3.396초와 6.094초, 이어서 2.988초와 4.787초였다. 시행이 적고 빌드도 다르므로 위 표와의 차이가 실행 편차인지 코드 변경 때문인지 가릴 수 없으며, 속도 개선으로 해석하지 않는다. 특히 이전 1스레드의 11.729초는 기본 제한 시간 12초까지 0.271초밖에 남기지 않았다. 더 느려지면 대사를 건너뛸 수 있으므로 CPU에 여유가 있다면 2스레드를 고른다.
+
+같은 작업자의 GPU 33/33 레이어, 2스레드로 다음 두 예제도 한 번씩 관찰했다.
+
+여러 대사의 순서를 정하는 예제에서는 6건을 생성해 5건을 표시했고, 상황이 바뀐 오래된 대사는 표시하지 않았다. 순서는 플레이어, 가까운 NPC, 배경 NPC였다. 미리 만든 인사 1건은 3ms 만에 나왔다. 이는 준비된 대사를 표시하는 시간이며 자유 입력에 대한 답을 생성하는 시간이 아니다. 새로 생성한 나머지 4건은 대기 시간을 포함해 122~414ms였다.
+
+사회적 반응을 다루는 예제에서는 3건을 요청해 모두 140~192ms에 표시했다. 저장을 불러온 뒤 약속을 한 번 떠올렸고 두 사람이 함께 야시장에 갔다.
+
+인사나 NPC끼리의 다음 말처럼 맥락을 이미 아는 대사는 [미리 생성](conversation.md#여러-대사의-순서와-미리-생성)해 기다림을 줄일 수 있다. 표시할 때까지 그 맥락이 유효해야 하며, 플레이어가 자유롭게 입력할 말에 대한 답은 미리 만들 수 없다.
+
+별도로 Unity에서 1920×1080, MSAA 4배, 목표 60fps로 실제 Direct3D 11 렌더링을 하며 대사만 CPU로 생성했다. 렌더링은 RTX 3070 Ti가 맡았고 결과는 모니터가 아닌 렌더 텍스처에 그렸다. 이 두 실행에는 CPU 마스크를 적용하지 않았다.
+
+| CPU 추론 | 대사 요청 간격 | 생성 | 응답 중앙값 | 응답 최장 | 평균 fps | 프레임 p99 | 최장 프레임 | 20ms 초과 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1스레드 | 12초 | 8/8 | 5.051초 | 6.635초 | 59.99 | 16.79ms | 17.47ms | 0/5,760 |
+| 2스레드 | 7초 | 8/8 | 2.626초 | 3.534초 | 59.99 | 16.75ms | 17.14ms | 0/3,360 |
+
+응답 중앙값은 8건 중 가운데 두 값의 평균이다. 설정마다 한 번, 대사 8건뿐이며 장면과 마스크 조건이 달라 위 표와 속도를 직접 비교할 수 없다. 이 절의 모든 수치는 고성능 PC에서 얻었다. 실제 저사양 PC에서는 시험하지 않았으므로 그 성능을 보장하지 않는다.
+
+내용 검사는 핵심어와 일부 모순만 확인하며 자연스러움을 평가하지 않는다. 렌더링 실행에서는 빵을 구운 NPC가 “오늘은 호두빵을 구웠어요. 맛있게 구워졌나요?”라고 되묻는 어색한 대사도 나왔다. 다른 PC나 설정에서 같은 문장이 나온다는 뜻도 아니며, 이번 CPU와 GPU 실행 사이에도 일부 문장이 달랐다.
+
+저장소 루트의 일반 PowerShell 7 창에서 .NET 11 SDK로 같은 예제를 실행한다. 작업자에는 .NET 10 런타임(x64)도 필요하다.
+
+```powershell
+./tools/Install-LocalModel.ps1 -Conversation -CpuOnly
+dotnet build src/Npc.LocalLlm -c Release
+dotnet build tools/PacedWorker -c Release
+$worker = (Resolve-Path ./tools/PacedWorker/bin/Release/net10.0/win-x64/Npc.PacedWorker.exe).Path
+foreach ($t in 1,2) {
+    dotnet run --project samples/Conversation -c Release -- --verify --paced $worker --gpu-layers 0 --threads $t
+}
+```
+
+이 명령은 응답 시간, 시작 시간, 검사 결과를 출력하지만 CPU 마스크를 적용하지 않고 메모리와 Vulkan 로드 여부도 기록하지 않는다. 위 측정에서는 배포하지 않는 임시 수집기가 모델 준비가 끝나기 전에 마스크를 적용하고 이 값들을 읽었다. 그래서 명령만 실행한 결과는 표와 다를 수 있다.
+
 ## CPU에서 직접 만든 한국어 대사
 
 Ryzen 9 5900X에서 GPU 레이어를 0으로 설정하고 llama.cpp b13368 CPU 서버의 추론·배치 스레드를 각각 1개 또는 2개로 제한했다. 서버 프로세스에 논리 CPU 마스크 1 또는 5를 적용했다. 게임 프로세스는 제한하지 않았다. 실물 저사양 PC에서의 성능 보증은 아니다.
@@ -106,10 +159,10 @@ foreach ($fw in 'net10.0','net11.0') {
     bash verification/verify-port.sh $fw
 }
 ./tools/Install-LocalModel.ps1 -Conversation
-./tools/Demo-Conversation.ps1 -Threads 2 -Verify
-./tools/Demo-Conversation.ps1 -Threads 1 -Verify
+./tools/Demo-Conversation.ps1 -Threads 2 -Verify -GpuLayers 0
+./tools/Demo-Conversation.ps1 -Threads 1 -Verify -GpuLayers 0
 ./verification/verify-unity.ps1 -Unity $unityExe
-./tools/Start-LocalModel.ps1 -Conversation -Threads 2 -Port 0 -Run {
+./tools/Start-LocalModel.ps1 -Conversation -Threads 2 -GpuLayers 0 -Port 0 -Run {
     param($apiPort)
     foreach ($fw in 'net10.0','net11.0') {
         ./verification/verify-dialogue.ps1 -Conversation -Port $apiPort -Framework $fw
@@ -125,7 +178,7 @@ foreach ($fw in 'net10.0','net11.0') {
 dotnet build verification/Soak -c Release -f net11.0 -p:WithDialogue=true -warnaserror
 dotnet run --project verification/Soak -c Release -f net11.0 -- 128 98304
 foreach ($t in 1,2) {
-    ./tools/Start-LocalModel.ps1 -Conversation -Threads $t -Port 0 -Run {
+    ./tools/Start-LocalModel.ps1 -Conversation -Threads $t -GpuLayers 0 -Port 0 -Run {
         param($apiPort,$worker)
         $worker.ProcessorAffinity = [IntPtr]$(if ($t -eq 1) { 1 } else { 5 })
         dotnet verification/Soak/bin/Release/dialogue/net11.0/Soak.dll 128 98304 $apiPort --conversation

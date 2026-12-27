@@ -31,7 +31,7 @@ if [[ "$flavor" == portable ]]; then
     dest="$work/tests"
     mkdir -p "$dest/lib"
     cp "$lib/Npc.Autonomy.dll" "$dest/lib/"
-    cp global.json tests/Npc.Decision.Tests/{Agent,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,Recollection,SpeechContext,SpeechTurn,State}Tests.cs "$dest/"
+    cp global.json tests/Npc.Decision.Tests/{Agent,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,ReactionScene,Recollection,SharedAgenda,SpeechContext,SpeechScheduler,SpeechTurn,State,WakeSchedule}Tests.cs "$dest/"
     cp tests/Npc.Decision.Tests/agent-v1.json "$dest/"
     cp samples/Inn/SharedShift.cs "$dest/"
     sed -e "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" \

@@ -2,6 +2,56 @@ using Npc.Decision;
 
 namespace Npc.Autonomy;
 
+public enum SpeechForm { Mention, Question, Request }
+
+/// <summary>게임이 정한 핵심어와 문장 형식. 문장의 실제 뜻은 표시 전 approve에서 추가 확인한다.</summary>
+public sealed record SpeechFocus
+{
+    public string Topic { get; }
+    public SpeechForm Form { get; }
+    public bool FirstPerson { get; }
+
+    public SpeechFocus(string topic, SpeechForm form = SpeechForm.Mention, bool firstPerson = false)
+    {
+        DialoguePrompt.Validate(topic, 16);
+        if (!Enum.IsDefined(form)) throw new ArgumentOutOfRangeException(nameof(form));
+        if (topic.Any(c => c is not (>= '가' and <= '힣' or >= '0' and <= '9' or ' ')))
+            throw new ArgumentException("Expected a Korean topic.", nameof(topic));
+        Topic = topic;
+        Form = form;
+        FirstPerson = firstPerson;
+    }
+
+    internal bool Matches(string text, string? listener)
+    {
+        if (!text.Contains(Topic, StringComparison.Ordinal)) return false;
+        if (FirstPerson)
+        {
+            if (text.Length < 4 || text[..3] is not ("제가 " or "저는 " or "내가 " or "나는 ")) return false;
+            // 작은 모델이 상대의 이름으로 자신을 소개하는 경우를 제외한다.
+            if (listener != null && text.AsSpan(3).StartsWith(listener.AsSpan(), StringComparison.Ordinal))
+            {
+                var after = text[(3 + listener.Length)..].TrimStart();
+                if (after.StartsWith("입니다", StringComparison.Ordinal) || after.StartsWith("인데", StringComparison.Ordinal) ||
+                    after.StartsWith("예요", StringComparison.Ordinal) || after.StartsWith("이에요", StringComparison.Ordinal))
+                    return false;
+            }
+        }
+        return Form switch
+        {
+            SpeechForm.Question => text.EndsWith("?", StringComparison.Ordinal),
+            SpeechForm.Request => IsRequest(text[..^1]),
+            _ => true
+        };
+    }
+
+    private static bool IsRequest(string line) =>
+        line.EndsWith("주세요", StringComparison.Ordinal) || line.EndsWith("주시겠어요", StringComparison.Ordinal) ||
+        line.EndsWith("주실래요", StringComparison.Ordinal) || line.EndsWith("주실 수 있을까요", StringComparison.Ordinal) ||
+        line.EndsWith("부탁드려요", StringComparison.Ordinal) || line.EndsWith("줄래", StringComparison.Ordinal) ||
+        line.EndsWith("줘", StringComparison.Ordinal) || line.EndsWith("부탁해", StringComparison.Ordinal);
+}
+
 /// <summary>게임 스레드에서 허용한 문맥만 담는다. 모델에는 NPC 객체나 실행 토큰을 넘기지 않는다.</summary>
 public sealed class DialoguePrompt
 {
@@ -13,11 +63,15 @@ public sealed class DialoguePrompt
     public bool IsAutomatic { get; private init; }
     /// <summary>처리한 요청이 있을 때만 수락 여부를 모델에 알린다. 실행 권한은 주지 않는다.</summary>
     public bool? RequestAccepted { get; private init; }
+    public SpeechFocus? Focus { get; private init; }
+    private string? ListenerName { get; init; }
 
     internal static DialoguePrompt Speech(SpeechScene scene, SpeechMessage[] messages, bool automatic) =>
         new(scene.Situation, scene.Speaker.Voice)
         {
             Messages = Array.AsReadOnly(messages),
+            Focus = scene.Focus,
+            ListenerName = scene.ListenerName == scene.Speaker.Name ? null : scene.ListenerName,
             IsAutomatic = automatic,
             RequestAccepted = scene.RequestOutcome == CommandResult.None ? null : scene.RequestOutcome == CommandResult.Accepted
         };
@@ -41,9 +95,9 @@ public sealed class DialoguePrompt
     internal static void Validate(string value, int limit)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
-        if (value.Length > limit || value != value.Trim() || value.Any(BreaksLine) ||
-            value.Contains("<|") || value.Contains("|>"))
-            throw new ArgumentException("Expected short, single-line dialogue text.");
+        bool valid = value.Length <= limit && value == value.Trim() && !value.Contains("<|") && !value.Contains("|>");
+        for (int i = 0; valid && i < value.Length; i++) valid = !BreaksLine(value[i]);
+        if (!valid) throw new ArgumentException("Expected short, single-line dialogue text.");
     }
 
     // U+2028, U+2029는 제어 문자가 아니지만 줄을 나눈다.
@@ -52,6 +106,7 @@ public sealed class DialoguePrompt
     public bool Accepts(string? line) =>
         !string.IsNullOrWhiteSpace(line) && line!.Length <= 96 && line == line.Trim()
         && !line.Any(BreaksLine) && !line.Contains('<') && !line.Contains('>')
+        && (Focus == null || Focus.Matches(line, ListenerName))
         && (Choices.Count == 0 || Choices.Contains(line, StringComparer.Ordinal));
 }
 

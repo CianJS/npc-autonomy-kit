@@ -3,7 +3,9 @@ param(
     [ValidateRange(1,64)][int]$Threads = 2,
     [switch]$Offline,
     [switch]$Free,
-    [string]$Directory = "$env:LOCALAPPDATA/CianJS/NpcAutonomy/qwen3-0.6b-b13368"
+    [string]$Directory = "$env:LOCALAPPDATA/CianJS/NpcAutonomy/qwen3-0.6b-b13368",
+    [string]$GpuLayers = 'auto',
+    [switch]$PreferGame
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot -Parent
@@ -29,7 +31,7 @@ try {
         dotnet $sample --offline @flags
         if ($LASTEXITCODE) { throw 'Offline sample failed' }
     } else {
-        & "$PSScriptRoot/Start-LocalModel.ps1" -Directory $Directory -Port 0 -Threads $Threads -Run {
+        & "$PSScriptRoot/Start-LocalModel.ps1" -Directory $Directory -Port 0 -Threads $Threads -GpuLayers $GpuLayers -PreferGame:$PreferGame -Run {
             param($apiPort)
             dotnet $sample $apiPort @flags
             if ($LASTEXITCODE) { throw 'Local sample failed' }

@@ -14,6 +14,8 @@ dotnet test -c Release --no-build
 dotnet pack src/Npc.Autonomy -c Release --no-build
 dotnet pack src/Npc.LocalLlm -c Release --no-build
 dotnet run --project samples/Inn -c Release -- --verify
+dotnet run --project samples/Conversation -c Release -- --social --offline --change --verify
+dotnet run --project verification/Soak -c Release -f net10.0 -- --social
 dotnet run --project samples/Ports/Rhythm -c Release
 bash verification/verify-genres.sh portable net10.0
 dotnet run --project samples/Rpg -c Release --no-build -- --story
@@ -51,6 +53,7 @@ dotnet build -c Release --no-restore -warnaserror -p:ContinuousIntegrationBuild=
 | 프로젝트 | 공개 형식 | 책임 |
 | --- | --- | --- |
 | [Npc.Autonomy](../src/Npc.Autonomy) | `NpcAgent`, `Goal`, `Opportunity`, `WorkBoard`, `AgentSnapshot`, `DialogueService` | 행동 후보 평가, 성향과 경험 반영, 예약, 실행, 장기 기억, 대화, 저장·복원 |
+| [Npc.Autonomy의 공동 활동](social.md) | `SharedAgenda`, `ReactionScene`, `WakeSchedule` | 동행 동의와 재확인, 목격자별 반응과 발언 순서, 화면 밖 일정 처리 |
 | [Npc.LocalLlm](../src/Npc.LocalLlm) | `LlamaCppModel` | 로컬 모델에 대화 기록과 공개 사실을 전달해 문장을 생성하거나, 검수한 표현 중 하나를 선택 |
 | [Npc.Decision](../src/Npc.Decision) | `Decider` | 명령 수락·거부·불가 구분, 대안 선택, 후보별 점수와 사유 반환 |
 | [Npc.Memory](../src/Npc.Memory) | `MemoryJournal` | 사건 기록, 관련 기억 회상, 중요도와 시간에 따른 보존, 만료와 해결 |
@@ -118,4 +121,4 @@ if (loaded.TryComplete(token)) Console.WriteLine("동행 완료");
 - [0.5.0 검증 기록](verification-0.5.md)과 [0.4.0 검증 기록](verification.md)
 - 0.1.0 배포 당시의 [설계서](v0.1/NPC-자율행동-보일러플레이트-설계서.md)와 [검증 보고서](v0.1/NPC-자율행동-검증보고서.md)
 
-목표와 행동의 의미는 게임이 정한다. 키트는 주어진 후보 안에서 판단한다. 장기 목표 생성, 여러 단계의 자동 계획, 영구 성격 변화와 무제한 다회차 채팅은 제공하지 않는다. 이전 [명령 분류 실험](verification.md#로컬-언어-모델-실험)은 게임과 분리돼 있다.
+목표와 행동의 의미는 게임이 정한다. 키트는 주어진 후보 안에서 판단한다. [욕구를 설정한 NPC](ports.md#욕구에서-스스로-목표-세우기)는 그 욕구 중 하나를 목표로 세우고 유지한다. 행동의 조건과 예상 결과를 적은 목표에는 [여러 단계의 경로](ports.md#여러-단계를-스스로-이어-가기)를 찾는다. 게임에 없는 목표나 행동 생성, 영구 성격 변화와 무제한 다회차 채팅은 제공하지 않는다. 이전 [명령 분류 실험](verification.md#로컬-언어-모델-실험)은 게임과 분리돼 있다.

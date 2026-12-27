@@ -93,7 +93,7 @@ foreach ($n in 1,2) {
     foreach ($f in 'portable','modular') {
         ./verification/measure-dialogue.ps1 -Threads $n -Mode chain -Flavor $f
     }
-    ./tools/Start-LocalModel.ps1 -Port 0 -Threads $n -Run {
+    ./tools/Start-LocalModel.ps1 -Port 0 -Threads $n -GpuLayers 0 -Run {
         param($apiPort)
         $fw = if ($n -eq 1) { 'net10.0' } else { 'net11.0' }
         ./verification/verify-dialogue.ps1 -Port $apiPort -Framework $fw

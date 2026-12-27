@@ -5,6 +5,12 @@ using Npc.Decision;
 using Npc.Execution;
 using Npc.Memory;
 
+if (args is ["--social"])
+{
+    SocialLoad.Run();
+    return;
+}
+
 int actors = args.Length > 0 ? int.Parse(args[0]) : 128;
 int ticks = args.Length > 1 ? int.Parse(args[1]) : 8192;
 if (actors < 2 || ticks < 256) throw new ArgumentException("Use at least 2 actors and 256 ticks");

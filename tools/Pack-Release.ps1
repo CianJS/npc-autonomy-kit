@@ -20,8 +20,12 @@ $entries = [ordered]@{
     'README.md' = 'docs/install.md'
     'LICENSE.md' = 'LICENSE.md'
 }
-foreach ($script in 'Install-LocalModel','LocalModel','Start-LocalModel') {
+foreach ($script in 'Install-LocalModel','LocalModel','Start-LocalModel','Start-AdaptiveModel') {
     $entries["tools/$script.ps1"] = "tools/$script.ps1"
+}
+# Source only. Users build this optional worker themselves.
+foreach ($file in 'PacedWorker.csproj','Program.cs','Native.cs','PacedModel.cs') {
+    $entries["tools/PacedWorker/$file"] = "tools/PacedWorker/$file"
 }
 foreach ($module in 'Autonomy','Decision','Emotion','Execution','Memory','Relationship','Persistence') {
     $project = if ($module -eq 'Persistence') { 'Persistence' } else { 'Autonomy' }

@@ -6,10 +6,50 @@ using Npc.LocalLlm;
 using Npc.Memory;
 
 var port = args.Length > 0 && int.TryParse(args[0], out int p) ? p : 18083;
-using var model = new LlamaCppModel(port);
 bool offline = args.Contains("--offline");
-var service = new DialogueService(offline ? null : model);
 var verify = args.Contains("--verify");
+bool schedule = args.Contains("--schedule");
+string? workerPath;
+int gpuLayers, threads;
+try
+{
+    workerPath = Value("--paced");
+    gpuLayers = Number("--gpu-layers", 33, 0, 33);
+    threads = Number("--threads", 2, 1, 64);
+    if (workerPath == null && (args.Contains("--gpu-layers") || args.Contains("--threads")))
+        throw new ArgumentException("--gpu-layers와 --threads는 --paced와 함께 지정하세요.");
+    if (workerPath != null && (offline || args.Contains("--single-sentence") || int.TryParse(args[0], out _)))
+        throw new ArgumentException("--paced는 포트 번호, --offline, --single-sentence와 함께 쓸 수 없습니다.");
+    if (schedule && (offline || new[] { "--social", "--change", "--pair", "--compare" }.Any(f => args.Contains(f))))
+        throw new ArgumentException("--schedule은 --offline이나 다른 장면과 함께 쓸 수 없습니다.");
+}
+catch (ArgumentException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    Environment.ExitCode = 2;
+    return;
+}
+
+if (workerPath != null) Console.WriteLine("모델 작업자를 시작합니다.");
+var startup = Stopwatch.StartNew();
+using var paced = workerPath == null ? null : await PacedLlamaCppModel.StartAsync(workerPath, gpuLayers, threads);
+if (verify && paced != null)
+    Console.WriteLine($"PACED_START ms={startup.ElapsedMilliseconds} gpu_layers={gpuLayers} threads={threads}");
+// 검사가 실패해도 끝날 때 한 번 출력한다.
+using var totals = verify && paced != null ? new PacedTotals(paced) : null;
+using var http = paced == null ? new LlamaCppModel(port, args.Contains("--single-sentence")) : null;
+IDialogueModel model = paced ?? (IDialogueModel)http!;
+if (schedule)
+{
+    await ScheduledScene.Run(model, verify);
+    return;
+}
+var service = new DialogueService(offline ? null : model);
+if (args.Contains("--social"))
+{
+    await SocialScene.Run(service, offline, verify, args.Contains("--change"));
+    return;
+}
 var lines = new List<(string Stage, string Text)>();
 var timings = new List<long>();
 
@@ -23,8 +63,9 @@ async Task<bool> Speak(string stage, NpcAgent actor, Conversation conversation, 
     bool shown = actor.TryPresentSpeech(turn, conversation, scene, out var result);
     if (verify)
     {
-        timings.Add(timer.ElapsedMilliseconds);
-        Console.WriteLine($"SPEECH stage={stage} source={turn.Source} shown={shown} ms={timer.ElapsedMilliseconds}");
+        long elapsed = timer.ElapsedMilliseconds;
+        timings.Add(elapsed);
+        Console.WriteLine($"SPEECH stage={stage} source={turn.Source} shown={shown} ms={elapsed}");
     }
     if (!shown)
     {
@@ -188,4 +229,28 @@ while (true)
     try { talk.Hear(game.Scene.Listener, input); }
     catch (ArgumentException) { Console.WriteLine("특수 구분자 없이 192자 이내의 한 줄로 입력하세요."); continue; }
     await Speak(game.Genre, speaker, talk, game.Scene, game.Describe);
+}
+
+string? Value(string name)
+{
+    int index = Array.IndexOf(args, name);
+    if (index < 0) return null;
+    if (Array.LastIndexOf(args, name) != index || index + 1 == args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal))
+        throw new ArgumentException($"{name}은(는) 값과 함께 한 번만 지정하세요.");
+    return args[index + 1];
+}
+
+int Number(string name, int fallback, int min, int max)
+{
+    var text = Value(name);
+    if (text == null) return fallback;
+    return int.TryParse(text, out int number) && number >= min && number <= max ? number
+        : throw new ArgumentException($"{name}에는 {min}부터 {max}까지의 정수를 지정하세요.");
+}
+
+// 작업자가 보고한 합계다. 이 콘솔 예제는 렌더링하지 않으므로 ReportFrame을 부르지 않는다.
+internal sealed class PacedTotals(PacedLlamaCppModel model) : IDisposable
+{
+    public void Dispose() => Console.WriteLine($"PACED_STATS requests={model.CompletedRequests} tokens={model.TotalTokens} " +
+        $"steps={model.TotalSteps} waits={model.TotalWaits} wait_ms={model.TotalWaitMilliseconds:0.0} frame_reports=0");
 }

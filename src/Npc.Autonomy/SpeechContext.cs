@@ -11,7 +11,14 @@ public sealed record SpeechProfile(string Name, string Personality, string Voice
 /// MemoryId는 언급 처리 등 게임 내부용 순번이므로 모델 입력에 넣지 않는다.
 /// </summary>
 public sealed record SpeechContext(SpeechProfile Profile, int Trust, string? Emotion, int Intensity,
-    string? Memory, long? MemoryId);
+    string? Memory, long? MemoryId)
+{
+    /// <summary>이번 말의 동기로 고른 단서와 게임이 붙인 문장. SpeechScene.Motive가 없으면 비어 있다.</summary>
+    public SpeechCue? Cue { get; init; }
+    public string? Motive { get; init; }
+    // 목표가 동기일 때 몇 번째로 세운 목표인지. 같은 틱에 같은 목표가 다시 생겨도 구별한다.
+    internal long GoalRun { get; init; }
+}
 
 public sealed partial class NpcAgent
 {
@@ -42,13 +49,13 @@ public sealed partial class NpcAgent
         string? memory = null;
         if (describe != null)
         {
-            var keys = Keywords(topic);
+            var words = new TopicWords(topic);
             int bestMatch = -1;
             foreach (var e in SpeakableMemories(listener))
             {
                 var text = describe(e)?.Trim();
                 if (text is null || text.Length == 0) continue;
-                int match = Matches(keys, text);
+                int match = words.CountIn(text);
                 if (best == null || match > bestMatch || match == bestMatch && Precedes(e, best))
                     (best, bestMatch, memory) = (e, match, text);
             }
@@ -64,53 +71,91 @@ public sealed partial class NpcAgent
     // 일지와 장기 기억을 합친다. 같은 사건은 한 번만, 해결된 원인은 일지 근거나 장기 기억의 해결 표시로 제외한다.
     private IEnumerable<Experience> SpeakableMemories(string listener)
     {
-        var closed = new HashSet<long>();
+        var history = Journal.History;
+        HashSet<long>? closed = null;
         foreach (var kept in Recollections.Values)
-            if (kept.ResolvedBy != null) closed.Add(kept.Latest.Id);
-        foreach (var row in Journal.History)
+            if (kept.ResolvedBy != null) (closed ??= new()).Add(kept.Latest.Id);
+        for (int i = 0; i < history.Count; i++)
         {
-            if (row.ResolvedBy != null) closed.Add(row.Event.Id);
-            if (row.Resolves is long prior) closed.Add(prior);
+            var row = history[i];
+            if (row.ResolvedBy != null) (closed ??= new()).Add(row.Event.Id);
+            if (row.Resolves is long prior) (closed ??= new()).Add(prior);
         }
-        var seen = new HashSet<long>();
-        foreach (var row in Journal.History)
-            if (Speakable(row.Event, listener, closed) && seen.Add(row.Event.Id)) yield return row.Event;
+        for (int i = 0; i < history.Count; i++)
+            if (Speakable(history[i].Event, listener, closed)) yield return history[i].Event;
         foreach (var kept in Recollections.Values)
-            if (Speakable(kept.Latest, listener, closed) && seen.Add(kept.Latest.Id)) yield return kept.Latest;
+            if (Speakable(kept.Latest, listener, closed) && !Records(history, kept.Latest.Id)) yield return kept.Latest;
     }
 
-    private bool Speakable(Experience e, string listener, HashSet<long> closed) =>
+    private bool Speakable(Experience e, string listener, HashSet<long>? closed) =>
         e.SubjectId == listener && e.Perception == PerceptionType.Direct && (e.ObserverId ?? Id) == Id &&
-        !IsFeedback(e) && !e.Expired(Tick) && !closed.Contains(e.Id);
+        !IsFeedback(e) && !e.Expired(Tick) && closed?.Contains(e.Id) != true;
+
+    // 일지는 항상 순번순이다.
+    private static bool Records(IReadOnlyList<Entry> history, long id)
+    {
+        int low = 0, high = history.Count - 1;
+        while (low <= high)
+        {
+            int middle = (low + high) / 2;
+            long found = history[middle].Event.Id;
+            if (found == id) return true;
+            if (found < id) low = middle + 1;
+            else high = middle - 1;
+        }
+        return false;
+    }
 
     // 조사가 붙어도 겹치도록 단어 안의 두 글자 묶음을 비교한다. 긴 입력은 앞부분만 본다.
-    private static HashSet<string> Keywords(string? topic)
+    // 대화 때마다 모든 기억과 비교하므로 글자 묶음을 문자열로 만들지 않는다.
+    private sealed class TopicWords
     {
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        if (topic is null || string.IsNullOrWhiteSpace(topic)) return keys;
-        var text = topic.Length > TopicScanLimit ? topic.Substring(0, TopicScanLimit) : topic;
-        text = text.ToLowerInvariant();
-        int start = -1;
-        for (int i = 0; i <= text.Length; i++)
+        // 값은 그 묶음을 마지막으로 센 문장의 번호다.
+        private readonly Dictionary<int, int>? _pairs;
+        // 대부분의 글자는 겹치지 않는다. 사전을 찾기 전에 여기서 거른다.
+        private readonly bool[]? _maybe;
+        private int _texts;
+
+        public TopicWords(string? topic)
         {
-            bool inWord = i < text.Length && char.IsLetterOrDigit(text[i]);
-            if (inWord && start < 0) start = i;
-            else if (!inWord && start >= 0)
+            if (topic is null) return;
+            int length = Math.Min(topic.Length, TopicScanLimit);
+            char a = '\0';
+            for (int i = 0; i < length; i++)
             {
-                for (int j = start; j + 1 < i; j++) keys.Add(text.Substring(j, 2));
-                start = -1;
+                char b = Lower(topic[i]);
+                if (char.IsLetterOrDigit(a) && char.IsLetterOrDigit(b))
+                {
+                    (_pairs ??= new())[a << 16 | b] = 0;
+                    (_maybe ??= new bool[256])[Slot(a, b)] = true;
+                }
+                a = b;
             }
         }
-        return keys;
-    }
 
-    private static int Matches(HashSet<string> keys, string text)
-    {
-        if (keys.Count == 0) return 0;
-        var lower = text.ToLowerInvariant();
-        int count = 0;
-        foreach (var key in keys)
-            if (lower.Contains(key, StringComparison.Ordinal)) count++;
-        return count;
+        /// <summary>이 문장에 들어 있는 서로 다른 묶음의 수.</summary>
+        public int CountIn(string text)
+        {
+            if (_pairs == null) return 0;
+            int count = 0;
+            _texts++;
+            char a = '\0';
+            foreach (char c in text)
+            {
+                char b = Lower(c);
+                int pair = a << 16 | b;
+                bool maybe = _maybe![Slot(a, b)];
+                a = b;
+                if (!maybe || !_pairs.TryGetValue(pair, out int counted) || counted == _texts) continue;
+                _pairs[pair] = _texts;
+                count++;
+            }
+            return count;
+        }
+
+        private static int Slot(char a, char b) => (a * 31 ^ b) & 255;
+
+        // 한글에는 대소문자가 없다. 느린 일반 변환을 거치지 않는다.
+        private static char Lower(char c) => c is >= '가' and <= '힣' or ' ' ? c : char.ToLowerInvariant(c);
     }
 }

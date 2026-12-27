@@ -16,13 +16,15 @@ pwsh -File ./tools/Demo-Dialogue.ps1 -Threads 2
 
 설치를 마쳤으면 마지막 줄만 실행한다. `-Threads 1`로 추론 스레드를 줄일 수 있다. 데모는 사용 가능한 포트에 서버 한 개를 띄우고 종료 시 그 프로세스만 닫는다. `-Free`는 자유 생성 결과를 확인하는 실험이다. 소형 모델은 한국어 화자를 바꾸거나 입력을 반복할 수 있다.
 
-[설치 스크립트](../tools/Install-LocalModel.ps1)는 [llama.cpp b13368 Windows CPU 배포본](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)과 [Qwen3 0.6B Q8_0](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/blob/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf)을 받아 SHA-256을 확인한다. 모델 파일 크기는 639,446,688바이트다. 기본 위치는 `%LOCALAPPDATA%\CianJS\NpcAutonomy\qwen3-0.6b-b13368`이다. 설치와 실행에 다른 위치를 쓰려면 두 스크립트에서 같은 `-Directory`를 지정한다. 상대 경로의 기준은 호출한 작업 폴더다. 런타임과 모델은 NuGet·Unity 패키지에서 분리해 설치한다.
+[설치 스크립트](../tools/Install-LocalModel.ps1)는 [llama.cpp b13368 Windows CPU·Vulkan 배포본](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)과 [Qwen3 0.6B Q8_0](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/blob/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf)을 받아 SHA-256을 확인한다. 모델 파일 크기는 639,446,688바이트다. 기본 위치는 `%LOCALAPPDATA%\CianJS\NpcAutonomy\qwen3-0.6b-b13368`이다. 설치와 실행에 다른 위치를 쓰려면 두 스크립트에서 같은 `-Directory`를 지정한다. 상대 경로의 기준은 호출한 작업 폴더다. 런타임과 모델은 NuGet·Unity 패키지에서 분리해 설치한다.
+
+`Demo-Dialogue.ps1`과 `Start-LocalModel.ps1`은 [GPU 우선 자동 실행](gpu.md)을 사용한다. CPU만 쓰려면 `-GpuLayers 0`을 붙인다. 검증용 `measure-dialogue.ps1`은 기존 CPU 측정과 비교하기 위해 기본값이 0이다. GPU로 측정할 때는 `-GpuLayers all` 등을 지정한다.
 
 ## 여관에서 직접 답하기
 
 모델 없이 `dotnet build src/Npc.Autonomy -c Release` 후 `dotnet run --project samples/Inn -c Release -- --play`를 실행한다. 첫 일감을 고른 뒤 직원의 부탁에 답한다. 두 번 거절하면 직원이 서빙 대신 계산을 맡아 달라고 한다. 한 번 거절하고 두 번째에 받아들일 수도 있다. 향주머니를 받은 직원은 며칠 뒤 향을 알아챈 주인에게만 그 일을 꺼낸다. 이 예제의 대응과 대본은 게임 코드에 있다.
 
-모델 설치 후 같은 장면을 CPU에서 실행하려면 다음과 같이 한다. 게임은 대화 서비스의 기본 제한인 700ms를 사용한다. `--verify`는 실제 연결·캐시를 확인할 때만 5초를 허용한다.
+모델 설치 후 같은 장면을 실행하려면 다음과 같이 한다. 게임은 대화 서비스의 기본 제한인 700ms를 사용한다. `--verify`는 실제 연결·캐시를 확인할 때만 5초를 허용한다.
 
 ```powershell
 dotnet build src/Npc.Autonomy -c Release

@@ -4,6 +4,8 @@
 
 [1.0.0 다운로드](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) · [English quick start](README.en.md) · [게임에 연결하기](docs/ports.md) · [생성 대화](docs/conversation.md) · [이슈 등록](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose) · [기여하기](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
+> **공개판과 검토용 코드는 다릅니다.** 내려받아 쓸 수 있는 공개판은 [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)입니다. 이 브랜치의 소스는 검토용이며 배포 승인을 받지 않았습니다. 패키지 버전 1.0.0은 검사를 위해 그대로 둔 것이므로 공개판 파일에 덮어쓰지 마세요. 시험할 때는 별도 NuGet 피드와 캐시를 쓰고 DLL의 SHA-256으로 구분하세요. 새 기능을 쓴 저장은 스키마 3이라 공개판에서 열리지 않습니다. 기존 저장을 백업하고 별도 슬롯을 쓰세요. [검증 범위와 남은 실패](docs/integration-1.0.md)
+
 여관 주인이 쟁반을 들고 나오면 직원 누리가 손님을 맞습니다. 주인이 먼저 손님을 맞으면 누리는 빈 그릇을 치웁니다. 혼자 몇 번 더 상을 나른 누리가 도와 달라고 했을 때 계속 거절하면, 이번엔 **“그럼 계산대에서 장부 보면서 셈만 받아 주실래요?”** 하고 제안합니다.
 
 게임은 할 수 있는 일과 성공 조건을 정합니다. 키트는 그 안에서 기억, 감정, 신뢰와 경험을 반영해 다음 행동을 고릅니다. **기본 동작에는 게임 엔진, GPU, 언어 모델, 네트워크가 필요 없습니다.** 대사를 직접 생성하려면 선택형 로컬 모델을 연결합니다.
@@ -29,6 +31,17 @@ dotnet run --project samples/Inn -c Release -- --verify
 
 `INN_PASS first=greet`와 `INN_PASS first=tidy`가 모두 나오면 두 가지 첫 행동을 확인한 것입니다. [여관 코드](samples/Inn/InnScenes.cs)에서 업무 후보를 바꿔 볼 수 있습니다.
 
+## 같은 연주를 들은 손님들은 어떻게 반응할까요?
+
+연우는 박수를 치고, 내일 일찍 떠날 소담은 눈을 비비며 연주자를 돌아봅니다. 직원은 서빙을 계속하고, 자리에 없던 사람은 반응하지 않습니다. 이어서 야시장에 함께 가기로 한 약속을 저장하고 불러옵니다. 다른 일을 하려는 플레이어에게 동료가 한 번만 의사를 다시 묻고, 마지막 선택은 플레이어가 합니다.
+
+[이 장면과 새 API](docs/social.md)는 **1.0 소스 빌드**에서 사용할 수 있습니다. 기존 `v1.0.0` 다운로드 파일에는 포함되지 않습니다. 모델 없이 실행하려면 다음 명령을 사용하세요. `--change`를 빼면 약속을 지킵니다.
+
+```sh
+dotnet build src/Npc.LocalLlm -c Release
+dotnet run --project samples/Conversation -c Release -- --social --offline --change --verify
+```
+
 ## NPC가 직접 만든 대화
 
 다음은 [여관 대화 검사](samples/Conversation/Program.cs)에서 기록한 한국어 대화입니다. 게임은 누리의 성격과 말투, 지난 장날 받은 선물, 현재 상황을 알려 줬습니다. 답변 후보는 제공하지 않았습니다.
@@ -52,13 +65,31 @@ Windows x64와 PowerShell 7에서 저장소 루트의 첫 명령을 한 번 실�
 
 위 질문을 직접 입력해 보세요. 빈 줄을 보내면 끝납니다. 생성 문장은 실행에 따라 달라질 수 있습니다.
 
+**이 소스 빌드는 대화 생성에 GPU를 우선 사용합니다.** 이전에 CPU용으로 설치했다면 위 설치 명령을 한 번 더 실행하세요. 검증된 기존 모델을 재사용합니다. 실행 시 `backend=Vulkan gpu_layers=33/33`처럼 실제로 GPU에 올린 레이어 수가 표시됩니다. 자동 모드에서는 GPU를 쓸 수 없으면 CPU로 시작합니다.
+
 | 확인할 장면 | 실행할 명령 |
 | --- | --- |
 | 두 NPC가 주문을 나누고 일을 마치는 대화 | `./tools/Demo-Conversation.ps1 -Threads 2 -Pair` |
+| 연주를 들은 두 손님의 반응과 동료의 약속 확인 | `./tools/Demo-Conversation.ps1 -Threads 2 -Social` |
+| GPU 메모리를 적게 쓰도록 8개 레이어만 올려 보기 | `./tools/Demo-Conversation.ps1 -Social -GpuLayers 8 -Verify` |
 | 기억·감정·상황·성격을 하나씩 바꿨을 때의 대답 | `./tools/Demo-Conversation.ps1 -Threads 2 -Compare` |
 | 위의 저장·복원 장면을 포함한 8개 장르 대화 검사 | `./tools/Demo-Conversation.ps1 -Threads 2 -Verify` |
 
-Ryzen 9 5900X에서 GPU를 끄고 추론 스레드를 제한했을 때 대사 23건의 응답 시간 중앙값은 1스레드 **6.17초**, 2스레드 **2.95초**였습니다. 실제 저사양 PC에서는 달라질 수 있습니다. [측정 조건과 한계](docs/verification-speech.md)를 확인하세요.
+RTX 3070 Ti에서 기존 23건의 대화 검사 결과 중앙값은 **134ms**, 가장 오래 걸린 답은 **2.85초**였습니다. 서버를 시작할 때 준비 추론을 한 번 수행하며 이 시간은 응답 시간과 별도입니다. `-GpuLayers all`로 전체 GPU 적재를 요구하거나 `-GpuLayers 0`으로 CPU만 사용할 수 있습니다. [설정과 측정 조건](docs/gpu.md)을 확인하세요.
+
+첫 대화에서 프레임이 끊긴다면 로딩 중에 [`await NpcAgent.WarmUpSpeechAsync();`](docs/conversation.md#첫-대화-준비)를 한 번 호출해 보세요. 게임과 모델이 CPU를 나눠 쓴다면 실행 명령에 `-PreferGame`을 붙여 비교할 수 있습니다. 둘 다 이 소스 빌드의 선택 기능이며, 효과는 [렌더링 병행 측정](docs/rendering.md)에 정리했습니다.
+
+화질과 답변 길이를 유지하면서 60fps를 목표로 한다면 `./tools/Start-AdaptiveModel.ps1`로 서버 두 개를 띄우고 요청마다 부하에 맞는 쪽을 고르게 할 수 있습니다. 이 소스 빌드에서 직접 켜는 기능이며 이미 공개된 1.0.0 다운로드 파일과 NuGet 패키지에는 없습니다. 모델 두 벌의 메모리가 필요하고 CPU와 VRAM을 더 쓰며 답이 늦어질 수 있습니다. 60fps를 보장하지는 않습니다. CPU 사용을 줄이려면 `-ReliefThreads 4`처럼 스레드 수를 제한하세요. 이렇게 직접 지정하면 일부 CPU에서 적용되는 자동 코어 배치는 꺼집니다. [C# 연결 코드와 선택 규칙](docs/gpu.md#부하에-맞춰-서버-고르기)을 확인하세요.
+
+게임의 프레임 시간에 맞춰 대사 생성을 늦추는 작업자도 Windows x64용 소스 빌드에서 선택할 수 있습니다. 기존 HTTP 연결은 그대로 동작합니다. [빌드와 연결 방법](docs/gpu.md#프레임에-맞춰-생성-늦추기)을 확인하세요.
+
+플레이어의 자유로운 말에 NPC가 한 문장으로만 답하게 하려면 `-SingleSentence`를 붙이세요. 이 소스 빌드의 선택 기능이며 기존 `v1.0.0` 다운로드 파일에는 없습니다.
+
+```powershell
+./tools/Demo-Conversation.ps1 -GpuLayers 24 -Threads 1 -SingleSentence -Verify
+```
+
+이유 같은 맥락이 답에서 빠질 수 있으니 중요한 이야기에는 한두 문장으로 답하는 기본값을 사용하세요. [적용 범위와 C# 설정](docs/conversation.md#한-문장으로-답하기)을 확인하세요.
 
 생성 대사는 틀릴 수 있습니다. 모델이 응답하지 않으면 해당 발화를 건너뛰며, 확정된 행동은 계속됩니다. 퀘스트 조건처럼 정확한 표현이 중요하면 [검수한 문장 중에서 선택하는 방식](docs/dialogue.md)을 사용하세요. 두 방식 모두 게임만 보상과 세계 상태를 바꿉니다.
 
@@ -82,7 +113,7 @@ dotnet pack src/Npc.LocalLlm -c Release
 
 [첫 행동을 만드는 C# 코드](src/Npc.Autonomy/README.md) · [업무 전환과 협력, 저장과 복원](docs/ports.md) · [판단 근거와 설계](docs/design.md)
 
-같은 키트를 [카페](samples/Ports/Cafe), [생활](samples/Ports/Life), [리듬](samples/Ports/Rhythm), [스포츠](samples/Ports/Sports), [전략](samples/Ports/Strategy), [RPG](samples/Ports/Rpg), [생존](samples/Ports/Survival)에 연결한 예제가 있습니다. 예를 들어 리듬 게임에서는 연주가 늦었는지에 따라 두 NPC가 다음 마디의 파트를 바꿉니다. 박자와 판정 규칙은 게임에 둡니다. 키트가 장기 목표나 게임에 없는 행동을 만들어 내지는 않습니다.
+같은 키트를 [카페](samples/Ports/Cafe), [생활](samples/Ports/Life), [리듬](samples/Ports/Rhythm), [스포츠](samples/Ports/Sports), [전략](samples/Ports/Strategy), [RPG](samples/Ports/Rpg), [생존](samples/Ports/Survival)에 연결한 예제가 있습니다. 예를 들어 리듬 게임에서는 연주가 늦었는지에 따라 두 NPC가 다음 마디의 파트를 바꿉니다. 박자와 판정 규칙은 게임에 둡니다. 소스 빌드에서는 NPC마다 [욕구](docs/ports.md#욕구에서-스스로-목표-세우기)를 주어 시간과 겪은 일에 따라 스스로 목표를 세우게 할 수 있습니다. 행동의 조건과 예상 결과를 적어 두면 목표까지 [여러 단계](docs/ports.md#여러-단계를-스스로-이어-가기)를 스스로 이어 가고, 실패하거나 상황이 바뀌면 다시 계획합니다. NPC끼리 부탁한 일이 실제로 어떻게 끝났는지 알려 주면 [약속을 지킨 동료를 다시 찾고](docs/ports.md#약속의-결과로-관계-쌓기), 어긴 동료는 그 일을 정말로 해낼 때까지 피하거나 부탁을 거절합니다. 직접 한 일의 결과를 알려 주면 [사건을 잊은 뒤에도](docs/ports.md#직접-겪은-결과에서-배우기) 같은 상황에서 잘됐던 일을 찾고 잘못됐던 일을 피합니다. 새 게임에서는 후보, 아는 사실, 허락, 효과를 담은 [어댑터 하나](docs/ports.md#다섯-기능을-한-번에-연결하기)로 이 기능을 모두 연결할 수 있습니다. 게임에 없는 욕구나 행동을 만들어 내지는 않습니다.
 
 ## 문제를 발견했거나 아이디어가 있다면
 

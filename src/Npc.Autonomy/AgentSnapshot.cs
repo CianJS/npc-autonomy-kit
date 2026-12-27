@@ -11,14 +11,46 @@ public sealed record AgentSnapshot(int Version, string Game, ExecutionState Exec
     MemoryJournal Journal, TrustMap Trust, EmotionState Emotions, IReadOnlyDictionary<string, int>? Preferences = null)
 {
     internal const int Schema = 2;
+    // 이전 버전이 욕구, 이미 나선 사건, 상대별 이력, 배운 것을 조용히 버리지 않도록 그 값이 있는 저장만 번호를 올린다.
+    internal const int AutonomySchema = 3;
     public IReadOnlyDictionary<string, Recollection>? Recollections { get; init; }
     public long? LastSpokeAt { get; init; }
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public IReadOnlyList<Need>? Needs { get; init; }
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public NeedGoal? CurrentGoal { get; init; }
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public IReadOnlyList<long>? HandledEvents { get; init; }
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public IReadOnlyList<Bond>? Bonds { get; init; }
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public IReadOnlyList<Lesson>? Lessons { get; init; }
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public IReadOnlyList<UsedMotive>? UsedMotives { get; init; }
+
+    internal bool HasAutonomy => Needs is { Count: > 0 } || HandledEvents is { Count: > 0 } || Bonds is { Count: > 0 } || Lessons is { Count: > 0 } ||
+        UsedMotives is { Count: > 0 } ||
+        Execution?.Current?.Policy?.Teaches != null || Execution?.Suspended?.Policy?.Teaches != null;
 
     public void Validate(string game, string npcId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(game);
         ArgumentException.ThrowIfNullOrWhiteSpace(npcId);
-        if (Version is not (1 or Schema) || Game != game || Execution == null || Execution.NpcId != npcId ||
+        if (Version is not (1 or Schema or AutonomySchema) ||
+            (Version == AutonomySchema) != HasAutonomy ||
+            Game != game || Execution == null || Execution.NpcId != npcId ||
             (Version == 1 ? Recollections != null || LastSpokeAt != null : Recollections == null || Preferences == null) ||
             LastSpokeAt < 0 || LastSpokeAt > Execution.Tick ||
             Journal == null || Emotions == null || Trust == null ||
@@ -28,6 +60,19 @@ public sealed record AgentSnapshot(int Version, string Game, ExecutionState Exec
             Preferences != null && Preferences.Keys.Any(string.IsNullOrWhiteSpace))
             throw new InvalidDataException("Invalid NPC snapshot, owner, clock or event sequence.");
         Execution.Validate();
+        if (Needs != null) NpcAgent.ValidateNeeds(Needs, Execution.Tick);
+        if (CurrentGoal is { } goal && (goal.FormedAt < 0 || goal.FormedAt > Execution.Tick ||
+            Needs?.Any(n => n.Id == goal.Need && n.Pressing) != true))
+            throw new InvalidDataException("Goal without a pressing need.");
+        if (HandledEvents != null && (HandledEvents.Distinct().Count() != HandledEvents.Count ||
+            HandledEvents.Any(id => !Journal.History.Any(row => row.Event.Id == id && !NpcAgent.IsFeedback(row.Event)))))
+            throw new InvalidDataException("Handled event missing from the journal.");
+        if (Bonds != null) NpcAgent.ValidateBonds(this);
+        if (Lessons != null) NpcAgent.ValidateLessons(Lessons, Execution.Tick);
+        if (UsedMotives != null) NpcAgent.ValidateUsedMotives(this);
+        if (WrongCause(Execution.Current) || WrongCause(Execution.Suspended) ||
+            Execution.Current?.CauseEventId is { } shared && shared == Execution.Suspended?.CauseEventId)
+            throw new InvalidDataException("Attempt without its own open cause.");
 #if NETSTANDARD2_1
         // 단일 생성자는 신규 객체의 기본 인자와 JSON의 누락·null을 함께 받는다.
         if (Journal.MissingHistory || Journal.MissingCapacity || Trust.MissingLinks || Trust.MissingInitial ||
@@ -81,6 +126,12 @@ public sealed record AgentSnapshot(int Version, string Game, ExecutionState Exec
             Emotions.Active.Any(f => f.SourceEventId is long id && Contradicts(id, f.SubjectId)))
             throw new InvalidDataException("Trust or feeling does not match its event.");
     }
+
+    // 진행 중인 개입의 원인은 이미 나선 사건이고, 아직 열려 있으며, 잊기 전에 기한이 끝나야 한다.
+    private bool WrongCause(Activity? job) => job?.CauseEventId is { } id &&
+        (HandledEvents?.Contains(id) != true || job.GoalUntil is not { } until ||
+         Journal.History.First(row => row.Event.Id == id) is var row &&
+         (row.ResolvedBy != null || row.Event.Perception == PerceptionType.Hearsay || row.Event.Expired(until - 1)));
 
     private static bool WrongTarget(Activity? job) =>
         job is { Command: CommandResult.Accepted } && job.Order.TargetId != job.TargetId;

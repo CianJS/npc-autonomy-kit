@@ -24,7 +24,38 @@ public sealed class SpeechTurnTests
     private sealed class Slow : IDialogueModel
     {
         public TaskCompletionSource<string?> Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<string?> GenerateAsync(DialoguePrompt prompt, CancellationToken token) => Gate.Task;
+        public int Calls;
+        public Task<string?> GenerateAsync(DialoguePrompt prompt, CancellationToken token)
+        {
+            Interlocked.Increment(ref Calls);
+            return Gate.Task;
+        }
+    }
+
+    [Fact]
+    public async Task RepeatedWarmUpLeavesAPendingConversationIntact()
+    {
+        using var actor = new NpcAgent("speaker"); // Same ids as the warm-up's temporary NPC and listener.
+        var chat = new Conversation("speaker", "listener");
+        chat.Hear("listener", "괜찮아?");
+        var scene = Scene with { Listener = "listener" };
+        var model = new Slow();
+        var turn = actor.TryBeginSpeech(chat, scene, new(model))!;
+        var journal = actor.Journal;
+        for (int i = 0; i < 3; i++) await NpcAgent.WarmUpSpeechAsync();
+
+        Assert.False(turn.Ready.IsCompleted);
+        Assert.Same(journal, actor.Journal);
+        Assert.Null(actor.LastSpokeAt);
+        Assert.Equal(new SpeechLine("listener", "괜찮아?"), Assert.Single(chat.Lines));
+
+        model.Gate.SetResult("괜찮아요.");
+        await turn.Ready;
+        Assert.True(actor.TryPresentSpeech(turn, chat, scene, out var line));
+        Assert.Equal(new DialogueResult("괜찮아요.", DialogueSource.Model), line);
+        Assert.False(actor.TryPresentSpeech(turn, chat, scene, out _));
+        Assert.Equal(2, chat.Lines.Count);
+        Assert.Equal(1, model.Calls);
     }
 
     [Fact]
