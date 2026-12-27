@@ -301,6 +301,178 @@ public sealed class SpeechSchedulerTests
         Assert.NotNull(npc.TryBeginSpeech(chat, Scene, new DialogueService()));
     }
 
+    private static readonly SpeechScene Working = Scene with { WhileWorking = true };
+
+    private static void Work(NpcAgent npc) => Assert.True(npc.TryStart(npc.Decide([new("water", "bed", new("garden", 1),
+        _ => Evaluation.Allow(1, "ok"), new Npc.Execution.ActionPolicy(9, 0))]), _ => true));
+
+    private static void Change(NpcAgent npc, string how)
+    {
+        if (how == "cancel") Assert.True(npc.TryCancel(npc.CurrentToken));
+        else Assert.True(npc.TryPause(npc.CurrentToken) && npc.TryResume(npc.SuspendedToken, _ => true));
+    }
+
+    [Theory]
+    [InlineData("cancel", false)]
+    [InlineData("cancel", true)]
+    [InlineData("resume", false)]
+    [InlineData("resume", true)]
+    public async Task WorkThatChangedWhileWaitingDropsTheTurnBeforeGeneration(string how, bool generating)
+    {
+        using var npc = new NpcAgent("npc");
+        using var other = new NpcAgent("other");
+        var chat = new Conversation("npc", "player");
+        var model = new Model();
+        using var scheduler = new SpeechScheduler(new DialogueService(model), capacity: 1);
+        Work(npc);
+        var turn = scheduler.Request(npc, chat, Working)!;
+        if (generating) await Frames(scheduler, () => model.Started == 1);
+        Change(npc, how);
+        scheduler.Pump();
+        Assert.True(turn.Ready.IsCanceled);
+        if (generating) await Until(() => model.Cancelled(0));
+        // 자리와 NPC를 모두 돌려준다.
+        Assert.NotNull(scheduler.Request(other, new("other", "player"), Scene));
+        Assert.NotNull(npc.TryBeginSpeech(chat, Working, new DialogueService()));
+        Assert.False(npc.TryPresentSpeech(turn, chat, Working, out _));
+        await Task.Delay(30);
+        Assert.Equal(generating ? 1 : 0, model.Started);
+        Assert.Empty(chat.Lines);
+        Assert.Null(npc.LastSpokeAt);
+    }
+
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("resume")]
+    public async Task AStaleTurnDoesNotBlockTheNextPrefetchOrRequest(string how)
+    {
+        using var npc = new NpcAgent("npc");
+        var chat = new Conversation("npc", "player");
+        var model = new Model();
+        using var scheduler = new SpeechScheduler(new DialogueService(model), capacity: 1);
+        Work(npc);
+        var stale = scheduler.Request(npc, chat, Working)!;
+        Change(npc, how);
+        Assert.True(scheduler.Prefetch(npc, chat, Working));
+        Assert.True(stale.Ready.IsCanceled);
+        await Frames(scheduler, () => model.Started == 1);
+        stale = scheduler.Request(npc, chat, Working)!;
+        if (how == "cancel") Work(npc);
+        else Change(npc, how);
+        var next = scheduler.Request(npc, chat, Working)!;
+        Assert.True(stale.Ready.IsCanceled);
+        await Until(() => model.Cancelled(0));
+        model.Answer(0, "예전 일을 하며 만든 말이에요.");
+        await Frames(scheduler, () => model.Started == 2);
+        model.Answer(1, "지금 일을 하며 만든 말이에요.");
+        await Frames(scheduler, () => next.Ready.IsCompleted);
+        Assert.True(npc.TryPresentSpeech(next, chat, Working, out var line));
+        Assert.Equal("지금 일을 하며 만든 말이에요.", line!.Text);
+    }
+
+    // Pump가 턴을 살펴본 뒤 공개 함수가 행동을 바꿔도 새 행동에 붙이지 않는다.
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("resume")]
+    public async Task WorkChangedWhileGenerationIsStartingDropsTheTurn(string how)
+    {
+        using var npc = new NpcAgent("npc");
+        npc.Observe(new(1, 0, "player", "gift", 30));
+        var chat = new Conversation("npc", "player");
+        var model = new Model();
+        using var scheduler = new SpeechScheduler(new DialogueService(model));
+        Work(npc);
+        bool late = false;
+        var turn = scheduler.Request(npc, chat, Working, describe: e =>
+        {
+            if (late) { late = false; Change(npc, how); }
+            return Fact(e);
+        })!;
+        late = true;
+        scheduler.Pump();
+        Assert.False(late);
+        Assert.True(turn.Ready.IsCanceled);
+        Assert.False(npc.TryPresentSpeech(turn, chat, Working, out _));
+        await Task.Delay(30);
+        Assert.Equal(0, model.Started);
+        Assert.Empty(chat.Lines);
+    }
+
+    [Fact]
+    public async Task UnchangedWorkKeepsTheTurnAndRefreshesItsContext()
+    {
+        using var npc = new NpcAgent("npc");
+        var chat = new Conversation("npc", "player");
+        var model = new Model();
+        using var scheduler = new SpeechScheduler(new DialogueService(model));
+        Work(npc);
+        var turn = scheduler.Request(npc, chat, Working, describe: Fact)!;
+        npc.Observe(new(1, 1, "player", "gift", 30));
+        await Frames(scheduler, () => model.Started == 1);
+        Assert.Contains("들꽃 선물", model.Messages(0)[0].Content);
+        model.Answer(0, "들꽃이 참 고마웠어요.");
+        await Frames(scheduler, () => turn.Ready.IsCompleted);
+        Assert.True(npc.TryPresentSpeech(turn, chat, Working, out _));
+    }
+
+    [Theory]
+    [InlineData("late frame")]
+    [InlineData("slow approval")]
+    [InlineData("in time")]
+    public async Task AReadyReplyCannotBeShownAfterItsLifetimeEvenWithoutAPump(string when)
+    {
+        using var npc = new NpcAgent("npc", [new Need("food", Level: 90)]);
+        npc.Decide([]);
+        var chat = new Conversation("npc", "player");
+        var scene = Scene with { Motive = _ => "배가 고프다" };
+        var model = new Model();
+        using var scheduler = new SpeechScheduler(new DialogueService(model), lifetimeMilliseconds: when == "in time" ? 30000 : 1000);
+        var turn = scheduler.Request(npc, chat, scene)!;
+        await Frames(scheduler, () => model.Started == 1);
+        model.Answer(0, "점심을 못 먹어서 배고파요.");
+        await Frames(scheduler, () => turn.Ready.IsCompleted);
+        Assert.Equal((DialogueSource.Model, SpeechCueKind.Goal), (turn.Source, turn.Cue!.Kind));
+
+        if (when == "late frame") await Task.Delay(1200);
+        bool asked = false;
+        bool shown = npc.TryPresentSpeech(turn, chat, scene, out var line, _ =>
+        {
+            asked = true;
+            if (when == "slow approval") Thread.Sleep(1200);
+            return true;
+        });
+        Assert.Equal((when == "in time", when != "late frame"), (shown, asked));
+        Assert.Equal(shown, line != null);
+        Assert.Equal((shown ? 1 : 0, shown ? 0L : null, shown ? 1 : 0), (chat.Lines.Count, npc.LastSpokeAt, npc.UsedMotives.Count));
+        // 기한이 지난 답은 NPC를 붙잡지 않고, 직접 요청한 대사에는 이 기한이 없다.
+        if (shown) return;
+        var direct = npc.TryBeginSpeech(chat, scene, new DialogueService(new Instant()))!;
+        await direct.Ready;
+        if (when == "late frame") await Task.Delay(1200);
+        Assert.True(npc.TryPresentSpeech(direct, chat, scene, out _));
+    }
+
+    private sealed class Instant : IDialogueModel
+    {
+        public Task<string?> GenerateAsync(DialoguePrompt prompt, CancellationToken token) => Task.FromResult<string?>("점심 먹으러 갈까요?");
+    }
+
+    [Fact]
+    public async Task TheDisplayLifetimeStartsWhenTheReplyIsReady()
+    {
+        using var npc = new NpcAgent("npc");
+        var chat = new Conversation("npc", "player");
+        var model = new Model();
+        using var scheduler = new SpeechScheduler(new DialogueService(model), lifetimeMilliseconds: 1500);
+        var turn = scheduler.Request(npc, chat, Scene)!;
+        await Frames(scheduler, () => model.Started == 1);
+        await Task.Delay(900);
+        model.Answer(0, "이제 생각났어요.");
+        await Frames(scheduler, () => turn.Ready.IsCompleted);
+        await Task.Delay(900);
+        Assert.True(npc.TryPresentSpeech(turn, chat, Scene, out _));
+    }
+
     [Fact]
     public async Task ATimedOutGenerationDoesNotTurnTheNextRequestIntoBusy()
     {

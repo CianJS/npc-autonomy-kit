@@ -71,11 +71,12 @@ public sealed class SpeechScheduler : IDisposable
     {
         Check(agent, conversation, scene, priority);
         // 다른 답을 기다리는 동안 새로 등록하지는 않지만, 이미 있는 예측은 지금 장면에 맞춘다.
-        if (_disposed || _working || agent.IsAwaitingDialogue && FindPrediction(agent, conversation) == null) return false;
+        if (_disposed || _working) return false;
         _working = true;
         try
         {
             Sweep();
+            if (agent.IsAwaitingDialogue && FindPrediction(agent, conversation) == null) return false;
             var context = agent.PrepareSpeech(conversation, scene, describe);
             var old = Refresh(agent, conversation, scene, describe, context);
             if (context == null || _disposed || agent.IsAwaitingDialogue) return false;
@@ -204,7 +205,8 @@ public sealed class SpeechScheduler : IDisposable
         for (int i = _jobs.Count - 1; i >= 0; i--)
         {
             var job = _jobs[i];
-            bool valid = job.Turn != null ? job.Agent.Awaiting(job.Turn)
+            // 일하며 말하던 NPC가 그 일을 취소하거나 멈췄다 이었으면 기다리던 요청도 이전 행동의 말이다.
+            bool valid = job.Turn != null ? job.Agent.Awaiting(job.Turn) && job.Turn.ActionToken == job.Agent.CurrentToken
                 : job.Agent.CanPrepareSpeech(job.Conversation, job.Scene) &&
                     ReferenceEquals(job.Last, job.Conversation.Last) &&
                     (job.Draft == null || job.Draft.ActionToken == job.Agent.CurrentToken);
@@ -234,7 +236,7 @@ public sealed class SpeechScheduler : IDisposable
         // 직접 호출이 먼저 슬롯을 차지했으면 순서를 유지하고 다음 프레임에 다시 본다.
         if (draft == null || draft.Source == DialogueSource.Busy) return;
         job.Draft = draft;
-        if (job.Turn != null) (job.Turn.Context, job.Turn.ActionToken) = (draft.Context, draft.ActionToken);
+        if (job.Turn != null) job.Turn.Context = draft.Context;
     }
 
     private void Deliver(Job job)
@@ -246,7 +248,9 @@ public sealed class SpeechScheduler : IDisposable
             (job.Draft, job.Predicted) = (null, false);
             return;
         }
-        job.Expires = _clock.ElapsedMilliseconds + _lifetime;
+        // 표시가 Pump보다 늦을 수 있으므로 기한을 턴에도 남겨 TryPresentSpeech가 직접 확인하게 한다.
+        long expires = job.Expires = _clock.ElapsedMilliseconds + _lifetime;
+        job.Turn.Overdue = () => _clock.ElapsedMilliseconds >= expires;
         if (draft.Ready.IsCompletedSuccessfully) job.Reply!.TrySetResult(draft.Reply.GetAwaiter().GetResult());
         else job.Reply!.TrySetCanceled();
     }

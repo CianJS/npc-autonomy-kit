@@ -10,6 +10,8 @@ public sealed partial class NpcAgent
     internal const int MaxLessons = 64;
     // 더는 배울 수 없는 마지막 일. 이미 배웠거나, 그 뒤에 다른 일을 시작하거나 재개했다. 그 일을 다시 멈춰도 풀리지 않는다.
     private Deed? _spent;
+    // TryFail로 끝난 마지막 일. 나머지 Failed는 valid가 거부한 것이다. 사유는 게임이 자유롭게 적으므로 구별에 쓰지 않는다.
+    private Deed? _failed;
 
     /// <summary>직접 해 본 일의 결과에서 배운 것. 일지와 따로 보관하므로 사건을 잊은 뒤에도 남는다.</summary>
     public IReadOnlyList<Lesson> Lessons { get; private set; } = Array.Empty<Lesson>();
@@ -27,9 +29,9 @@ public sealed partial class NpcAgent
         // LastDeed는 저장하지 않으므로 같은 객체인지만 보면 복원 전의 결과와 남의 결과가 함께 걸러진다.
         if (!ReferenceEquals(deed, LastDeed) || ReferenceEquals(deed, _spent) || deed.Teaches is not { } key)
             return false;
-        // target_unavailable은 실행기가 valid의 거부로 끝낸 일에 남기는 이유다. 솜씨나 상황의 결과가 아니다.
+        // valid의 거부로 끝난 일은 솜씨나 상황의 결과가 아니다.
         bool failed = deed.Status == EndStatus.Failed;
-        if (deed.Status == EndStatus.Cancelled || failed && (result > 0 || deed.Reason == "target_unavailable")) return false;
+        if (deed.Status == EndStatus.Cancelled || failed && (result > 0 || !ReferenceEquals(deed, _failed))) return false;
 
         int old = LessonFor(key), gap = result - old;
         int level = old + Math.Sign(gap) * ((Math.Abs(gap) + 3) / 4);

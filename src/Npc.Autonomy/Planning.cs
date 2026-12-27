@@ -26,7 +26,16 @@ public sealed partial class NpcAgent
     private sealed record Route(string? Blocked, IReadOnlyList<string> Steps);
 
     // Detour는 하던 일로 시작하지 않는 경로다. 비용이 같으면 하던 일을 잇는 쪽을 먼저 본다.
-    private sealed record Node(int?[] Facts, Node? Parent, string? Step, long Cost, bool Detour, int Depth);
+    // Spent는 이 경로가 이미 쓴 사건이다. 사건을 쓰지 않은 경로는 null로 두어 할당하지 않는다.
+    private sealed record Node(int?[] Facts, Node? Parent, string? Step, long Cost, bool Detour, int Depth, long[]? Spent)
+    {
+        // 사실이 같은 상태 가운데 먼저 펼친 것.
+        public Node? Earlier { get; set; }
+
+        // 더 적은 단계로, 쓴 사건도 더 많지 않게 이 상태에 이미 이르렀으면 다시 펼칠 필요가 없다.
+        public bool Covers(Node other) => Depth <= other.Depth &&
+            (Spent == null || other.Spent != null && Array.TrueForAll(Spent, id => Array.IndexOf(other.Spent, id) >= 0));
+    }
 
     // 마지막 기준은 큐에 넣은 순서가 아니라 첫 단계부터 견준 ID의 Ordinal 순이다. 길이가 같으므로 끝에서 거슬러 가며 가장 앞선 차이를 남긴다.
     private static readonly IComparer<Node> Cheapest = Comparer<Node>.Create((a, b) =>
@@ -43,6 +52,8 @@ public sealed partial class NpcAgent
     {
         public Dictionary<string, Aim> Aims { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, Route> Routes { get; } = new(StringComparer.Ordinal);
+        /// <summary>하던 일의 후보를 게임이 넘긴 그대로 둔 것. 마친 뒤 되풀이하면 시작한 원인이 아니라 여기 적힌 사건을 쓴다.</summary>
+        public Opportunity? Offered { get; set; }
 
         public void Add(Opportunity option)
         {
@@ -78,11 +89,12 @@ public sealed partial class NpcAgent
     {
         if (input.RequestedId == option.Id) return Ready(option.Step!, input.Facts) ? null : "precondition";
         if (!planning.Routes.TryGetValue(option.Goal.Id, out var route))
-            planning.Routes.Add(option.Goal.Id, route = Plot(option.Goal, input, library, held, valid));
+            planning.Routes.Add(option.Goal.Id, route = Plot(option.Goal, input, library, held, planning.Offered, valid));
         return route.Blocked ?? (route.Steps[0] == option.Id ? null : "not_next");
     }
 
-    private Route Plot(Goal goal, NpcInput input, IEnumerable<Opportunity> library, Activity? held, Func<Activity, bool>? valid)
+    private Route Plot(Goal goal, NpcInput input, IEnumerable<Opportunity> library, Activity? held, Opportunity? offered,
+        Func<Activity, bool>? valid)
     {
         var aim = goal.Aim!;
         if (aim.Need != null && FindNeed(aim.Need) is not { Pressing: true }) return new("need_quiet", Array.Empty<string>());
@@ -97,7 +109,11 @@ public sealed partial class NpcAgent
         // 하던 일은 남은 시간만큼만 비용으로 센다.
         long Left(Opportunity o) => !Held(o) ? o.Step!.Cost : held!.Policy.Duration == 0 ? 0
             : (long)Math.Ceiling((decimal)o.Step!.Cost * held.Remaining / held.Policy.Duration);
-        return Search(aim, input.Facts, steps, Left, Held);
+        // 하던 일을 시작한 사건은 이미 썼다. 같은 일을 되풀이하려면 후보에 사건이 없거나, 지금 나설 수 있는 다른 사건이 붙어 있어야 한다.
+        var again = offered == null || offered.Goal.Id != goal.Id ? null
+            : offered.Incident?.EventId != held!.CauseEventId ? Gate(offered, input).Status == Eligibility.Allowed ? offered : null
+            : offered.Incident == null ? offered : null;
+        return Search(aim, input.Facts, steps, Left, Held, again);
     }
 
     // 실행기가 시작할 때 만드는 것과 같은 모습으로 게임에 미리 묻는다.
@@ -110,8 +126,9 @@ public sealed partial class NpcAgent
     }
 
     // 비용이 작은 상태부터 펼친다. 조건에 나오지 않는 사실은 상태를 늘리지 않도록 무시한다.
+    // 사건 하나에는 한 번만 나설 수 있으므로 한 경로도 같은 사건을 두 번 쓰지 않는다. again은 하던 일을 되풀이할 때의 후보다.
     private static Route Search(Aim aim, IReadOnlyDictionary<string, int> facts, Opportunity[] steps,
-        Func<Opportunity, long> firstCost, Func<Opportunity, bool> held)
+        Func<Opportunity, long> firstCost, Func<Opportunity, bool> held, Opportunity? again)
     {
         var slot = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var range in aim.Done.Concat(steps.SelectMany(o => o.Step!.Requires))) slot.TryAdd(range.Fact, slot.Count);
@@ -120,10 +137,14 @@ public sealed partial class NpcAgent
         bool Met(IReadOnlyList<FactRange> ranges, int?[] state) =>
             ranges.All(r => state[slot[r.Fact]] is { } value && value >= r.Min && value <= r.Max);
         if (Met(aim.Done, start)) return new("goal_met", Array.Empty<string>());
+        // 이 단계가 새로 쓸 사건. 하던 일을 잇는 첫 단계는 새로 쓰지 않는다.
+        long? Spends(Opportunity o, Node at) => (!held(o) ? o : at.Depth == 0 ? null : again)?.Incident?.EventId;
+        bool Unspent(Opportunity o, Node at) => (at.Depth == 0 || again != null || !held(o)) &&
+            (at.Spent == null || Spends(o, at) is not { } id || Array.IndexOf(at.Spent, id) < 0);
 
-        var open = new SortedSet<Node>(Cheapest) { new(start, null, null, 0, true, 0) };
-        // 비싸도 단계가 적은 길은 남겨야 MaxSteps 안의 경로를 놓치지 않는다.
-        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        var open = new SortedSet<Node>(Cheapest) { new(start, null, null, 0, true, 0, null) };
+        // 비싸도 단계가 적거나 사건을 덜 쓴 길은 남겨야 그 뒤의 경로를 놓치지 않는다.
+        var seen = new Dictionary<string, Node>(StringComparer.Ordinal);
         int expanded = 0;
         bool cut = false;
         while (open.Min is { } node)
@@ -137,17 +158,22 @@ public sealed partial class NpcAgent
                 return new(null, route.AsReadOnly());
             }
             var key = string.Join(",", node.Facts);
-            if (seen.TryGetValue(key, out int depth) && depth <= node.Depth) continue;
-            var next = steps.Where(o => Met(o.Step!.Requires, node.Facts)).ToArray();
+            seen.TryGetValue(key, out var earlier);
+            var cover = earlier;
+            while (cover != null && !cover.Covers(node)) cover = cover.Earlier;
+            if (cover != null) continue;
+            var next = steps.Where(o => Met(o.Step!.Requires, node.Facts) && Unspent(o, node)).ToArray();
             if (node.Depth == aim.MaxSteps)
             {
                 cut |= next.Length != 0;
                 continue;
             }
             if (expanded++ == aim.MaxStates) return new("plan_budget", Array.Empty<string>());
-            seen[key] = node.Depth;
+            node.Earlier = earlier;
+            seen[key] = node;
             foreach (var option in next)
             {
+                var spent = Spends(option, node) is not { } cause ? node.Spent : node.Spent == null ? [cause] : [.. node.Spent, cause];
                 var after = (int?[])node.Facts.Clone();
                 foreach (var change in option.Step!.Effects)
                 {
@@ -157,7 +183,7 @@ public sealed partial class NpcAgent
                     else if (after[at] is { } old) after[at] = (int)Math.Clamp((long)old + change.Value, int.MinValue, int.MaxValue);
                 }
                 open.Add(new(after, node, option.Id, node.Cost + (node.Depth == 0 ? firstCost(option) : option.Step.Cost),
-                    node.Depth == 0 ? !held(option) : node.Detour, node.Depth + 1));
+                    node.Depth == 0 ? !held(option) : node.Detour, node.Depth + 1, spent));
             }
         }
         return new(cut ? "plan_budget" : "no_route", Array.Empty<string>());
