@@ -23,6 +23,7 @@ public static class PortScenarios
         GeneratedConversation(game, duties(0)[0]);
         ScheduledSpeech(game, duties(0)[0]);
         SharedPlans(game, duties(0)[0]);
+        OwnPlans(game, duties(0)[0]);
         Audience(game, duties(0));
         Offscreen(game, duties);
 #if NET && !GODOT && !UNITY_5_3_OR_NEWER
@@ -85,6 +86,26 @@ public static class PortScenarios
                 throw new Exception("Invalid shared completion or repeated reminder");
         }
         Console.WriteLine($"AGENDA_PASS {game} activity={task.Id} keep=1 change=0 reminders=1");
+    }
+
+    private static void OwnPlans(string game, Opportunity task)
+    {
+        var agenda = new SharedAgenda();
+        if (!agenda.TryPlan(1, task.Id, "friend", 2, 9) || !agenda.TryMarkInsisted(1, "friend") ||
+            !agenda.TryPlan(2, task.Id, "other", 2, 9) || !agenda.TryRequestJoin(1, "player") ||
+            agenda.TryAnswerJoin(1, "player", "player", true) || agenda.FindConflict("player", 2, 9) != null)
+            throw new Exception("Someone joined without the organizer");
+        var save = PortSave.RoundTrip(agenda.Capture());
+        foreach (bool accept in new[] { true, false })
+        {
+            var copy = SharedAgenda.Restore(save);
+            copy.AdvanceTo(2);
+            if (copy.TryMarkInsisted(1, "friend") || !copy.TryAnswerJoin(1, "friend", "player", accept) ||
+                !copy.TryComplete(1, a => a.ActionId == task.Id && a.Includes("player") == accept) ||
+                !copy.TryComplete(2, a => a.Guests.Count == 0 && !a.Insisted))
+                throw new Exception("An own plan changed after loading or needed guests");
+        }
+        Console.WriteLine($"OWN_PLAN_PASS {game} activity={task.Id} insisted=1 join=1 alone=1");
     }
 
     private static void Audience(string game, Opportunity[] duties)

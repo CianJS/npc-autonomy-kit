@@ -5,6 +5,7 @@ param(
     [switch]$Pair,
     [switch]$Social,
     [switch]$Change,
+    [switch]$OwnPlan,
     [switch]$Compare,
     [switch]$Verify,
     [string]$Directory,
@@ -15,6 +16,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($Change -and !$Social) { throw 'Use -Change with -Social.' }
 if ($Social -and ($Pair -or $Compare -or $Genre -ne 'Inn')) { throw '-Social runs the inn scene on its own.' }
+if ($OwnPlan -and ($Social -or $Pair -or $Compare -or $Genre -ne 'Inn')) { throw '-OwnPlan runs the inn scene on its own.' }
 $kit = Split-Path $PSScriptRoot -Parent
 if ($Directory) { $Directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory) }
 Push-Location -LiteralPath $kit
@@ -26,6 +28,7 @@ try {
     $flags = @($Genre)
     if ($Social) { $flags += '--social' }
     if ($Change) { $flags += '--change' }
+    if ($OwnPlan) { $flags += '--own-plan' }
     if ($SingleSentence) { $flags += '--single-sentence' }
     if ($Verify) { $flags += '--verify' }
     elseif ($Compare) { $flags += '--compare' }
