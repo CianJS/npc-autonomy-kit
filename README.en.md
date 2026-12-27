@@ -32,6 +32,12 @@ dotnet run --project samples/Conversation -c Release -- --social --offline --cha
 
 Omit `--change` to keep the plan. With the optional model installed, run `./tools/Demo-Conversation.ps1 -Threads 2 -Social` to see the Korean lines generated for the guests and the friend.
 
+In the source build, Nuri also keeps plans of her own. She means to visit the hot spring this evening. Ask her to help in the storeroom and she declines once. Ask again and she gives up the trip and comes along. When she is angry, she turns down every request and goes alone, and the number of refusals survives a save. Your rules decide what she refuses. The kit keeps the plan, who agreed to come, and whether she has already objected. See the [sample](samples/Conversation/OwnPlanScene.cs). With the model installed, `./tools/Demo-Conversation.ps1 -Threads 2 -OwnPlan` generates her refusal in Korean.
+
+```sh
+dotnet run --project samples/Conversation -c Release -- --own-plan --offline --verify
+```
+
 ## Add it to a game
 
 For prebuilt binaries, download [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip) and follow the [installation guide](docs/install.md). The [release page](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) also provides two NuGet packages and SHA-256 checksums.

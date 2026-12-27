@@ -71,5 +71,7 @@ if (!$CoreOnly) {
     if ($LASTEXITCODE) { throw 'Offline conversation consumer failed' }
     dotnet "$chatOut/Conversation.dll" --offline --social --verify --change
     if ($LASTEXITCODE) { throw 'Offline social scene failed' }
+    dotnet "$chatOut/Conversation.dll" --offline --own-plan --verify
+    if ($LASTEXITCODE) { throw 'Offline own-plan scene failed' }
 }
 Write-Output "PACKAGE_PASS version=$version sha256=$hash install_build_run_ms=$($timer.ElapsedMilliseconds)"

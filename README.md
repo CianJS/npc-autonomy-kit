@@ -42,6 +42,15 @@ dotnet build src/Npc.LocalLlm -c Release
 dotnet run --project samples/Conversation -c Release -- --social --offline --change --verify
 ```
 
+## 누리에게 먼저 세운 일정이 있다면?
+
+누리는 저녁에 온천에 가려고 합니다. 플레이어가 창고 일을 부탁하면 한 번은 거절하고, 다시 부탁하면 온천을 포기하고 따라옵니다. 화가 난 날에는 몇 번을 불러도 거절하고, 따라붙어도 혼자 다녀옵니다. 저장하고 불러와도 몇 번 거절했는지 잊지 않습니다. 무엇을 거절할지는 게임의 규칙으로 정합니다. 이 기능도 **1.0 소스 빌드**에서 사용할 수 있으며, [호출 순서](docs/social.md#자기-일정을-지키게-할-때)에 연결 방법이 있습니다.
+
+```sh
+dotnet build src/Npc.LocalLlm -c Release
+dotnet run --project samples/Conversation -c Release -- --own-plan --offline --verify
+```
+
 ## NPC가 직접 만든 대화
 
 다음은 [여관 대화 검사](samples/Conversation/Program.cs)에서 기록한 한국어 대화입니다. 게임은 누리의 성격과 말투, 지난 장날 받은 선물, 현재 상황을 알려 줬습니다. 답변 후보는 제공하지 않았습니다.
@@ -71,6 +80,7 @@ Windows x64와 PowerShell 7에서 저장소 루트의 첫 명령을 한 번 실�
 | --- | --- |
 | 두 NPC가 주문을 나누고 일을 마치는 대화 | `./tools/Demo-Conversation.ps1 -Threads 2 -Pair` |
 | 연주를 들은 두 손님의 반응과 동료의 약속 확인 | `./tools/Demo-Conversation.ps1 -Threads 2 -Social` |
+| 자기 일정이 있는 누리가 부탁을 한 번 거절하는 대사 | `./tools/Demo-Conversation.ps1 -Threads 2 -OwnPlan` |
 | GPU 메모리를 적게 쓰도록 8개 레이어만 올려 보기 | `./tools/Demo-Conversation.ps1 -Social -GpuLayers 8 -Verify` |
 | 기억·감정·상황·성격을 하나씩 바꿨을 때의 대답 | `./tools/Demo-Conversation.ps1 -Threads 2 -Compare` |
 | 위의 저장·복원 장면을 포함한 8개 장르 대화 검사 | `./tools/Demo-Conversation.ps1 -Threads 2 -Verify` |

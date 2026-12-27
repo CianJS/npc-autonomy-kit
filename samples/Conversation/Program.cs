@@ -20,7 +20,7 @@ try
         throw new ArgumentException("--gpu-layers와 --threads는 --paced와 함께 지정하세요.");
     if (workerPath != null && (offline || args.Contains("--single-sentence") || int.TryParse(args[0], out _)))
         throw new ArgumentException("--paced는 포트 번호, --offline, --single-sentence와 함께 쓸 수 없습니다.");
-    if (schedule && (offline || new[] { "--social", "--change", "--pair", "--compare" }.Any(f => args.Contains(f))))
+    if (schedule && (offline || new[] { "--social", "--own-plan", "--change", "--pair", "--compare" }.Any(f => args.Contains(f))))
         throw new ArgumentException("--schedule은 --offline이나 다른 장면과 함께 쓸 수 없습니다.");
 }
 catch (ArgumentException ex)
@@ -48,6 +48,11 @@ var service = new DialogueService(offline ? null : model);
 if (args.Contains("--social"))
 {
     await SocialScene.Run(service, offline, verify, args.Contains("--change"));
+    return;
+}
+if (args.Contains("--own-plan"))
+{
+    await OwnPlanScene.Run(service, offline, verify);
     return;
 }
 var lines = new List<(string Stage, string Text)>();

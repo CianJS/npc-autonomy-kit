@@ -18,12 +18,14 @@ Windows x64, PowerShell 7과 .NET 11 SDK로 저장소 루트에서 실행한다.
 ```powershell
 ./tools/Demo-Conversation.ps1 -Threads 2 -Pair
 ./tools/Demo-Conversation.ps1 -Threads 2 -Social -Change
+./tools/Demo-Conversation.ps1 -Threads 2 -OwnPlan
 ./tools/Demo-Conversation.ps1 -Threads 2 -Compare
 ./tools/Demo-Conversation.ps1 -Threads 1 -Verify
 ```
 
 - `-Pair`는 직원 누리와 다미가 주문을 나눠 처리하는 동안 네 번 말한다. 누리는 업무량과 신뢰를 비교해 도움을 청하고 다미는 실제로 요청을 수락한다. 업무 완료는 `Ask`, `TryStart`, `TryComplete`에서 판정한다. 모델이 응답하지 않아도 주문 수량은 달라지지 않는다.
 - `-Social`은 [연주를 들은 손님들과 동행 약속](social.md)을 보여 준다. `-Change`를 붙이면 약속을 취소한다. `-Social -Verify`는 이 장면의 세 발화를 검사한다.
+- `-OwnPlan`은 [자기 일정을 지키는 누리](social.md#자기-일정을-지키게-할-때)를 보여 준다. 처음 한 번 거절하는 말만 모델이 만든다. 화가 난 날의 거절과 횟수를 말하는 대사는 게임에 미리 써 둔 문장이다.
 - `-Compare`는 같은 질문에서 기억, 감정, 현재 상황, 성격을 하나씩 바꾼다. 이어서 산책 요청을 받아들이거나 거절한 결과를 각각 말한다.
 - `-Verify`는 8가지 상황, 저장 후 후속 질문, 두 NPC의 대화, 조건별 비교와 결정 표현을 [실제 출력으로 확인](../samples/Conversation/ConversationChecks.cs)한다. [실측과 한계](verification-speech.md)를 함께 본다.
 
@@ -61,7 +63,7 @@ using var model = new LlamaCppModel(18083, singleSentence: true);
 dotnet run --project samples/Conversation -c Release -- 18083 --schedule --verify
 ```
 
-[예제](../samples/Conversation/ScheduledScene.cs)는 미리 만든 인사의 재사용, 상황이 바뀐 예측의 폐기, 플레이어·주변·배경 순서의 생성을 차례로 보여 준다. 세 가지가 모두 맞으면 `SCHEDULE_PASS`가 나온다. 이 검사는 호출 순서와 재사용만 확인하며 대사의 내용이나 프레임 시간은 평가하지 않는다. `--verify`를 붙이면 대사별 결과와 대기 시간도 출력한다. `--offline`, `--social`, `--change`, `--pair`, `--compare`와는 함께 쓸 수 없다.
+[예제](../samples/Conversation/ScheduledScene.cs)는 미리 만든 인사의 재사용, 상황이 바뀐 예측의 폐기, 플레이어·주변·배경 순서의 생성을 차례로 보여 준다. 세 가지가 모두 맞으면 `SCHEDULE_PASS`가 나온다. 이 검사는 호출 순서와 재사용만 확인하며 대사의 내용이나 프레임 시간은 평가하지 않는다. `--verify`를 붙이면 대사별 결과와 대기 시간도 출력한다. `--offline`, `--social`, `--own-plan`, `--change`, `--pair`, `--compare`와는 함께 쓸 수 없다.
 
 ## 게임에 연결하기
 
