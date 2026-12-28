@@ -15,14 +15,32 @@ Write-Output "Checking adapter packages in $work"
 $names = @("com.cianjs.npc-autonomy-$version.tgz","NpcAutonomy-Godot-$version.zip","NpcAutonomy-Unreal-$version.zip")
 if (Compare-Object ($names + 'SHA256SUMS') @(Get-ChildItem -LiteralPath $dir -Name)) { throw 'Unexpected package set.' }
 $hashes = Get-Content -LiteralPath "$dir/SHA256SUMS"
+$stamp = if (Test-Path -LiteralPath "$root/.git") {
+    [DateTimeOffset]::FromUnixTimeSeconds([long](git -C $root log -1 --format=%ct)).UtcDateTime
+} else { [datetime]::new(1980,1,1) }
+# ZIP stores wall time in two-second intervals.
+$zipTime = $stamp.AddSeconds(-($stamp.Second % 2))
 $null = [IO.Directory]::CreateDirectory($unpacked)
 foreach ($name in $names) {
     $hash = (Get-FileHash -LiteralPath "$dir/$name").Hash.ToLowerInvariant()
     if ($hashes -cnotcontains "$hash  $name") { throw "Wrong digest for $name" }
     if ($name.EndsWith('.tgz')) {
+        [byte[]]$header = Get-Content -LiteralPath "$dir/$name" -AsByteStream -TotalCount 8
+        if ([BitConverter]::ToUInt32($header,4) -ne 0) { throw 'UPM gzip header contains the build time.' }
         tar -xzf "$dir/$name" -C $unpacked
         if ($LASTEXITCODE) { throw 'Failed to unpack UPM package.' }
-    } else { [IO.Compression.ZipFile]::ExtractToDirectory("$dir/$name",$unpacked) }
+        if (Get-ChildItem -LiteralPath "$unpacked/package" -Recurse -File | Where-Object LastWriteTimeUtc -ne $stamp) {
+            throw 'Unexpected UPM entry timestamp.'
+        }
+    } else {
+        $zip = [IO.Compression.ZipFile]::OpenRead("$dir/$name")
+        try {
+            if ($zip.Entries | Where-Object { $_.LastWriteTime.DateTime -ne $zipTime }) {
+                throw "Unexpected ZIP entry timestamp in $name."
+            }
+        } finally { $zip.Dispose() }
+        [IO.Compression.ZipFile]::ExtractToDirectory("$dir/$name",$unpacked)
+    }
 }
 $upm = "$unpacked/package"
 $addon = "$unpacked/addons/npc_autonomy"

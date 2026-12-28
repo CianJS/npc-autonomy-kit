@@ -4,13 +4,15 @@
 
 ## 설치 파일 만들기
 
-저장소 루트에서 .NET 11 SDK, PowerShell 7, `tar`로 다음 명령을 실행한다. 출력 폴더는 새 폴더나 빈 폴더를 사용한다.
+저장소 루트에서 .NET 11 SDK, PowerShell 7, GNU tar 또는 bsdtar로 다음 명령을 실행한다. 출력 폴더는 새 폴더나 빈 폴더를 사용한다.
 
 ```powershell
 pwsh -File tools/Pack-EngineAdapters.ps1 -OutputDirectory artifacts/engines
 ```
 
 엔진 하나만 필요하면 `-Engine Unity`, `-Engine Godot` 또는 `-Engine Unreal`을 붙인다. `SHA256SUMS`로 압축 파일을 확인할 수 있다. 세 패키지는 같은 `Npc.Autonomy.dll`과 `Npc.Engine.dll`을 사용한다. 기존 DLL이나 같은 이름의 UPM 패키지를 한 프로젝트에 중복 설치하면 안 된다. [C#에서 직접 코어를 쓰는 방법](ports.md)도 있다.
+
+같은 환경에서 패키지를 비교하려면 동일한 커밋과 도구 버전으로 빌드한다. 파일 시각은 커밋의 UTC 시각으로 고정하며 ZIP은 2초 단위로 저장한다. Git 정보가 없는 소스에서는 1980년 1월 1일을 쓴다. 운영체제나 압축 도구가 다르면 압축 파일의 해시가 달라질 수 있다.
 
 | 확인한 대상 | 결과 | 경계 |
 | --- | --- | --- |

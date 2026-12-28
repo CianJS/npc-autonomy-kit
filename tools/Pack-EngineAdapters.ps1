@@ -8,6 +8,13 @@ $root = Split-Path $PSScriptRoot -Parent
 $lib = "$root/integrations/Shared/bin/Release/netstandard2.1"
 $manifest = Get-Content -LiteralPath "$root/src/Npc.Autonomy/Unity/package.json" -Raw | ConvertFrom-Json -AsHashtable
 $version = $manifest.version
+# ZIP's earliest date also works in source downloads without Git metadata.
+$timestamp = [DateTimeOffset]::FromUnixTimeSeconds(315532800)
+if (Test-Path -LiteralPath "$root/.git") {
+    $epoch = git -C $root log -1 --format=%ct
+    if ($LASTEXITCODE -or !$epoch) { throw 'Missing commit timestamp.' }
+    $timestamp = [DateTimeOffset]::FromUnixTimeSeconds([long]$epoch)
+}
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if ((Test-Path -LiteralPath $destination) -and (Get-ChildItem -LiteralPath $destination -Force)) {
     throw 'Choose an empty output directory.'
@@ -23,6 +30,20 @@ foreach ($dll in 'Npc.Autonomy','Npc.Engine') {
 function Copy-EngineLibraries([string]$Directory) {
     $null = [IO.Directory]::CreateDirectory($Directory)
     Copy-Item -LiteralPath "$lib/Npc.Autonomy.dll","$lib/Npc.Engine.dll" -Destination $Directory
+}
+
+function Write-AdapterZip([string]$Source, [string]$Path) {
+    [string[]]$files = [IO.Directory]::GetFiles($Source, '*', 'AllDirectories')
+    [Array]::Sort($files, [StringComparer]::Ordinal)
+    $zip = [IO.Compression.ZipFile]::Open($Path, 'Create')
+    try {
+        foreach ($file in $files) {
+            $entry = $zip.CreateEntry([IO.Path]::GetRelativePath($Source,$file).Replace('\','/'))
+            $entry.LastWriteTime = $timestamp
+            $stream = $entry.Open()
+            try { $stream.Write([IO.File]::ReadAllBytes($file)) } finally { $stream.Dispose() }
+        }
+    } finally { $zip.Dispose() }
 }
 
 function Add-PackageMetadata([string]$Package) {
@@ -59,7 +80,16 @@ try {
         $manifest.dependencies = @{ 'com.unity.nuget.newtonsoft-json' = '3.2.1' }
         $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$upm/package.json" -Encoding utf8NoBOM
         Add-PackageMetadata $upm
-        tar -czf "$destination/$($manifest.name)-$version.tgz" -C $stage package
+        foreach ($item in @((Get-Item -LiteralPath $upm)) + @(Get-ChildItem -LiteralPath $upm -Recurse)) {
+            $item.LastWriteTimeUtc = $timestamp.UtcDateTime
+        }
+        # Do not embed the build account or the wall clock in the UPM archive.
+        $tarOptions = if ((tar --version) -match 'bsdtar') {
+            '--uid','0','--gid','0','--numeric-owner','--options','gzip:!timestamp'
+        } else {
+            '--owner=0','--group=0','--numeric-owner','--sort=name'
+        }
+        tar --format=ustar @tarOptions -czf "$destination/$($manifest.name)-$version.tgz" -C $stage package
         if ($LASTEXITCODE) { throw 'Unity archive creation failed.' }
     }
     if ($Engine -contains 'Godot') {
@@ -72,7 +102,7 @@ try {
         foreach ($script in Get-ChildItem -LiteralPath $addon -File | Where-Object Extension -in '.gd','.cs') {
             Copy-Item -LiteralPath "$root/integrations/Godot/addons/npc_autonomy/$($script.Name).uid" -Destination $addon
         }
-        [IO.Compression.ZipFile]::CreateFromDirectory("$stage/godot","$destination/NpcAutonomy-Godot-$version.zip")
+        Write-AdapterZip "$stage/godot" "$destination/NpcAutonomy-Godot-$version.zip"
     }
     if ($Engine -contains 'Unreal') {
         $plugin = "$stage/unreal/NpcAutonomy"
@@ -91,7 +121,7 @@ try {
             Copy-Item -LiteralPath "$root/integrations/$relative" -Destination "$plugin/Tools/$relative"
         }
         Copy-Item -LiteralPath "$root/LICENSE.md" -Destination $plugin
-        [IO.Compression.ZipFile]::CreateFromDirectory("$stage/unreal","$destination/NpcAutonomy-Unreal-$version.zip")
+        Write-AdapterZip "$stage/unreal" "$destination/NpcAutonomy-Unreal-$version.zip"
     }
     Get-ChildItem -LiteralPath $destination -File | Sort-Object Name | ForEach-Object {
         (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
