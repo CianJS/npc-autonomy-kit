@@ -177,4 +177,6 @@ chmod +x Component.x86_64
 grep -E '^TRANSITION_PASS |^NPC_COMPONENT_PASS ' player.log
 ```
 
-`TRANSITION_PASS` 일곱 줄과 엔진별 완료 표시를 함께 확인한다. [CI 설정](../.github/workflows/ci.yml)은 Windows, Linux, macOS에서 패키지와 C++ 연결을 검사한다. 엔진 설치가 필요한 플레이어·에디터 검사, 실제 모델 생성과 기기 검증은 별도다.
+`TRANSITION_PASS` 일곱 줄과 엔진별 완료 표시를 함께 확인한다. [Kit CI](../.github/workflows/ci.yml)는 PR마다 Windows·Linux에서 패키지와 C++ 연결을 검사한다. Linux 단일 DLL·.NET 11 작업은 같은 빌드의 애드온을 Godot 4.8 .NET에서 불러와 `GDSCRIPT_COMPONENT_PASS`까지 확인한다. Unity 플레이어, Unreal Editor, 실제 모델 생성과 기기 검증은 별도다.
+
+보호된 `main`에 병합한 뒤에는 Windows에서 최종 커밋으로 테스트와 패키지 검사를 수행한다. 출시 전에는 **Actions → [Apple Silicon pre-release](../.github/workflows/apple-silicon.yml) → Run workflow**에서 후보 브랜치를 선택한다. 결과의 커밋이 후보와 일치하는지, `NATIVE_COMPONENT_PASS`와 `ENGINE_PACKAGES_PASS`가 모두 있는지 확인한다. 실행기가 배정되지 않은 경우 Mac 검증은 미완료다. 이 검사는 릴리스를 발행하지 않는다.

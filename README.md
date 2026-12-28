@@ -177,7 +177,7 @@ dotnet pack src/Npc.LocalLlm -c Release
 
 공개 이슈나 PR에는 개인 대화, 인증 정보, 원본 세이브, 미공개 게임 자료를 올리지 마세요.
 
-[GitHub Actions 검사 결과](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)에서 PR별 테스트와 7개 장르의 이식 결과를 확인할 수 있습니다.
+[GitHub Actions 검사 결과](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)에서 PR별 7개 장르의 이식 결과와 Godot .NET의 GDScript 실행 결과를 확인할 수 있습니다. [Apple Silicon 검사](.github/workflows/apple-silicon.yml)는 출시 전에 별도로 실행합니다.
 
 ## 라이선스
 
