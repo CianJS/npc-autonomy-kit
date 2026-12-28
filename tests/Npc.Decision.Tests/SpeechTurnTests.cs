@@ -23,11 +23,13 @@ public sealed class SpeechTurnTests
 
     private sealed class Slow : IDialogueModel
     {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<string?> Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Calls;
         public Task<string?> GenerateAsync(DialoguePrompt prompt, CancellationToken token)
         {
             Interlocked.Increment(ref Calls);
+            Started.TrySetResult();
             return Gate.Task;
         }
     }
@@ -262,23 +264,30 @@ public sealed class SpeechTurnTests
         Assert.False(actor.TryStart(plan, _ => true));
     }
 
-    [Fact]
-    public async Task DisabledTimeoutAndBusyDoNotInventOrCommitALine()
+    [Theory]
+    [InlineData(DialogueSource.Disabled)]
+    [InlineData(DialogueSource.Timeout)]
+    [InlineData(DialogueSource.Busy)]
+    public async Task DisabledTimeoutAndBusyDoNotInventOrCommitALine(DialogueSource expected)
     {
         using var a = new NpcAgent("a");
         var chat = new Conversation("a", "owner");
         var slow = new Slow();
-        var service = new DialogueService(slow);
-        foreach (var expected in new[] { DialogueSource.Disabled, DialogueSource.Timeout, DialogueSource.Busy })
+        var service = new DialogueService(expected == DialogueSource.Disabled ? null : slow, timeoutMilliseconds: 12000);
+        // A timeout can expire before the worker starts. Hold a known active call for the Busy case.
+        var pending = expected == DialogueSource.Busy ? service.ReplyAsync(new("다른 장면", "존댓말"), "기본") : null;
+        try
         {
-            var turn = a.TryBeginSpeech(chat, Scene, expected == DialogueSource.Disabled ? new() : service,
-                timeoutMilliseconds: 100)!;
+            if (pending != null) await slow.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var turn = a.TryBeginSpeech(chat, Scene, service, timeoutMilliseconds: 100)!;
             await turn.Ready;
             Assert.Equal(expected, turn.Source);
             Assert.False(a.TryPresentSpeech(turn, chat, Scene, out _));
         }
-        slow.Gate.SetResult("늦었어요.");
+        finally { slow.Gate.SetResult("늦었어요."); }
+        if (pending != null) Assert.Equal(DialogueSource.Model, (await pending).Source);
         Assert.Empty(chat.Lines);
+        Assert.Null(a.LastSpokeAt);
     }
 
     [Fact]
