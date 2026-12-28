@@ -102,7 +102,7 @@ public sealed class NpcDriver
         if (_finishOnTime) Finish(Agent.CurrentToken);
         // 자기 효과로 세계를 떠난 NPC는 더 고르지 않는다.
         if (Agent.Disposed) return new Pursuit(PursuitStep.Idle, null);
-        if (Strategy is { IsActive: true } run && run.Check(all: false) is { } stale) run.End(stale);
+        if (Strategy is { IsActive: true } run) run.Recheck(completing: false);
         // 다른 주체가 맡은 대상은 기다리지 않고 다른 일을 찾는다. 목록에서 사라진 일은 다시 시작하지 않는다.
         if (Agent.Execution.Current is { Phase: ActionPhase.RetryWait, RetryIn: 0 } retry && Offered(retry) != null)
             Agent.TryRetry(Agent.CurrentToken, _allows, cancelIfReserved: true);
@@ -121,7 +121,12 @@ public sealed class NpcDriver
     public bool TryFail(Guid token, string reason) => Run(() =>
     {
         if (token == Guid.Empty || token != Agent.CurrentToken ||
-            Agent.Execution.Current is not { Phase: ActionPhase.Running } job || Offered(job) == null) return false;
+            Agent.Execution.Current is not { Phase: ActionPhase.Running } job) return false;
+        if (Strategy is { } run && run.Owns(job))
+        {
+            if (!run.Recheck(completing: false)) return false;
+        }
+        else if (Offered(job) == null) return false;
         if (!_allows(job))
         {
             Agent.TryCancel(token, "invalid");
@@ -145,7 +150,7 @@ public sealed class NpcDriver
             Agent.Execution.Current is not { Phase: ActionPhase.Running, Remaining: 0 } job) return false;
         if (Offered(job) is not { } option) return false;
         var run = Strategy?.Owns(job) == true ? Strategy : null;
-        if (run?.Ready() == false) return false;
+        if (run?.Recheck(completing: true) == false) return false;
         if (!(option.Asks is { } errand ? Deliver(token, job, errand) : Agent.TryComplete(token, _allows))) return false;
         try { Settle(run); }
         catch

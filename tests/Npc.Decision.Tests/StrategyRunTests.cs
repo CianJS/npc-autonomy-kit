@@ -700,6 +700,45 @@ public sealed class StrategyRunTests(ITestOutputHelper output)
         s.Free();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConsentCannotMoveToAnotherPartnerWithoutStrategyMemory(bool alreadyApproved)
+    {
+        using var s = new Scene();
+        string partner = "mina";
+        s.World.Policy = s.World.Policy with { NeedsConsent = true };
+        s.World.ChangeAction = o => o with { Partner = partner };
+        var run = await s.Start();
+        var asked = s.Npc.CurrentToken;
+        if (alreadyApproved) Assert.True(s.Driver.TryApprove(asked));
+
+        partner = "jun";
+        if (!alreadyApproved) Assert.False(s.Driver.TryApprove(asked));
+        s.Driver.Step(2);
+        Assert.Equal(StrategyState.Unavailable, run.State);
+        Assert.Empty(s.World.Applied);
+        Assert.Null(s.Npc.Execution.Current);
+        s.Free();
+    }
+
+    [Fact]
+    public async Task ALateFailureCannotBeAppliedToAnotherPartner()
+    {
+        using var s = new Scene();
+        string partner = "mina";
+        s.World.ChangeAction = o => o with { Partner = partner };
+        var run = await s.Start();
+        var token = s.Npc.CurrentToken;
+
+        partner = "jun";
+        Assert.False(s.Driver.TryFail(token, "spilled"));
+        Assert.Equal(StrategyState.Unavailable, run.State);
+        Assert.Empty(s.World.Applied);
+        Assert.Null(s.Npc.Execution.Current);
+        s.Free();
+    }
+
     [Fact]
     public async Task TheOrdinaryLastStepKeepsItsOwnConsentAndRule()
     {

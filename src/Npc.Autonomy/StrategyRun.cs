@@ -75,11 +75,12 @@ public sealed class StrategyRun
     // 실행기에 거부를 돌려준 까닭. 그 호출이 끝난 뒤 제안을 끝낸다.
     private StrategyState? _refused;
     private bool _checked;
-    // 여기부터는 기억에 남길 것. 문제가 된 단계, 처음 확인한 장면, 단계마다 함께하기로 한 상대다.
+    // 장기 기억을 쓰지 않아도 동의를 다른 상대에게 넘기지 않도록 단계별 상대를 고정한다.
+    private string?[]? _partners;
+    // 기억에 남길 단계와 처음 확인한 장면.
     private int? _blamed;
     private StepPartner _blamedPartner;
     private string? _seal;
-    private string?[]? _partners;
     // 행동의 잘못이 아니라 상대나 장면이 달라졌다.
     private bool _moved;
     private StrategyCause? _veto = StrategyCause.Forbidden;
@@ -140,7 +141,7 @@ public sealed class StrategyRun
     /// 순서를 고치거나 다른 길을 찾지 않고, 남은 순서를 지금의 사실과 후보에 그대로 대 본다. 문제가 없으면 null이다.
     /// all이면 남은 행동 전부를 게임이 지금 내놓는 것과 비교하고 규칙도 묻는다. 기다리는 동안에는 다음 단계만 본다.
     /// </summary>
-    internal StrategyState? Check(bool all)
+    private StrategyState? Check(bool all)
     {
         var options = _world.Options(_agent);
         var facts = Facts();
@@ -160,7 +161,7 @@ public sealed class StrategyRun
         }
         var offered = all ? _world.Primitives(_agent, GoalId) : null;
         var input = all ? _agent.Read(0, null, facts) : null;
-        var partners = all && _request.Memory != null && _partners == null ? new string?[Steps.Count] : null;
+        var partners = all && _partners == null ? new string?[Steps.Count] : null;
         for (int i = Completed; i < (all ? Steps.Count : Completed + 1); i++)
         {
             var step = Steps[i];
@@ -227,10 +228,11 @@ public sealed class StrategyRun
         return wrong == null;
     }
 
-    /// <summary>완료를 확정하기 직전. 문제가 있으면 효과 없이 거두고 false. 없으면 이 단계가 낼 결과를 지금 사실에서 계산해 둔다.</summary>
-    internal bool Ready()
+    /// <summary>진행 중이거나 실패를 알릴 때는 현재 단계를 확인한다. 완료 직전에는 전체를 확인하고 예상 결과도 계산한다.</summary>
+    internal bool Recheck(bool completing)
     {
-        var wrong = Check(all: true) ?? (_path.Predict(Completed, Facts()) ? null : StrategyState.Infeasible);
+        var wrong = Check(all: completing);
+        if (wrong == null && completing && !_path.Predict(Completed, Facts())) wrong = StrategyState.Infeasible;
         if (wrong is not { } state) return true;
         End(state);
         return false;
