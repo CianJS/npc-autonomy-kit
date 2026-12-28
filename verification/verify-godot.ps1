@@ -14,7 +14,7 @@ if ($Port) {
     Copy-Item -LiteralPath $client,"$PSScriptRoot/EngineDialogueProbe.cs","$kit/samples/Dialogue/DialogueExamples.cs" -Destination $project
 }
 Copy-Item -LiteralPath "$PSScriptRoot/EngineProbe.cs" -Destination $project
-Copy-Item -LiteralPath "$PSScriptRoot/PortSave.cs","$PSScriptRoot/PortScenarios.cs","$PSScriptRoot/PartnerScenarios.cs" -Destination $project
+Copy-Item -LiteralPath "$PSScriptRoot/PortSave.cs","$PSScriptRoot/PortScenarios.cs","$PSScriptRoot/PartnerScenarios.cs","$PSScriptRoot/StrategyScenarios.cs" -Destination $project
 foreach ($genre in Get-ChildItem -LiteralPath "$kit/samples/Ports" -Directory) {
     Copy-Item -LiteralPath "$($genre.FullName)/Program.cs" -Destination "$project/$($genre.Name)Port.cs"
 }

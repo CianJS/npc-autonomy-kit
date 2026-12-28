@@ -32,6 +32,7 @@ public static class PortScenarios
         Promises(game, duties);
         SharedMonth(game, duties);
         PartnerScenarios.Verify(game, duties);
+        StrategyScenarios.Verify(game, duties);
         Audience(game, duties(0));
         Offscreen(game, duties);
 #if NET && !GODOT && !UNITY_5_3_OR_NEWER

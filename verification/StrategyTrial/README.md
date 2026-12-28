@@ -1,0 +1,50 @@
+# 새 장면에서 전략 검증하기
+
+게임 쪽에서는 [사물과 기본 행동](../../docs/ports.md#지금-있는-물건으로-행동-만들기)을 제공한다. 완성한 순서는 입력하지 않는다. 이 검사는 C#으로 만든 논리 세계에서 동작한다. 그래픽, 물리 충돌, 음성, 실제 플레이어의 반응은 별도 검증이 필요하다.
+
+저장소 루트에서 .NET 11과 PowerShell 7로 실행한다. 이 도구는 소스에만 들어 있다. 먼저 [예제](cases.json)를 다른 파일로 복사해 새로운 장면을 만든다.
+
+```powershell
+dotnet build src/Npc.LocalLlm -c Release -warnaserror
+dotnet build verification/StrategyTrial -c Release -warnaserror
+dotnet verification/StrategyTrial/bin/Release/net11.0/StrategyTrial.dll check verification/StrategyTrial/cases.json
+```
+
+위 검사는 서버를 띄우지 않는다. 평소 임무만으로 막히는지 확인한 다음, 모든 행동을 본 기존 계획기의 순서로 실행과 거절을 시험한다. 실제 모델을 쓰려면 [로컬 모델](../../src/Npc.LocalLlm/README.md)을 먼저 설치하고 다음 중 한 가지 조건을 택한다. `-NoBuild`는 바로 위에서 빌드한 파일을 쓴다.
+
+```powershell
+pwsh -NoProfile -File tools/Demo-Strategy.ps1 -NoBuild -Threads 1 -GpuLayers 0 -Cases verification/StrategyTrial/cases.json
+pwsh -NoProfile -File tools/Demo-Strategy.ps1 -NoBuild -Threads 2 -GpuLayers all -Cases verification/StrategyTrial/cases.json
+```
+
+## 장면 작성
+
+- JSON 배열의 한 항목이 장면 하나다. `name`은 별도 저장에 쓰는 게임 이름이고 `goal`은 목표 ID다. `aim.done`에 관측으로 판별할 조건을 적는다. `facts`에 처음 아는 값, `names`에 각 사실과 속성의 짧은 표시 이름을 넣는다. 모델에는 표시 이름이 전달되므로 가상 자료만 쓴다.
+- `duties`는 평소에 평가하는 일, `objects`는 쓸 수 있는 물건과 성질, `verbs`는 물건에 적용할 행동 틀이다. `extras`에 물건이 필요 없는 추가 행동을 넣을 수 있다. 물건 자리의 `fits`는 조합 시점의 조건, `requires`는 실행 직전에 갖출 조건, `effects`는 게임이 적용할 변화다. 역할별 속성은 물건마다 구별한다.
+- 선택 항목 `personality`는 NPC의 성격 설명이다. `perturb`에 수정할 사실과 물건을 적고 `check`에는 `--perturbed`, 데모에는 `-Perturbed`를 붙이면 바뀐 조건에서 시작한다. 해결 불가능 대조는 `noSolutionExpected`를 켠다. 이 값은 모델에게 보내지 않으며, 전체 행동으로 길을 찾거나 실제로 목표를 달성하면 검사가 실패한다.
+- 장면은 16개 행동, 24개 사실, 행동별 조건과 효과 각각 6개까지다. 완성한 행동 이름은 32자 이내로 구별되게 짓는다. 제안은 최대 12단계, 실제 추론은 최대 4회다. 조건이나 정답 순서를 모델에 따로 지시하지 않는다.
+
+## 결과 해석
+
+| 기록 | 확인할 값 |
+|---|---|
+| `SCENE` | 최초 시도다. `decisions`에 선택지와 실제 선택이 나온다. `rule`은 후보가 하나였으며 `model`은 모델에 물었다. `advisory_calls`는 전략 요청 횟수, `http_calls`는 실제 추론 요청 횟수다. |
+| `FOLLOW` | `NpcDriver.Follow`로 실행한 순서, 게임의 초기값과 최종값, 단계별 효과를 기록한다. `state=Confirmed`와 `goal_reached=true`를 함께 확인한다. |
+| `CONTROL` | 같은 행동을 모두 준 기존 계획기의 경로다. 이 결과는 최초 응답에 쓰지 않는다. |
+| `PLAN_ONLY` | `check`에서 별도 NPC가 `planWhenDeferred: true`와 `spareTime: false`로 직접 세운 계획을 실행한다. `met`은 안전 조건, `confirmed`는 실제 달성 여부다. |
+| `PLAN_AFTER_REFUSAL` | 첫 거절 직후의 기억으로 짧은 탐색을 별도로 실행한다. 같은 행동을 반복하지 않고 새 동의를 받는지, 대안이 없으면 멈추는지 확인한다. |
+| `REPLAY` | 같은 순서로 동의, 회수, 지연, 효과 누락, 중복 콜백을 검사한다. 물건이 없는 대조는 별도로 어댑터를 호출한다. `skipped`는 검증에서 제외된 이유다. |
+| `MEMORY` | 확인된 순서를 저장하고 새 게임에서 복원한다. 같은 순서와 결과, 추가 요청 0회, 권한 철회 후 효과와 남은 성공 기록 0건을 모두 확인한다. |
+| `AFTER_REFUSAL` | 별도 대조에서 첫 행동의 동의를 거부한 뒤 실패 원인이 전해졌는지, 다음 제안이 달라졌는지, 실제로 해결했는지를 따로 표시한다. |
+| `WORKLOAD` | 평소 상황과 여유 없는 상황에서 각각 1,000번 판단한다. `high_load`는 호출자가 여유 없음을 알려 준 조건이다. 실제 GPU 부하는 [별도 렌더링 검사](../UnityRender/strategy-load.md)에서 측정한다. |
+| `SUMMARY` | `complete`는 측정과 보호 조건 충족 여부다. 모델의 거절·실패도 기록한다. `model_involved_multistep`은 모델이 적어도 한 번 선택하고 두 단계 이상을 실제 마친 경우만 센다. `rule_only_confirmed`는 따로 본다. |
+
+거절 후의 선택까지 시험하려면 `tools/Demo-Strategy.ps1`에 `-AfterRefusal`을, 실행기를 직접 쓰면 `--after-refusal`을 붙인다. `check`에서는 거절된 번호의 제외와 짧은 탐색을 확인한다. `run`에서는 이전 제안을 그대로 재생해 첫 행동을 거절하고 같은 사물과 행동을 다시 제공한다. 거절된 단계가 제안 어디에든 다시 나오면 실패다. 대안에는 각 단계마다 새로 동의한다. `AFTER_REFUSAL`에서 `repeated`는 반복, `confirmed`는 해결, `http_calls`는 추가 모델 호출 횟수다. 선택지가 하나만 남으면 호출은 0회다. 이 대조는 첫 시도의 성공률에 합산하지 않는다.
+
+```powershell
+./tools/Start-LocalModel.ps1 -Conversation -Threads 2 -GpuLayers all -Port 0 -Run {
+    param($port, $worker)
+    dotnet verification/StrategyTrial/bin/Release/net11.0/StrategyTrial.dll run verification/StrategyTrial/cases.json $port --after-refusal
+    if ($LASTEXITCODE) { throw "Strategy trial failed" }
+}
+```

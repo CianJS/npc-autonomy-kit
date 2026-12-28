@@ -1,3 +1,4 @@
+using System.Globalization;
 using Npc.Decision;
 using Npc.Execution;
 
@@ -21,9 +22,18 @@ public sealed record PlanStep(IReadOnlyList<FactRange> Requires, IReadOnlyList<F
 /// </summary>
 public sealed record Aim(IReadOnlyList<FactRange> Done, string? Need = null, int MaxSteps = 8, int MaxStates = 512);
 
+/// <summary>경로를 실제로 찾아본 목표가 막힌 까닭.</summary>
+public enum PlanImpasse
+{
+    /// <summary>지금 쓸 수 있는 단계로 이를 수 있는 상태를 모두 보았지만 길이 없다.</summary>
+    NoRoute,
+    /// <summary>MaxSteps나 MaxStates에 걸려 끝까지 찾지 못했다. 길이 없다는 뜻은 아니다.</summary>
+    BudgetExhausted
+}
+
 public sealed partial class NpcAgent
 {
-    private sealed record Route(string? Blocked, IReadOnlyList<string> Steps);
+    private sealed record Route(string? Blocked, IReadOnlyList<string> Steps, PlanImpasse? Impasse = null);
 
     // Detour는 하던 일로 시작하지 않는 경로다. 비용이 같으면 하던 일을 잇는 쪽을 먼저 본다.
     // Spent는 이 경로가 이미 쓴 사건이다. 사건을 쓰지 않은 경로는 null로 두어 할당하지 않는다.
@@ -57,12 +67,9 @@ public sealed partial class NpcAgent
 
         public void Add(Opportunity option)
         {
-            static bool Bad(IReadOnlyList<FactRange>? ranges) =>
-                ranges == null || ranges.Any(r => r == null || string.IsNullOrWhiteSpace(r.Fact) || r.Min > r.Max);
             if (option.Step is not { } step || option.Goal.Aim is not { } aim)
                 throw new ArgumentException($"'{option.Id}' needs both a step and a goal with an aim.");
-            if (Bad(step.Requires) || step.Effects == null || step.Effects.Any(e => e == null || string.IsNullOrWhiteSpace(e.Fact)) ||
-                step.Cost < 1 || Bad(aim.Done) || aim.Done.Count == 0 || aim.Need != null && string.IsNullOrWhiteSpace(aim.Need) ||
+            if (Bad(step) || Bad(aim.Done) || aim.Done.Count == 0 || aim.Need != null && string.IsNullOrWhiteSpace(aim.Need) ||
                 aim.MaxSteps < 1 || aim.MaxStates < 1)
                 throw new ArgumentException($"Invalid step or aim: '{option.Id}'.");
             if (!Aims.TryGetValue(option.Goal.Id, out var known)) Aims.Add(option.Goal.Id, aim);
@@ -78,10 +85,32 @@ public sealed partial class NpcAgent
         : new System.Collections.ObjectModel.ReadOnlyDictionary<string, IReadOnlyList<string>>(planning.Routes
             .Where(r => r.Value.Blocked == null).ToDictionary(r => r.Key, r => r.Value.Steps, StringComparer.Ordinal));
 
+    private static readonly IReadOnlyDictionary<string, PlanImpasse> NoImpasses =
+        new System.Collections.ObjectModel.ReadOnlyDictionary<string, PlanImpasse>(new Dictionary<string, PlanImpasse>());
+
+    // 막힌 목표가 있을 때만 할당한다.
+    private static IReadOnlyDictionary<string, PlanImpasse> Stuck(Planning? planning)
+    {
+        if (planning == null) return NoImpasses;
+        Dictionary<string, PlanImpasse>? stuck = null;
+        foreach (var pair in planning.Routes)
+            if (pair.Value.Impasse is { } impasse) (stuck ??= new(StringComparer.Ordinal)).Add(pair.Key, impasse);
+        return stuck == null ? NoImpasses : new System.Collections.ObjectModel.ReadOnlyDictionary<string, PlanImpasse>(stuck);
+    }
+
     private static bool Helps(Opportunity option, string need) => option.Policy?.Serves?.Need == need || option.Goal.Aim?.Need == need;
 
-    private static bool Ready(PlanStep step, IReadOnlyDictionary<string, int> facts) =>
-        step.Requires.All(r => facts.TryGetValue(r.Fact, out int value) && value >= r.Min && value <= r.Max);
+    private static bool Bad(IReadOnlyList<FactRange>? ranges) =>
+        ranges == null || ranges.Any(r => r == null || string.IsNullOrWhiteSpace(r.Fact) || r.Min > r.Max);
+
+    /// <summary>게임이 넘긴 단계의 형식이 잘못됐다. StrategyProblem도 같은 기준을 쓴다.</summary>
+    internal static bool Bad(PlanStep step) => Bad(step.Requires) || step.Effects == null ||
+        step.Effects.Any(e => e == null || string.IsNullOrWhiteSpace(e.Fact)) || step.Cost < 1;
+
+    internal static bool Holds(IReadOnlyList<FactRange> ranges, IReadOnlyDictionary<string, int> facts) =>
+        ranges.All(r => facts.TryGetValue(r.Fact, out int value) && value >= r.Min && value <= r.Max);
+
+    private static bool Ready(PlanStep step, IReadOnlyDictionary<string, int> facts) => Holds(step.Requires, facts);
 
     // 지금 시작할 수 없으면 이유를 돌려준다. 직접 받은 명령은 경로와 무관하게 자기 조건만 갖추면 된다.
     private string? OffRoute(Opportunity option, NpcInput input, Planning planning, IEnumerable<Opportunity> library,
@@ -90,8 +119,15 @@ public sealed partial class NpcAgent
         if (input.RequestedId == option.Id) return Ready(option.Step!, input.Facts) ? null : "precondition";
         if (!planning.Routes.TryGetValue(option.Goal.Id, out var route))
             planning.Routes.Add(option.Goal.Id, route = Plot(option.Goal, input, library, held, planning.Offered, valid));
+        // 평소 계획에 길이 없을 때만 제안의 다음 단계를 연다. 길이 열리면 평소 계획이 먼저다.
+        if (option.Proposed && route.Blocked is "no_route" or "plan_budget") return Ready(option.Step!, input.Facts) ? null : "precondition";
         return route.Blocked ?? (route.Steps[0] == option.Id ? null : "not_next");
     }
+
+    // 평소 계획에 길이 없는데 제안만 믿고 여는 단계임을 사유에 남긴다. 사유는 하던 일과 함께 저장되므로 불러온 뒤에도 평소 일과 구별된다.
+    private static Evaluation Signed(Opportunity option, NpcInput input, Planning planning, Evaluation result) =>
+        option.Proposed && result.Status == Eligibility.Allowed && input.RequestedId != option.Id && planning.Routes[option.Goal.Id].Blocked != null
+            ? result with { Reason = StrategyPrimitive.Sign(result.Reason) } : result;
 
     private Route Plot(Goal goal, NpcInput input, IEnumerable<Opportunity> library, Activity? held, Opportunity? offered,
         Func<Activity, bool>? valid)
@@ -101,10 +137,20 @@ public sealed partial class NpcAgent
         bool Held(Opportunity o) => held != null && o.Id == held.ActionId && o.TargetId == held.TargetId;
         // 지금 막힌 행동은 뒤 단계로도 쓰지 않는다. 조건을 갖췄는데 게임이 거부하는 행동도 막힌 것으로 본다.
         // 그러지 않으면 금지된 지름길 때문에 하던 대안을 매번 버린다.
-        bool Usable(Opportunity o) => Occupied(o.Id, o.TargetId, held) == null &&
-            Gate(o, input) is { Status: Eligibility.Allowed } allowed &&
-            (valid == null || Held(o) || !Ready(o.Step!, input.Facts) || valid(Attempt(o, allowed)));
-        var steps = library.Where(o => o.Step != null && o.Goal.Id == goal.Id && Usable(o))
+        bool waiting = false;
+        bool Usable(Opportunity o)
+        {
+            // 중단, 쿨다운, 예약, 시작 전처럼 기다리면 풀리는 단계가 빠졌으면 길이 없어도 막혔다고 단정하지 않는다.
+            if (Occupied(o.Id, o.TargetId, held) != null || Tick < o.Goal.StartsAt || Reserved(o))
+            {
+                waiting = true;
+                return false;
+            }
+            return Gate(o, input) is { Status: Eligibility.Allowed } allowed &&
+                (valid == null || Held(o) || !Ready(o.Step!, input.Facts) || valid(Attempt(o, allowed)));
+        }
+        // 제안에서만 나온 단계로는 평소 경로를 만들지 않는다. 섞으면 제안과 다른 순서가 생긴다.
+        var steps = library.Where(o => o.Step != null && o.Goal.Id == goal.Id && !(o.Proposed && StrategyPrimitive.IsAction(o.Id)) && Usable(o))
             .OrderBy(o => o.Id, StringComparer.Ordinal).ToArray();
         // 하던 일은 남은 시간만큼만 비용으로 센다.
         long Left(Opportunity o) => !Held(o) ? o.Step!.Cost : held!.Policy.Duration == 0 ? 0
@@ -113,16 +159,46 @@ public sealed partial class NpcAgent
         var again = offered == null || offered.Goal.Id != goal.Id ? null
             : offered.Incident?.EventId != held!.CauseEventId ? Gate(offered, input).Status == Eligibility.Allowed ? offered : null
             : offered.Incident == null ? offered : null;
-        return Search(aim, input.Facts, steps, Left, Held, again);
+        var route = Search(aim, input.Facts, steps, Left, Held, again);
+        // 쓸 수 있는 단계가 하나도 없으면 찾아본 것이 아니라 게임이 허용하지 않은 것이다.
+        return route.Impasse != null && (waiting || steps.Length == 0) ? route with { Impasse = null } : route;
     }
 
     // 실행기가 시작할 때 만드는 것과 같은 모습으로 게임에 미리 묻는다.
-    private Activity Attempt(Opportunity option, Evaluation allowed)
+    internal Activity Attempt(Opportunity option, Evaluation allowed)
     {
         var policy = option.Policy ?? DefaultPolicy;
         return new(new Intent(Execution.Version + 1, null, null, null), option.Id, option.TargetId, CommandResult.None, allowed.Reason, policy,
             policy.NeedsConsent ? ActionPhase.AwaitingConsent : ActionPhase.Running, policy.Duration, 0, 0, null, false, allowed.EvidenceId)
             { GoalUntil = Deadline(option), CauseEventId = option.Incident?.EventId };
+    }
+
+    internal static readonly IStrategyModel PrimitivePlanner = new LocalPlanner();
+
+    // 사물까지 펼친 뒤의 추가 행동에 기존 탐색을 적용한다. 게임이나 NPC를 작업 스레드에서 읽지 않는다.
+    private sealed class LocalPlanner : IStrategyModel
+    {
+        public Task<IReadOnlyList<int>?> ProposeAsync(StrategyProblem problem, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var goal = new Goal(problem.GoalId, 0);
+            var options = problem.Candidates.Select(i => problem.Primitives[i])
+                .Select((p, i) => new Opportunity(i.ToString("D2", CultureInfo.InvariantCulture), p.TargetId,
+                    goal, _ => Evaluation.Block("preview")) { Step = p.Step })
+                .ToArray();
+            var aim = problem.Aim with
+            {
+                MaxStates = Math.Min(64, problem.Aim.MaxStates),
+                MaxSteps = Math.Min(StrategyProblem.MaxSteps, problem.Aim.MaxSteps)
+            };
+            var path = Search(aim, problem.Facts, options, o => o.Step!.Cost, _ => false, null);
+            cancellationToken.ThrowIfCancellationRequested();
+            var order = path.Steps.Select(id => problem.Candidates[int.Parse(id, CultureInfo.InvariantCulture)]).ToArray();
+            // 평소 계획기는 경계값을 잘라도 되지만 전략은 모든 효과를 정확히 확인할 수 있어야 한다.
+            if (order.Length > 0 && new StrategyPath(aim, order.Select(i => problem.Primitives[i]).ToArray())
+                .Judge(0, problem.Facts) != PathFlaw.None) order = Array.Empty<int>();
+            return Task.FromResult<IReadOnlyList<int>?>(order);
+        }
     }
 
     // 비용이 작은 상태부터 펼친다. 조건에 나오지 않는 사실은 상태를 늘리지 않도록 무시한다.
@@ -168,7 +244,7 @@ public sealed partial class NpcAgent
                 cut |= next.Length != 0;
                 continue;
             }
-            if (expanded++ == aim.MaxStates) return new("plan_budget", Array.Empty<string>());
+            if (expanded++ == aim.MaxStates) return new("plan_budget", Array.Empty<string>(), PlanImpasse.BudgetExhausted);
             node.Earlier = earlier;
             seen[key] = node;
             foreach (var option in next)
@@ -186,6 +262,7 @@ public sealed partial class NpcAgent
                     node.Depth == 0 ? !held(option) : node.Detour, node.Depth + 1, spent));
             }
         }
-        return new(cut ? "plan_budget" : "no_route", Array.Empty<string>());
+        return cut ? new("plan_budget", Array.Empty<string>(), PlanImpasse.BudgetExhausted)
+            : new("no_route", Array.Empty<string>(), PlanImpasse.NoRoute);
     }
 }

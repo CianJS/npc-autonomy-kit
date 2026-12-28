@@ -90,7 +90,7 @@ public sealed partial class NpcAgent
             EnsureAlive();
             if (ReferenceEquals(_persona, value)) return;
             _persona = value;
-            _last = null;
+            DropPlans();
             DiscardDialogue();
         }
     }

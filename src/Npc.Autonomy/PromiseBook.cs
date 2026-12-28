@@ -510,7 +510,7 @@ public sealed partial class NpcAgent
     internal Deed Forfeit(JobOffer offer, string reason)
     {
         EnsureAlive();
-        _last = null;
+        DropPlans();
         return _runner.Forfeit(offer.ActionId, offer.TargetId, offer.Requester, reason);
     }
 }

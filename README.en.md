@@ -8,6 +8,8 @@ Give a C# game character a set of possible actions, and let them choose based on
 
 The game defines goals and valid actions, advances time, and applies the result. The kit handles choice, reservations, interruptions, cooperation, memory, and restoring an agent. The core runs without a game engine, model, GPU, or network connection.
 
+This source candidate adds optional [strategy requests](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기). When the usual plan fails, describe what nearby objects can do. The kit links necessary steps and asks a local model to choose or decline when several actions fit. The game checks each action and its effects. A confirmed strategy can be recalled offline. Games can enable a [bounded search](verification/UnityRender/strategy-load.md) to find a new plan when inference would be too costly. Call `await StrategyAdvisor.PrepareAsync()` during loading to prepare the decision and request code before gameplay. [Try a new scene from JSON](verification/StrategyTrial/README.md).
+
 ## Try the inn
 
 Install Git and the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). The first build may contact NuGet.

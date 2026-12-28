@@ -19,8 +19,12 @@ public sealed partial class NpcAgent : IDisposable
     private ActionRunner _runner;
     private readonly WorkBoard? _board;
     private IDisposable? _claim;
+    // 제안의 단계가 대상 말고 함께 쓰는 물건의 예약. _claim과 함께 얻고 함께 반환한다.
+    private Dictionary<string, IDisposable>? _tools;
     private bool _disposed;
     private Plan? _last;
+    // 막힌 목표가 있는 가장 최근 판단. 시작할 수 없는 비교용 판단도 남기고, 그 일을 시작한 뒤에도 유지한다.
+    private Plan? _stuck;
 
     public NpcAgent(string id, long tick = 0, WorkBoard? board = null,
         IReadOnlyDictionary<string, int>? preferences = null)
@@ -179,10 +183,12 @@ public sealed partial class NpcAgent : IDisposable
             // 단계가 없는 후보는 평가할 때마다 경로 검사용 클로저를 만들지 않도록 밖에서 나눈다.
             rules[i] = new ActionRule(option.Id, option.Step == null
                 ? input => Evaluate(option, input, scores, drive, null)
-                : input => Evaluate(option, input, scores, drive, () => OffRoute(option, input, planning!, library ?? index.Values, held, valid)));
+                : input => Signed(option, input, planning!,
+                    Evaluate(option, input, scores, drive, () => OffRoute(option, input, planning!, library ?? index.Values, held, valid))));
         }
 
         string? Target(string key) => index.TryGetValue(key, out var choice) ? choice.TargetId : null;
+        _stuck = null;
         // 비교 전용 판단은 실행기와 _last를 바꾸지 않는다. revision 0은 시작할 수 없다.
         var revision = held != null ? 0 : _runner.Observe(request, request == null ? null : Target(request), requester);
         var input = Read(revision, request, facts);
@@ -191,10 +197,21 @@ public sealed partial class NpcAgent : IDisposable
         if (request == null && margin is { } lead && Needs.Count != 0) drive = ChooseNeed(choices, open, input, lead);
         var result = Decider.Decide(input, open);
         if (drive?.Id != CurrentGoal?.Need) ChangeGoal(drive == null ? null : new NeedGoal(drive.Id, Tick));
-        var plan = new Plan(result, result.SelectedId == null ? null : index[result.SelectedId], scores, Found(planning));
+        // 명령을 다루는 판단은 스스로 좇는 목표가 막혔다는 근거로 쓰지 않는다.
+        var impasses = request == null ? Stuck(planning) : NoImpasses;
+        var plan = new Plan(result, result.SelectedId == null ? null : index[result.SelectedId], scores, Found(planning), impasses)
+            { Stuck = impasses.Count == 0 ? null : new(input.Facts, planning!.Aims, index) };
         if (held == null) _last = plan;
+        KeepStuck(plan);
         return plan;
     }
+
+    private void KeepStuck(Plan plan) => _stuck = plan.Stuck == null ? null : plan;
+
+    /// <summary>이 NPC 자신이 내렸고 그 뒤로 다시 판단하거나 상태가 바뀌지 않은 막힌 판단. ID와 시각이 같은 다른 NPC의 것은 아니다.</summary>
+    internal bool IsStuckOn(Plan plan) => ReferenceEquals(_stuck, plan);
+
+    private void DropPlans() => _last = _stuck = null;
 
     private static void Check(Opportunity option, string argument)
     {
@@ -216,7 +233,7 @@ public sealed partial class NpcAgent : IDisposable
             throw new ArgumentException("Invalid incident.", argument);
     }
 
-    private NpcInput Read(long revision, string? request, IReadOnlyDictionary<string, int>? facts)
+    internal NpcInput Read(long revision, string? request, IReadOnlyDictionary<string, int>? facts)
     {
         var memories = Journal.History.Count == 0 ? Array.Empty<Decision.Memory>() :
             Journal.RecallWhere(e => !IsFeedback(e), prioritizePinned: true)
@@ -225,16 +242,27 @@ public sealed partial class NpcAgent : IDisposable
         return new(Id, revision, request, facts ?? EmptyFacts, memories);
     }
 
+    private bool Reserved(Opportunity option) => option.TargetId != null && Taken(option.TargetId) ||
+        ToolsOf(option.Id, option.TargetId) is { } tools && tools.Any(Taken);
+
+    // 진행 중인 자기 일의 예약은 선점으로 보지 않는다.
+    private bool Taken(string target) => _board?.OwnerOf(target) != null
+        && (_claim == null || Execution.Current?.TargetId != target) && _tools?.ContainsKey(target) != true;
+
+    /// <summary>NpcDriver가 따르는 제안의 다음 단계. 저장하지 않는다.</summary>
+    internal StrategyPrimitive? Following { get; set; }
+
+    // 첫 물건은 대상이므로 _claim이 맡는다. 제안을 따르지 않으면 null이다.
+    private IEnumerable<string>? ToolsOf(string actionId, string? targetId) => Following is { Objects.Count: > 1 } step &&
+        step.TargetId == targetId && (step.Id == actionId || step.ActionId == actionId) ? step.Objects.Skip(1) : null;
+
     // 경로와 점수를 따지기 전에 지금 이 후보가 열려 있는지 본다. 아직 받지 않은 부탁을 견줄 때는 requester를 직접 준다.
     private Evaluation Gate(Opportunity option, NpcInput input, string? requester = null)
     {
         var goal = option.Goal;
         if (Tick < goal.StartsAt) return Evaluation.Block("goal_pending");
         if (Tick >= goal.Until) return Evaluation.Block("goal_expired");
-        // 진행 중인 자기 일의 예약은 선점으로 보지 않는다.
-        if (option.TargetId != null && _board?.OwnerOf(option.TargetId) != null
-            && (_claim == null || Execution.Current?.TargetId != option.TargetId))
-            return Evaluation.Block("reserved");
+        if (Reserved(option)) return Evaluation.Block("reserved");
         if (option.Incident is { } incident && Unready(option, Noticed(incident.EventId), Underway(option)) is { } unready)
             return Evaluation.Block(unready);
         var evaluation = option.Evaluate(input) ?? throw new InvalidOperationException("Missing evaluation.");
@@ -307,7 +335,7 @@ public sealed partial class NpcAgent : IDisposable
     {
         if (plan != _last || plan?.Selected is not { } choice) return false;
         _last = null;
-        var started = Reserve(choice.TargetId,
+        var started = Reserve(choice.Id, choice.TargetId,
             () => _runner.TryStart(plan.Decision, choice.Policy ?? DefaultPolicy, valid, _ => choice.TargetId, Deadline(choice), choice.Incident?.EventId));
         if (started) Began(choice);
         return started;
@@ -337,10 +365,10 @@ public sealed partial class NpcAgent : IDisposable
         _runner.AdvanceTo(tick);
         UpdateNeeds(tick);
         ReleaseIfIdle();
-        _last = null;
+        DropPlans();
     }
 
-    private void InvalidatePlan() { _last = null; _runner.Invalidate(); }
+    private void InvalidatePlan() { DropPlans(); _runner.Invalidate(); }
     public void Invalidate() { EnsureAlive(); DiscardDialogue(); InvalidatePlan(); }
     public bool TryComplete(Guid token, Func<Activity, bool> valid)
     {
@@ -365,7 +393,8 @@ public sealed partial class NpcAgent : IDisposable
     public bool TryResume(Guid token, Func<Activity, bool> valid)
     {
         if (_disposed || Execution.Current != null || Execution.Suspended is not { } job || token != SuspendedToken ||
-            !Reserve(job.TargetId, () => _runner.TryResume(token, valid))) return false;
+            !Reserve(job.ActionId, job.TargetId, () => _runner.TryResume(token, valid))) return false;
+        _stuck = null;
         _spent = LastDeed;
         return true;
     }
@@ -377,54 +406,80 @@ public sealed partial class NpcAgent : IDisposable
     {
         if (_disposed || token != CurrentToken ||
             Execution.Current is not { Phase: ActionPhase.RetryWait, RetryIn: 0 } job) return false;
-        if (cancelIfReserved && job.TargetId != null && _board?.OwnerOf(job.TargetId) != null)
+        if (cancelIfReserved && (job.TargetId != null && Taken(job.TargetId) || ToolsOf(job.ActionId, job.TargetId)?.Any(Taken) == true))
         {
             TryCancel(token, "reserved");
             return false;
         }
-        return Reserve(job.TargetId, () => _runner.TryRetry(token, valid));
+        if (!Reserve(job.ActionId, job.TargetId, () => _runner.TryRetry(token, valid))) return false;
+        _stuck = null;
+        return true;
     }
 
-    // 두 NPC가 같은 대상을 고른 뒤 한쪽이 먼저 시작했을 수 있다.
-    private bool Reserve(string? target, Func<bool> start)
+    // 두 NPC가 같은 대상을 고른 뒤 한쪽이 먼저 시작했을 수 있다. 함께 쓰는 물건까지 모두 얻어야 시작한다.
+    private bool Reserve(string action, string? target, Func<bool> start)
     {
         if (_board == null || target == null) return start();
         var claim = _board.TryReserve(target, Id);
         if (claim == null) return false;
+        Dictionary<string, IDisposable>? tools = null;
         try
         {
+            foreach (var tool in ToolsOf(action, target) ?? Array.Empty<string>())
+            {
+                if (_board.TryReserve(tool, Id) is not { } held) return false;
+                (tools ??= new(StringComparer.Ordinal)).Add(tool, held);
+            }
             if (!start()) return false;
-            _claim = claim;
+            (_claim, _tools) = (claim, tools);
             return true;
         }
         finally
         {
-            if (_claim != claim) claim.Dispose();
+            if (_claim != claim)
+            {
+                claim.Dispose();
+                Release(tools);
+            }
         }
+    }
+
+    private static void Release(Dictionary<string, IDisposable>? tools)
+    {
+        if (tools == null) return;
+        foreach (var held in tools.Values) held.Dispose();
+    }
+
+    private void ReleaseClaims()
+    {
+        _claim?.Dispose();
+        Release(_tools);
+        (_claim, _tools) = (null, null);
     }
 
     private bool ReleaseIfIdle(bool result)
     {
+        // 완료, 취소, 승인, 중단, 실패로 하던 일이 달라지면 그 전에 막혔다는 판단도 지난 것이다.
+        if (result) _stuck = null;
         ReleaseIfIdle();
         return result;
     }
 
     private void ReleaseIfIdle()
     {
-        if (Execution.Current == null || Execution.Current.Phase == ActionPhase.RetryWait)
-        {
-            _claim?.Dispose();
-            _claim = null;
-        }
+        if (Execution.Current == null || Execution.Current.Phase == ActionPhase.RetryWait) ReleaseClaims();
     }
 
     /// <summary>대본 전환 등으로 이전 판단, 진행 중인 일, 중단했던 일을 모두 무효화한다.</summary>
     public void Stop(string reason = "stopped")
     {
         Invalidate();
-        if (Execution.Current != null) TryCancel(CurrentToken, reason);
+        if (Execution.Current != null && TryCancel(CurrentToken, reason)) Halted = LastDeed;
         if (Execution.Suspended != null) TryCancel(SuspendedToken, reason);
     }
+
+    /// <summary>Stop이 거둔 마지막 일. 동의를 기다리던 중이었어도 상대가 거절한 것은 아니다.</summary>
+    internal Deed? Halted { get; private set; }
 
     public void Dispose()
     {
@@ -432,8 +487,8 @@ public sealed partial class NpcAgent : IDisposable
         // 해제는 실행 버전을 더 올릴 수 없는 상태에서도 성공해야 한다.
         _disposed = true;
         DiscardDialogue();
-        _last = null;
-        _claim?.Dispose();
-        _claim = null;
+        DropPlans();
+        Following = null;
+        ReleaseClaims();
     }
 }

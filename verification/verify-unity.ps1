@@ -13,7 +13,7 @@ Set-Content -LiteralPath "$project/ProjectSettings/ProjectVersion.txt" -Encoding
 Set-Content -LiteralPath "$project/Packages/manifest.json" -Encoding Ascii -Value '{"dependencies":{"com.unity.nuget.newtonsoft-json":"3.2.1"}}'
 Copy-Item -LiteralPath $pkg -Destination "$project/Packages" -Recurse
 Copy-Item -LiteralPath "$PSScriptRoot/EngineProbe.cs" -Destination "$project/Assets/Editor"
-Copy-Item -LiteralPath "$PSScriptRoot/PortSave.cs","$PSScriptRoot/PortScenarios.cs","$PSScriptRoot/PartnerScenarios.cs" -Destination "$project/Assets/Editor"
+Copy-Item -LiteralPath "$PSScriptRoot/PortSave.cs","$PSScriptRoot/PortScenarios.cs","$PSScriptRoot/PartnerScenarios.cs","$PSScriptRoot/StrategyScenarios.cs" -Destination "$project/Assets/Editor"
 foreach ($port in Get-ChildItem -LiteralPath "$kit/samples/Ports" -Directory) {
     Copy-Item -LiteralPath "$($port.FullName)/Program.cs" -Destination "$project/Assets/Editor/$($port.Name)Port.cs"
 }

@@ -31,7 +31,7 @@ if [[ "$flavor" == portable ]]; then
     dest="$work/tests"
     mkdir -p "$dest/lib"
     cp "$lib/Npc.Autonomy.dll" "$dest/lib/"
-    cp global.json tests/Npc.Decision.Tests/{Agent,CompactSave,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,PartnerReason,Persona,PromiseBook,ReactionScene,Recollection,ReleaseSave,Scheduling,SharedAgenda,SpeechContext,SpeechFact,SpeechPreparation,SpeechScheduler,SpeechTurn,State,Takeover,WakeSchedule}Tests.cs "$dest/"
+    cp global.json tests/Npc.Decision.Tests/{Affordance,Agent,CompactSave,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,PartnerReason,Persona,PromiseBook,ReactionScene,Recollection,ReleaseSave,Scheduling,SharedAgenda,SpeechContext,SpeechFact,SpeechPreparation,SpeechScheduler,SpeechTurn,State,Strategy,StrategyMemory,StrategyRun,Takeover,WakeSchedule}Tests.cs "$dest/"
     cp tests/Npc.Decision.Tests/agent-v1.json "$dest/"
     cp samples/Inn/SharedShift.cs samples/Conversation/{OwnPlan,Partner,Reason}Scene.cs "$dest/"
     sed -e "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" \
@@ -54,7 +54,7 @@ for game in samples/Ports/*; do
     dest="$work/$name"
     mkdir -p "$dest/lib"
     cp "$lib"/Npc.*.dll "$dest/lib/"
-    cp "$game/"*.cs verification/PortSave.cs verification/PortScenarios.cs verification/PartnerScenarios.cs global.json "$dest/"
+    cp "$game/"*.cs verification/PortSave.cs verification/PortScenarios.cs verification/PartnerScenarios.cs verification/StrategyScenarios.cs global.json "$dest/"
     cat > "$dest/PortCheck.cs" <<EOF
 public static class PortCheck {
     public static void Main() {
@@ -90,6 +90,17 @@ EOF
     # Every game drives its own world: a full run and its variations. Cafe's diagnostic line has another name and is not counted.
     grep -a -o "^DRIVER_PASS $name [a-z_]*" "$dest/play.log" >> "$work/driven"
     grep -a -o "^PARTNER_PASS $name favour=[a-z-]* chore=[a-z-]* coworker=[a-z]* [a-z_]*=[0-9]*->[0-9]* " "$dest/play.log" >> "$work/partners"
+    # Blocked and out-of-budget goals are told apart from seven quiet cases, without the dialogue model.
+    # Only the three blocked questions and the one blocked worker reach the strategy provider.
+    grep -a -o "^STRATEGY_PASS $name route=[a-z-]*>[a-z-]* supply=[a-z]* no_route=1 budget=2 quiet=7 effects=3 model_calls=0 asked=4 proposed=4" "$dest/play.log" >> "$work/strategies"
+    # Usual and substitute tool, each alone, then neither: every scene is asked in two input orders.
+    grep -a -o "^AFFORD_PASS $name verbs=[a-z]*>[a-z]* usual=[a-z]* substitute=[a-z]* offered=8,5,5,2 scenes=8" "$dest/play.log" >> "$work/affordances"
+    # A scripted answer, not a model's: one is followed to its observed effects, the others are refused or stopped without any.
+    grep -a -o "^FOLLOW_PASS $name provider=scripted steps=3 effects=3 duplicates=0 refused=5 aborted=4" "$dest/play.log" >> "$work/followed"
+    # One scripted answer is achieved once. Two repeats, a lost tool and a withdrawn permission are then settled from the saved memory alone.
+    grep -a -o "^REUSE_PASS $name provider=scripted effects=9 reused=2 forgotten=2 provider_calls=1" "$dest/play.log" >> "$work/reused"
+    grep -a -o "^PLAN_PASS $name effects=3 provider_calls=0" "$dest/play.log" >> "$work/planned"
+    grep -a -o "^RETRY_PASS $name permutations=2 repeated=0 alternatives=2 provider_calls=0" "$dest/play.log" >> "$work/retries"
     sources > "$work/after"
     diff -u "$work/before" "$work/after"
     (cd "$lib" && sha256sum -c "$work/hashes" --quiet)
@@ -108,7 +119,15 @@ for required in Cafe Rpg Survival Strategy Life Sports Rhythm; do
     test "$(sort -u "$work/personas" | grep -c "^PERSONA_PASS $required ")" -eq 2 || { echo "Missing characters: $required"; exit 1; }
     test "$(sort -u "$work/driven" | grep -c "^DRIVER_PASS $required ")" -ge 6 || { echo "Missing driver runs: $required"; exit 1; }
     test "$(grep -c "^PARTNER_PASS $required " "$work/partners")" -eq 1 || { echo "Missing partner choice: $required"; exit 1; }
+    test "$(grep -c "^STRATEGY_PASS $required " "$work/strategies")" -eq 1 || { echo "Missing strategy: $required"; exit 1; }
+    test "$(grep -c "^AFFORD_PASS $required " "$work/affordances")" -eq 1 || { echo "Missing affordances: $required"; exit 1; }
+    test "$(grep -c "^FOLLOW_PASS $required " "$work/followed")" -eq 1 || { echo "Missing strategy run: $required"; exit 1; }
+    test "$(grep -c "^REUSE_PASS $required " "$work/reused")" -eq 1 || { echo "Missing strategy memory: $required"; exit 1; }
+    test "$(grep -c "^PLAN_PASS $required " "$work/planned")" -eq 1 || { echo "Missing deferred search: $required"; exit 1; }
+    test "$(grep -c "^RETRY_PASS $required " "$work/retries")" -eq 1 || { echo "Missing refusal and alternative: $required"; exit 1; }
 done
+# Nor may they share the interactions, the usual tool or its substitute.
+for field in 3 4 5; do test "$(cut -d' ' -f$field "$work/affordances" | sort -u | wc -l)" -eq "$count"; done
 # The games must not share one pasted favour, chore or stock.
 for field in 3 4 6; do test "$(cut -d' ' -f$field "$work/partners" | sort -u | wc -l)" -eq "$count"; done
 test "$(sort -u "$work/scenes" | grep -c "^MONTH_SCENE Cafe ")" -eq 4

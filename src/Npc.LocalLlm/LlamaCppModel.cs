@@ -18,8 +18,14 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
     public LlamaCppModel(int port, bool singleSentence)
     {
         _singleSentence = singleSentence;
+        _http = Connect(port, TimeSpan.FromSeconds(15));
+    }
+
+    // 같은 PC의 서버에만 연결한다. 프록시, 리디렉션, 쿠키를 쓰지 않고 응답 크기와 시간을 제한한다.
+    internal static HttpClient Connect(int port, TimeSpan limit)
+    {
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
-        _http = new HttpClient(new HttpClientHandler
+        return new HttpClient(new HttpClientHandler
         {
             UseProxy = false,
             AllowAutoRedirect = false,
@@ -28,7 +34,7 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
         {
             BaseAddress = new Uri($"http://127.0.0.1:{port}/"),
             MaxResponseContentBufferSize = 32768,
-            Timeout = TimeSpan.FromSeconds(15)
+            Timeout = limit
         };
     }
 
@@ -58,15 +64,22 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
             Grammar = selection ? $"root ::= [{Labels.Substring(0, prompt.Choices.Count)}]" : null,
             Limit = selection ? 2 : 32
         };
+        return Accept(prompt, request, await PostAsync(_http, request, transportToken, cancellationToken).ConfigureAwait(false));
+    }
+
+    // transportToken은 연결을 끊고, cancellationToken은 응답을 버리기만 한다.
+    internal static async Task<Response?> PostAsync(HttpClient http, Request request, CancellationToken transportToken,
+        CancellationToken cancellationToken)
+    {
         using var body = new ByteArrayContent(Serialize(request));
         body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         cancellationToken.ThrowIfCancellationRequested();
-        using var response = await _http.PostAsync("completion", body, transportToken).ConfigureAwait(false);
+        using var response = await http.PostAsync("completion", body, transportToken).ConfigureAwait(false);
         // 취소된 호출은 끝까지 받은 응답도 쓰지 않는다.
         cancellationToken.ThrowIfCancellationRequested();
         response.EnsureSuccessStatusCode();
         using var content = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        return Accept(prompt, request, (Response?)new DataContractJsonSerializer(typeof(Response)).ReadObject(content));
+        return (Response?)new DataContractJsonSerializer(typeof(Response)).ReadObject(content);
     }
 
     // 서버는 프롬프트 묶음을 읽는 도중에는 취소를 받지 못한다. 조금씩 늘려 보내면 실제 요청이 조각 하나만 기다린다.

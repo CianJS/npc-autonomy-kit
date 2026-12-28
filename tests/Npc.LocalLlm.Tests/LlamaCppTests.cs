@@ -451,7 +451,7 @@ public sealed class LlamaCppTests
         return (await result, request);
     }
 
-    private static TcpListener Listen(out int port)
+    internal static TcpListener Listen(out int port)
     {
         var server = new TcpListener(IPAddress.Loopback, 0);
         server.Start();
@@ -459,7 +459,7 @@ public sealed class LlamaCppTests
         return server;
     }
 
-    private static async Task<JsonElement> ReadRequest(NetworkStream stream, CancellationToken token)
+    internal static async Task<JsonElement> ReadRequest(NetworkStream stream, CancellationToken token)
     {
         // Read a byte per character so Content-Length also works for UTF-8 Korean.
         using var reader = new StreamReader(stream, Encoding.Latin1, false, 1024, leaveOpen: true);
@@ -473,7 +473,7 @@ public sealed class LlamaCppTests
         return JsonSerializer.Deserialize<JsonElement>(Encoding.Latin1.GetBytes(body));
     }
 
-    private static async Task Respond(NetworkStream stream, object response, CancellationToken token,
+    internal static async Task Respond(NetworkStream stream, object response, CancellationToken token,
         string status = "200 OK")
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(response);
