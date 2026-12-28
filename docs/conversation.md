@@ -4,6 +4,8 @@
 
 ## 로컬 실행
 
+Linux x64의 CPU·CUDA 실행과 macOS ARM64 준비 방법은 [엔진 연결 안내의 로컬 대화](engine-adapters.md#로컬-대화)를 참고한다.
+
 Windows x64, PowerShell 7과 .NET 11 SDK로 저장소 루트에서 실행한다. 첫 설치에는 네트워크가 필요하다. 모델 설치 후 대화 내용은 같은 PC의 127.0.0.1로 전송한다. 서버는 추론 슬롯 하나를 사용하며 데모를 닫으면 함께 종료된다.
 
 ```powershell

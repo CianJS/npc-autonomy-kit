@@ -1,0 +1,7 @@
+withdraw	0	brew	wash_cups	{"Game":"Cafe","Id":"barista","Actions":[{"Id":"brew","Target":"kettle","Priority":35},{"Id":"wash_cups","Priority":12}]}
+trust	1	share_seeds	water_flowers	{"Game":"Life","Id":"gardener","Actions":[{"Id":"water_flowers","Priority":20},{"Id":"share_seeds","Priority":12,"Affinity":20,"Partner":"player"}]}
+cue	0	count_in	join_beat	{"Game":"Rhythm","Id":"drummer","Actions":[{"Id":"count_in","Priority":25},{"Id":"join_beat","Priority":8}]}
+decline	1	treat	fetch_supplies	{"Game":"Rpg","Id":"medic","Actions":[{"Id":"fetch_supplies","Priority":12},{"Id":"treat","Target":"traveller","Partner":"player","Priority":22,"NeedsConsent":true}]}
+failure	0	dribble	pass	{"Game":"Sports","Id":"wing","Actions":[{"Id":"dribble","Priority":30,"Cooldown":0},{"Id":"pass","Priority":25}]}
+cooldown	1	load_ferry	send_cart	{"Game":"Strategy","Id":"dispatcher","Actions":[{"Id":"send_cart","Priority":18},{"Id":"load_ferry","Priority":30,"Cooldown":5}]}
+need	0	build_shelter	filter_water	{"Game":"Survival","Id":"scout","Need":"thirst","InitialNeed":40,"RisePerTick":5,"Actions":[{"Id":"build_shelter","Priority":20},{"Id":"filter_water","Priority":10,"Relief":70}]}

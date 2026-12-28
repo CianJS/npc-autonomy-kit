@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>1.0.1</Version>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <KitLib Condition="'$(KitLib)' == ''">../Shared/bin/Release/netstandard2.1</KitLib>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Npc.Engine" HintPath="$(KitLib)/Npc.Engine.dll" Private="true" />
+    <Reference Include="Npc.Autonomy" HintPath="$(KitLib)/Npc.Autonomy.dll" Private="true" />
+    <Compile Include="../Serialization/ProfileJson.cs" Link="ProfileJson.cs" />
+  </ItemGroup>
+</Project>

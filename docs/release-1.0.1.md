@@ -136,6 +136,6 @@ Unity 6000.7.0f1의 숨긴 창에서 3840x2160, 4x MSAA, 렌더링 9회인 고�
 ## 남은 실패와 확인하지 않은 것
 
 - [통합 기록의 남은 실패](integration-1.0.md#남은-실패)는 그대로다. 앞선 렌더링 비교의 실패와 카페 `supplier_teaches`의 고정 기록 불일치가 포함된다.
-- Linux의 실제 모델 실행과 실제 저사양 PC. GitHub Actions의 Linux 장르 이식 검사는 모델 없이 동작한다.
-- 위 표에 없는 엔진 버전, 플랫폼, 모델과 IL2CPP.
+- 후속 [엔진 연결 검사](engine-adapters.md)에서 Linux IL2CPP 플레이어와 Godot .NET을 실행했다. macOS 앱 빌드와 iOS Xcode 프로젝트 생성은 확인했으며 해당 기기 실행과 Android 빌드는 미검증이다.
+- Linux에서 실제 모델로 실행한 [대화 검사](engine-adapters.md#로컬-대화)는 세 설정에서 각각 23개 응답을 표시하고 내용 검사 22개를 통과했다. 실제 저사양 PC는 미검증이다. GitHub Actions의 장르 이식 검사는 모델 없이 동작한다.
 - 공개판과 저장을 주고받을 때의 Unity 직렬화기, 플레이어, IL2CPP, Godot. 공개판과의 교환 결과는 .NET의 System.Text.Json으로 얻었다.

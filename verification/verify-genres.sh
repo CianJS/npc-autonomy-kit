@@ -6,8 +6,8 @@ flavor=${1:-portable}
 tfm=${2:-net10.0}
 case "$tfm" in net10.0|net11.0) ;; *) exit 2 ;; esac
 case "$flavor" in
-    portable) lib=artifacts/com.cianjs.npc-autonomy ;;
-    modular) lib=src/Npc.Autonomy/bin/Release/net10.0 ;;
+    portable) lib=artifacts/com.cianjs.npc-autonomy; core_tfm=netstandard2.1 ;;
+    modular) lib=src/Npc.Autonomy/bin/Release/net10.0; core_tfm=net10.0 ;;
     *) exit 2 ;;
 esac
 work=$(mktemp -d)
@@ -22,7 +22,7 @@ for required in Cafe Rpg Survival Strategy Life Sports Rhythm; do
     test -s "samples/Ports/$required/Program.cs" || { echo "Missing port: $required"; exit 1; }
 done
 sources > "$work/before"
-dotnet build src/Npc.Autonomy -c Release -warnaserror -p:RestoreLockedMode=true -v:q
+dotnet build src/Npc.Autonomy -f "$core_tfm" -c Release -warnaserror -p:RestoreLockedMode=true -v:q
 (cd "$lib" && sha256sum Npc.*.dll) > "$work/hashes"
 cat "$work/hashes"
 if [[ "$flavor" == portable ]]; then
@@ -48,9 +48,11 @@ if [[ "$flavor" == portable ]]; then
 else
     test "$(wc -l < "$work/hashes")" -eq 6
 fi
-count=0
+# Batch the independent consumer projects in one MSBuild invocation. Keep their DLLs and outputs separate.
+echo '<Solution>' > "$work/Ports.slnx"
 for game in samples/Ports/*; do
     name=${game##*/}
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "Invalid port name: $name"; exit 1; }
     dest="$work/$name"
     mkdir -p "$dest/lib"
     cp "$lib"/Npc.*.dll "$dest/lib/"
@@ -65,14 +67,21 @@ public static class PortCheck {
     }
 }
 EOF
-    sed "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" verification/PortProject.csproj > "$dest/Play.csproj"
+    sed "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" verification/PortProject.csproj > "$dest/$name.csproj"
+    printf '  <Project Path="%s/%s.csproj" />\n' "$name" "$name" >> "$work/Ports.slnx"
+done
+echo '</Solution>' >> "$work/Ports.slnx"
+dotnet build "$work/Ports.slnx" -c Release -p:StartupObject=PortCheck -warnaserror -v:q
+count=0
+for game in samples/Ports/*; do
+    name=${game##*/}
+    dest="$work/$name"
     (
         cd "$dest"
         test ! -e src
-        dotnet build Play.csproj -c Release -p:StartupObject=PortCheck -warnaserror -v:q
         cd "bin/Release/$tfm"
         sha256sum -c "$work/hashes"
-        dotnet Play.dll | tee "$dest/play.log"
+        dotnet "$name.dll" | tee "$dest/play.log"
     )
     grep "^SPEECH_FACT_PASS $name " "$dest/play.log" >> "$work/spoken"
     grep "^PROMISE_PASS $name " "$dest/play.log" >> "$work/promised"

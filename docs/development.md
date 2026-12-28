@@ -1,6 +1,6 @@
 # 개발과 모듈별 예제
 
-[처음 시작하기](../README.md) · [기여하기](../CONTRIBUTING.md) · [게임 연결과 저장](ports.md)
+[처음 시작하기](../README.md) · [기여하기](../CONTRIBUTING.md) · [게임 연결과 저장](ports.md) · [엔진 패키지와 플레이어 검사](engine-adapters.md#직접-검증하기)
 
 ## 저장소에서 빌드하고 예제 실행하기
 
