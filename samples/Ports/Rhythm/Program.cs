@@ -158,10 +158,131 @@ public static class RhythmPort
         Console.WriteLine("Rhythm: late " + late.Summary + " steady " + steady.Summary + " restored=continuous");
         Encore.Verify();
         StageWhisper.Verify();
+        MonthOnTour.Verify();
     }
 }
 
 #nullable enable
+// Thirty nights on tour. Before each show Ana decides who sings tomorrow's chorus: Ben, while she keeps the pulse, or herself with no pulse under it.
+// The runs differ only in how late Ben really comes in. The song judges the note. On gala nights (10 and 20) a duet matters more.
+public static class MonthOnTour
+{
+    private const int Nights = 30, Beats = 64;
+    private const string Missed = "벤이 후렴을 맡아 놓고 박자를 놓쳐서 서운하다";
+
+    // A SIMULATED model: it can only say what the prompt tells it. It says nothing about real generation.
+    private sealed class Voice : IDialogueModel
+    {
+        public System.Threading.Tasks.Task<string?> GenerateAsync(DialoguePrompt prompt, System.Threading.CancellationToken token)
+        {
+            var lines = prompt.Messages![0].Content.Split('\n');
+            var motive = lines.FirstOrDefault(l => l.StartsWith("[내 속마음] "));
+            return System.Threading.Tasks.Task.FromResult<string?>(motive != null ? motive.Substring(8) + "." :
+                lines.Any(l => l.EndsWith("벤 (신뢰)")) ? "내일 후렴도 부탁해." : "응, 수고했어.");
+        }
+    }
+
+    private static readonly Opportunity Chorus = new Opportunity("chorus", "chorus-mic", new Goal("band", 0), _ => Evaluation.Allow(40, "knows it"), new ActionPolicy(Duration: 4));
+
+    // One letter per night: o a duet that landed, x a chorus Ben missed, s Ana alone.
+    private static (string Shows, int Points, string Words, string State) Live(Func<int, int> lateMs, bool learns, bool reload)
+    {
+        var ana = new NpcAgent("ana");
+        var ben = new NpcAgent("ben");
+        var agenda = new SharedAgenda();
+        var book = new PromiseBook(agenda);
+        var song = new Song();
+        string shows = "";
+        var words = new List<string>();
+        void Must(bool ok, string what) { if (!ok) throw new InvalidOperationException("Tour: " + what + " after " + shows); }
+        void At(long beat) { ana.AdvanceTo(beat); ben.AdvanceTo(beat); agenda.AdvanceTo(beat); }
+        void Load()
+        {
+            if (!reload) return;
+            var (a, b, plans, deals) = (PortSave.RoundTrip(ana.Capture("tour")), PortSave.RoundTrip(ben.Capture("tour")), PortSave.RoundTrip(agenda.Capture()), PortSave.RoundTrip(book.Capture()));
+            ana.Dispose();
+            ben.Dispose();
+            ana = NpcAgent.Restore("tour", "ana", a);
+            ben = NpcAgent.Restore("tour", "ben", b);
+            agenda = SharedAgenda.Restore(plans);
+            book = PromiseBook.Restore(deals, agenda, ana, ben);
+            song = Song.Load(song.Save());
+        }
+        void Do(params Opportunity[] jobs)
+        {
+            Must(ana.TryStart(ana.Decide(jobs), _ => true), "Ana did not start");
+            At(ana.Tick + 1);
+            Must(ana.TryComplete(ana.CurrentToken, _ => true), "Ana did not finish");
+        }
+        string Say()
+        {
+            var chat = new Conversation("ana", "ben");
+            chat.Hear("ben", "후렴 이야기 좀 하자.");
+            var scene = new SpeechScene(new SpeechProfile("아나", "긴장을 잘하는 연주자", "반말"), "ben", "벤", "공연을 마치고 악기를 싣고 있다")
+                { Motive = cue => cue.Kind == SpeechCueKind.Conflict && cue.Id == Chorus.Id ? Missed : null };
+            var turn = ana.TryBeginSpeech(chat, scene, new DialogueService(new Voice())) ?? throw new InvalidOperationException("Tour: Ana said nothing");
+            turn.Ready.GetAwaiter().GetResult();
+            Must(ana.TryPresentSpeech(turn, chat, scene, out var line), "the line was dropped");
+            return line!.Text;
+        }
+
+        for (int night = 1; night <= Nights; night++)
+        {
+            bool gala = night == 10 || night == 20;
+            long show = night * Beats;
+            string? relies = learns ? "chorus:ben" : null;
+            At(show - 16);
+            Do(new Opportunity("ask-ben", "ben", new Goal("setlist", 0), _ => Evaluation.Allow(gala ? 90 : 45, "a duet"), new ActionPolicy(1) { Teaches = relies }) { Partner = "ben" },
+                new Opportunity("sing-alone", "ana-mic", new Goal("setlist", 0), _ => Evaluation.Allow(30, "no pulse"), new ActionPolicy(1)));
+            bool duet = ana.LastDeed!.ActionId == "ask-ben";
+            if (duet) Must(book.Offer(ben, new JobOffer(book.LastId + 1, "ana", "ben", Chorus.Id, Chorus.TargetId) { StartsAt = show }, new[] { Chorus }, _ => true).Status == OfferStatus.Booked, "Ben did not promise");
+            Load();
+
+            At(show);
+            bool hit = false;
+            if (duet)
+            {
+                Must(book.Begin(book.Due("ben")!.Offer.Id, ben, new[] { Chorus }, _ => true).Status == OfferStatus.Started, "Ben did not come on");
+                At(show + 4);
+                hit = song.Play("ben", Song.Melody, lateMs(night));
+                Must(hit ? ben.TryComplete(ben.CurrentToken, _ => true) : ben.TryFail(ben.CurrentToken, "late"), "the note had no end");
+                foreach (var end in book.Settle(ben))
+                    if (end.Deed != null) ana.ObserveDeed(ana.Journal.LastId + 1, end.Deed, 25);
+            }
+            shows += !duet ? "s" : hit ? "o" : "x";
+            At(show + 4);
+            string part = duet ? Song.Pulse : Song.Melody;
+            Do(new Opportunity(part, part, new Goal("show", 0), _ => Evaluation.Allow(50, "on"), new ActionPolicy(1) { Teaches = duet ? relies : null }));
+            Must(song.Play("ana", part, 30), "Ana missed");
+            ana.LearnFrom(ana.LastDeed!, hit ? 80 : -80);
+            song.NextBar();
+            var said = Say();
+            if (night == 2 || night == 11 || night == Nights) words.Add("night" + night + "=" + said);
+            Load();
+        }
+        var state = ana.Trust.Get("ben") + "/" + ben.Trust.Get("ana") + " " + string.Join(",", ana.Lessons) + " open=" + ana.Bonds.Sum(b => b.Open.Count) + " " + ana.Execution.Version + "/" + ben.Execution.Version;
+        ana.Dispose();
+        ben.Dispose();
+        return (shows, song.Score, string.Join(" ", words), state);
+    }
+
+    public static void Verify()
+    {
+        const string thanks = "내일 후렴도 부탁해.", hurt = Missed + ".";
+        foreach (var (name, lateMs, learns, shows, points, first, middle, last) in new (string, Func<int, int>, bool, string, int, string, string, string)[] {
+            ("on_time", _ => 20, true, new string('o', 30), 90, thanks, thanks, thanks),
+            ("late", _ => 150, true, "xssssssssx" + new string('s', 20), 58, hurt, hurt, hurt),
+            ("practised", night => night == 1 ? 150 : 20, true, "xssssssss" + new string('o', 21), 80, hurt, thanks, thanks),
+            ("late_without_learning", _ => 150, false, "xssssssssxsssssssssx" + new string('s', 10), 57, hurt, hurt, hurt) })
+        {
+            var live = Live(lateMs, learns, false);
+            if ((live.Shows, live.Points, live.Words) != (shows, points, "night2=" + first + " night11=" + middle + " night30=" + last)) throw new InvalidOperationException("Tour: " + name + " was " + live);
+            if (Live(lateMs, learns, true) != live) throw new InvalidOperationException("Tour: loading changed " + name);
+            Console.WriteLine($"MONTH_SCENE Rhythm {name} [{live.Shows}] points={live.Points} {live.Words} restored=continuous model=simulated");
+        }
+    }
+}
+
 // Ana whispers to Ben while she plays. Her line is prepared in advance, so the microphone may go live before it is used. The song never waits.
 public static class StageWhisper
 {

@@ -253,6 +253,167 @@ public sealed class LlamaCppTests
         Assert.Equal(new DialogueResult("반가워.", DialogueSource.Model), await next.WaitAsync(guard.Token));
     }
 
+    [Fact]
+    public async Task AGroundedAnswerCanOnlyBeGeneratedInItsOwnWords()
+    {
+        using var server = Listen(out int port);
+        using var model = new LlamaCppModel(port);
+        using var actor = new NpcAgent("speaker");
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var chat = new Conversation(actor.Id, "player");
+        chat.Hear("player", "창고에 와 주세요.");
+        var agenda = new SharedAgenda();
+        var request = new AgendaRequest(new("storage", null, new("order", 0), _ => Evaluation.Block("flooded")), "player");
+        var answer = new SpeechAnswer(actor.WeighRequest(agenda, request, []), agenda, request, []);
+        var scene = new SpeechScene(new("누리", "수줍은 직원", "존댓말"), "player", "민호", "늦은 저녁")
+        {
+            Facts = new(s => s.Id == "storage" ? new("창고", SpeechLabelForm.Place) : s.Id == "flooded" ? new("침수") : null) { Answer = answer }
+        };
+        const string line = "지금은 침수 때문에 창고에는 갈 수 없어요.";
+        var turn = actor.TryBeginSpeech(chat, scene, new DialogueService(model))!;
+        using var client = await server.AcceptTcpClientAsync(guard.Token);
+        using var stream = client.GetStream();
+        var grammar = (await ReadRequest(stream, guard.Token)).GetProperty("grammar").GetString()!;
+        Assert.StartsWith($"root ::= line\nline ::= \"{line}\" | \"", grammar);
+        Assert.DoesNotContain("[", grammar);
+        await Respond(stream, new { content = line, stop_type = "eos", truncated = false }, guard.Token);
+        await turn.Ready.WaitAsync(guard.Token);
+        Assert.True(actor.TryPresentSpeech(turn, chat, scene, out var shown));
+        Assert.Equal(line, shown!.Text);
+    }
+
+    [Theory]
+    [InlineData(8L, "온천 때문에 창고에는 못 가요.", true)]
+    [InlineData(null, "지금은 온천 때문에 창고에는 못 가니까 나중에 다시 말해 주세요.", true)]
+    [InlineData(8L, "창고 때문에 온천에는 못 가요.", false)]
+    [InlineData(8L, "온천 때문에 창고에 갈게요.", false)]
+    [InlineData(8L, "온천때문에창고에는못가요.", false)]
+    public async Task ARealAnswerPassesTheAdapterWithAndWithoutSingleSentence(long? until, string line, bool accepted)
+    {
+        var requests = new List<string>();
+        foreach (bool single in new[] { false, true })
+        {
+            using var server = Listen(out int port);
+            using var model = new LlamaCppModel(port, single);
+            using var actor = new NpcAgent("speaker");
+            using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var chat = new Conversation(actor.Id, "player");
+            chat.Hear("player", "창고에 와 주세요.");
+            var agenda = new SharedAgenda();
+            Assert.True(agenda.TryPlan(1, "spa", actor.Id, 2, 12));
+            Opportunity[] known = [new("spa", null, new("rest", 0), _ => Evaluation.Allow(60, "open"))];
+            var request = new AgendaRequest(new("storage", null, new("order", 0, Until: until), _ => Evaluation.Allow(30, "boxes"),
+                new Npc.Execution.ActionPolicy(4)), "player");
+            var decision = actor.WeighRequest(agenda, request, known);
+            Assert.Equal((until == null ? RequestAnswer.Defer : RequestAnswer.Decline, "own_plan"), (decision.Answer, decision.Reason));
+            var scene = new SpeechScene(new("누리", "수줍은 직원", "존댓말"), "player", "민호", "늦은 저녁")
+            {
+                Facts = new(s => new(s.Id == "spa" ? "온천" : "창고", SpeechLabelForm.Place)) { Answer = new(decision, agenda, request, known) }
+            };
+            var turn = actor.TryBeginSpeech(chat, scene, new DialogueService(model))!;
+            using var client = await server.AcceptTcpClientAsync(guard.Token);
+            using var stream = client.GetStream();
+            requests.Add((await ReadRequest(stream, guard.Token)).GetRawText());
+            await Respond(stream, new { content = line, stop_type = "eos", truncated = false }, guard.Token);
+            await turn.Ready.WaitAsync(guard.Token);
+            Assert.True(accepted == actor.TryPresentSpeech(turn, chat, scene, out var shown), $"single={single}");
+            Assert.Equal(accepted ? line : null, shown?.Text);
+        }
+        Assert.Equal(requests[0], requests[1]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    public async Task PreparationSendsGrowingPrefixesAndLeavesTheRealRequestByteForByteTheSame(int history)
+    {
+        var requests = new List<string>();
+        foreach (bool prepare in new[] { false, true })
+        {
+            using var server = Listen(out int port);
+            using var model = new LlamaCppModel(port);
+            using var actor = new NpcAgent("speaker");
+            using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var (chat, scene, service) = (Past(history), Counter, new DialogueService(model));
+            string prefix = "";
+            if (prepare)
+            {
+                Assert.True(actor.TryPrepareSpeech(chat, scene, service));
+                int pieces = 0;
+                for (; !prefix.EndsWith("<|start_header_id|>user<|end_header_id|>\n\n"); pieces++)
+                {
+                    using var piece = await server.AcceptTcpClientAsync(guard.Token);
+                    using var part = piece.GetStream();
+                    var sent = await ReadRequest(part, guard.Token);
+                    var text = sent.GetProperty("prompt").GetString()!;
+                    Assert.StartsWith(prefix, text, StringComparison.Ordinal);
+                    Assert.True(text.Length > prefix.Length);
+                    Assert.Equal(1, sent.GetProperty("n_predict").GetInt32());
+                    Assert.True(sent.GetProperty("cache_prompt").GetBoolean());
+                    Assert.False(sent.TryGetProperty("grammar", out _));
+                    prefix = text;
+                    // The warm-up token is discarded even if it looks like a finished line.
+                    await Respond(part, new { content = "네.", stop_type = "eos", truncated = false, tokens_predicted = 1 }, guard.Token);
+                }
+                Assert.True(pieces > 1);
+                Assert.Equal(history, chat.Lines.Count);
+            }
+            chat.Hear("player", "귤은 어디에 둘까요?");
+            var turn = actor.TryBeginSpeech(chat, scene, service)!;
+            using var client = await server.AcceptTcpClientAsync(guard.Token);
+            using var stream = client.GetStream();
+            var request = await ReadRequest(stream, guard.Token);
+            requests.Add(request.GetRawText());
+            Assert.StartsWith(prefix + (prepare ? "귤은 어디에 둘까요?" : ""), request.GetProperty("prompt").GetString(), StringComparison.Ordinal);
+            await Respond(stream, new { content = "창고에 두면 돼요.", stop_type = "eos", truncated = false }, guard.Token);
+            await turn.Ready.WaitAsync(guard.Token);
+            Assert.True(actor.TryPresentSpeech(turn, chat, scene, out var shown));
+            Assert.Equal("창고에 두면 돼요.", shown!.Text);
+            Assert.DoesNotContain(chat.Lines, l => l.Text == "네.");
+        }
+        Assert.Equal(requests[0], requests[1]);
+    }
+
+    [Fact]
+    public async Task ARealRequestWaitsForOnePieceOnlyAndSkipsTheRest()
+    {
+        using var server = Listen(out int port);
+        using var model = new LlamaCppModel(port);
+        using var actor = new NpcAgent("speaker");
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var (chat, service) = (Past(0), new DialogueService(model));
+        Assert.True(actor.TryPrepareSpeech(chat, Counter, service));
+        SpeechTurn turn;
+        using (var piece = await server.AcceptTcpClientAsync(guard.Token))
+        using (var part = piece.GetStream())
+        {
+            Assert.Equal(1, (await ReadRequest(part, guard.Token)).GetProperty("n_predict").GetInt32());
+            chat.Hear("player", "귤은 어디에 둘까요?");
+            turn = actor.TryBeginSpeech(chat, Counter, service)!;
+            await Task.Delay(150, guard.Token);
+            Assert.False(server.Pending()); // Nothing overlaps the piece in flight.
+            Assert.False(turn.Ready.IsCompleted);
+            await Respond(part, new { content = "네.", stop_type = "eos", truncated = false, tokens_predicted = 1 }, guard.Token);
+        }
+        using var client = await server.AcceptTcpClientAsync(guard.Token);
+        using var stream = client.GetStream();
+        var request = await ReadRequest(stream, guard.Token);
+        Assert.Equal(64, request.GetProperty("n_predict").GetInt32());
+        Assert.EndsWith("귤은 어디에 둘까요?<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n", request.GetProperty("prompt").GetString());
+        await Respond(stream, new { content = "창고에 두면 돼요.", stop_type = "eos", truncated = false }, guard.Token);
+        await turn.Ready.WaitAsync(guard.Token);
+        Assert.True(actor.TryPresentSpeech(turn, chat, Counter, out var shown));
+        Assert.Equal("창고에 두면 돼요.", shown!.Text);
+    }
+
+    private static readonly SpeechScene Counter = new(new("누리", "수줍은 직원", "존댓말"), "player", "민호", "여관 계산대를 정리하고 있다");
+
+    private static Conversation Past(int count)
+    {
+        SpeechLine[] lines = [new("player", "안녕하세요?"), new("speaker", "어서 오세요."), new("player", "귤을 가져왔어요."), new("speaker", "정말 고마워요.")];
+        return Conversation.Restore("speaker", "player", new("speaker", "player", lines[..count], 0));
+    }
+
     // One generated turn from the request to the presented line, using the original constructor unless single.
     private static async Task<(string? Shown, JsonElement Request, int Lines)> Talk(bool single, string content,
         string stop = "eos", string voice = "존댓말", bool hear = true, Func<SpeechScene, SpeechScene>? change = null)

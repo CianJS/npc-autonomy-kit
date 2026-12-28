@@ -34,6 +34,17 @@ public sealed class Conversation
         AutomaticTurns = 0;
     }
 
+    /// <summary>speaker가 다음 말을 한 뒤의 사본. 내용은 아직 모르므로 어떤 화제와도 겹치지 않는 자리표시만 둔다.</summary>
+    internal Conversation AwaitingWords(string speaker)
+    {
+        var next = new Conversation(First, Second);
+        if (speaker != First && speaker != Second) return next;
+        next._lines.AddRange(_lines);
+        foreach (var told in _told) next._told[told.Key] = told.Value;
+        next.Hear(speaker, "…");
+        return next;
+    }
+
     internal bool CanSpeak(string speaker, string listener) =>
         ((speaker == First && listener == Second) || (speaker == Second && listener == First)) &&
         Last?.Speaker != speaker && AutomaticTurns < AutomaticLimit;
@@ -43,6 +54,17 @@ public sealed class Conversation
         Append(new(speaker, text));
         AutomaticTurns++;
     }
+
+    // SpeechFacts로 전한 말의 근거. 이 대화 안에서만 이어지고 저장하지 않는다.
+    private readonly Dictionary<string, Told> _told = new(StringComparer.Ordinal);
+    internal sealed record Told(SpeechLine Line, SpeechContext Context, SpeechAnswer? Answer);
+
+    /// <summary>방금 기록한 말이 무엇을 전했는지 남긴다.</summary>
+    internal void Tell(SpeechContext context, SpeechAnswer? answer) => _told[Last!.Speaker] = new(Last, context, answer);
+
+    /// <summary>이 사람이 가장 최근에 한 말이 사실을 전했고 그 뒤에 상대가 말했을 때만 돌려준다.</summary>
+    internal Told? ToldBy(string speaker) => Last is { } last && last.Speaker != speaker && _told.TryGetValue(speaker, out var told) &&
+        ReferenceEquals(_lines.FindLast(l => l.Speaker == speaker), told.Line) ? told : null;
 
     private void Append(SpeechLine line)
     {

@@ -1,0 +1,54 @@
+<!-- Opt-in. The same consumer is built once against the published v1.0.0 files and once against this checkout. Not part of the solution or CI.
+     dotnet build verification/SaveCompat -c Release -p:Side=released -p:ReleasedZip=<absolute path to NPC-Autonomy-Kit-1.0.0.zip>
+     dotnet build verification/SaveCompat -c Release -p:Side=candidate
+     Add -p:Flavor=modular to both for the separate net10.0 modules. -->
+<Project>
+  <PropertyGroup>
+    <Side Condition="'$(Side)' == ''">candidate</Side>
+    <Flavor Condition="'$(Flavor)' == ''">portable</Flavor>
+    <!-- Both sides must never share an output or intermediate folder. -->
+    <CompatDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../artifacts/save-compat/$(Side)-$(Flavor)/'))</CompatDir>
+    <BaseIntermediateOutputPath>$(CompatDir)obj/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <LangVersion>14.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <OutputPath>$(CompatDir)bin/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- The published archive itself, not a rebuild of its source. -->
+    <ReleasedZipSha256>34260af12d8390e31d88672d9a69833c89920e9c6cc4264d36fd58d44daa035f</ReleasedZipSha256>
+    <Kit>$(MSBuildThisFileDirectory)../../</Kit>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Side)' == 'released'">
+    <Core Condition="'$(Flavor)' == 'portable'">$(CompatDir)files/Packages/com.cianjs.npc-autonomy/</Core>
+    <Core Condition="'$(Flavor)' == 'modular'">$(CompatDir)files/Modules/net10.0/</Core>
+    <Adapter>$(CompatDir)files/Packages/com.cianjs.npc-local-llm/</Adapter>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Side)' == 'candidate'">
+    <DefineConstants>$(DefineConstants);CANDIDATE</DefineConstants>
+    <Core Condition="'$(Flavor)' == 'portable'">$(Kit)artifacts/com.cianjs.npc-autonomy/</Core>
+    <Core Condition="'$(Flavor)' == 'modular'">$(Kit)src/Npc.Autonomy/bin/Release/net10.0/</Core>
+    <Adapter>$(Kit)artifacts/com.cianjs.npc-local-llm/</Adapter>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Npc.Autonomy" HintPath="$(Core)Npc.Autonomy.dll" />
+    <Reference Include="Npc.LocalLlm" HintPath="$(Adapter)Npc.LocalLlm.dll" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Flavor)' == 'modular'">
+    <Module Include="Npc.Decision;Npc.Emotion;Npc.Execution;Npc.Memory;Npc.Relationship" />
+    <Reference Include="@(Module)" HintPath="$(Core)%(Identity).dll" />
+  </ItemGroup>
+  <Target Name="CheckInputs" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(Core)' == '' or '$(Adapter)' == ''" Text="Use Side=released|candidate and Flavor=portable|modular." />
+    <Error Condition="'$(Side)' == 'released' and !Exists('$(ReleasedZip)')" Text="Pass -p:ReleasedZip with the archived v1.0.0 ZIP." />
+    <VerifyFileHash Condition="'$(Side)' == 'released'" File="$(ReleasedZip)" Hash="$(ReleasedZipSha256)" />
+    <Unzip Condition="'$(Side)' == 'released'" SourceFiles="$(ReleasedZip)" DestinationFolder="$(CompatDir)files" />
+  </Target>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>

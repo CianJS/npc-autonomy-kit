@@ -4,7 +4,7 @@
 
 [1.0.0 다운로드](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) · [English quick start](README.en.md) · [게임에 연결하기](docs/ports.md) · [생성 대화](docs/conversation.md) · [이슈 등록](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose) · [기여하기](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
-> **공개판과 검토용 코드는 다릅니다.** 내려받아 쓸 수 있는 공개판은 [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)입니다. 이 브랜치의 소스는 검토용이며 배포 승인을 받지 않았습니다. 패키지 버전 1.0.0은 검사를 위해 그대로 둔 것이므로 공개판 파일에 덮어쓰지 마세요. 시험할 때는 별도 NuGet 피드와 캐시를 쓰고 DLL의 SHA-256으로 구분하세요. 새 기능을 쓴 저장은 스키마 3이라 공개판에서 열리지 않습니다. 기존 저장을 백업하고 별도 슬롯을 쓰세요. [검증 범위와 남은 실패](docs/integration-1.0.md)
+> **공개판과 검토용 코드는 다릅니다.** 내려받아 쓸 수 있는 공개판은 [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)입니다. 이 소스는 발행하지 않은 **1.0.1 로컬 후보**이며 배포 승인을 받지 않았습니다. 직접 빌드해야 하고 내려받을 1.0.1 파일은 없습니다. 시험할 때는 별도 NuGet 피드와 캐시를 쓰세요. .NET 시험에서는 공개판 DLL이 쓴 저장을 이어 갔지만 모든 게임의 저장을 확인한 것은 아닙니다. 새 기능을 쓴 저장은 스키마 3이라 공개판에서 열리지 않습니다. 기존 저장을 백업하고 별도 슬롯을 쓰세요. [빌드 구분과 되돌아가는 방법](docs/release-1.0.1.md) · [검증 범위와 남은 실패](docs/integration-1.0.md)
 
 여관 주인이 쟁반을 들고 나오면 직원 누리가 손님을 맞습니다. 주인이 먼저 손님을 맞으면 누리는 빈 그릇을 치웁니다. 혼자 몇 번 더 상을 나른 누리가 도와 달라고 했을 때 계속 거절하면, 이번엔 **“그럼 계산대에서 장부 보면서 셈만 받아 주실래요?”** 하고 제안합니다.
 
@@ -35,7 +35,7 @@ dotnet run --project samples/Inn -c Release -- --verify
 
 연우는 박수를 치고, 내일 일찍 떠날 소담은 눈을 비비며 연주자를 돌아봅니다. 직원은 서빙을 계속하고, 자리에 없던 사람은 반응하지 않습니다. 이어서 야시장에 함께 가기로 한 약속을 저장하고 불러옵니다. 다른 일을 하려는 플레이어에게 동료가 한 번만 의사를 다시 묻고, 마지막 선택은 플레이어가 합니다.
 
-[이 장면과 새 API](docs/social.md)는 **1.0 소스 빌드**에서 사용할 수 있습니다. 기존 `v1.0.0` 다운로드 파일에는 포함되지 않습니다. 모델 없이 실행하려면 다음 명령을 사용하세요. `--change`를 빼면 약속을 지킵니다.
+[이 장면과 새 API](docs/social.md)는 **이 소스 빌드**에서 사용할 수 있습니다. 기존 `v1.0.0` 다운로드 파일에는 포함되지 않습니다. 모델 없이 실행하려면 다음 명령을 사용하세요. `--change`를 빼면 약속을 지킵니다.
 
 ```sh
 dotnet build src/Npc.LocalLlm -c Release
@@ -44,7 +44,7 @@ dotnet run --project samples/Conversation -c Release -- --social --offline --cha
 
 ## 누리에게 먼저 세운 일정이 있다면?
 
-누리는 저녁에 온천에 가려고 합니다. 플레이어가 창고 일을 부탁하면 한 번은 거절하고, 다시 부탁하면 온천을 포기하고 따라옵니다. 화가 난 날에는 몇 번을 불러도 거절하고, 따라붙어도 혼자 다녀옵니다. 저장하고 불러와도 몇 번 거절했는지 잊지 않습니다. 무엇을 거절할지는 게임의 규칙으로 정합니다. 이 기능도 **1.0 소스 빌드**에서 사용할 수 있으며, [호출 순서](docs/social.md#자기-일정을-지키게-할-때)에 연결 방법이 있습니다.
+누리는 저녁에 온천에 가려고 합니다. 플레이어가 창고 일을 부탁하면 한 번은 거절하고, 다시 부탁하면 온천을 포기하고 따라옵니다. 화가 난 날에는 몇 번을 불러도 거절하고, 따라붙어도 혼자 다녀옵니다. 저장하고 불러와도 몇 번 거절했는지 잊지 않습니다. 무엇을 거절할지는 게임의 규칙으로 정합니다. 이 기능도 **이 소스 빌드**에서 사용할 수 있으며, [호출 순서](docs/social.md#자기-일정을-지키게-할-때)에 연결 방법이 있습니다.
 
 ```sh
 dotnet build src/Npc.LocalLlm -c Release
@@ -105,7 +105,7 @@ RTX 3070 Ti에서 기존 23건의 대화 검사 결과 중앙값은 **134ms**, �
 
 ## 내 게임에 넣기
 
-**빌드 없이 설치하려면** [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip)을 풀고 [설치 안내](docs/install.md)에 따라 `Packages`나 `Modules`에서 필요한 파일을 가져가세요. NuGet 패키지와 SHA-256 목록은 [릴리스 페이지](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에 있습니다.
+**빌드 없이 설치하려면** [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip)을 풀고 [공개판 설치 안내](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/install.md)에 따라 `Packages`나 `Modules`에서 필요한 파일을 가져가세요. NuGet 패키지와 SHA-256 목록은 [릴리스 페이지](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에 있습니다.
 
 소스에서 직접 빌드하면 아래 경로에 파일이 만들어집니다. 두 번째 명령은 로컬 모델을 연결할 때만 필요합니다.
 
@@ -118,7 +118,7 @@ dotnet pack src/Npc.LocalLlm -c Release
 | --- | --- |
 | Unity | `artifacts/com.cianjs.npc-autonomy` 폴더를 프로젝트의 `Packages`로 복사 |
 | Godot .NET, C# 게임 | 위 폴더의 `Npc.Autonomy.dll`을 참조 · .NET Standard 2.1 |
-| 로컬 NuGet | `artifacts/packages`를 패키지 원본으로 지정하고 `CianJS.Npc.Autonomy` 1.0.0 설치 |
+| 로컬 NuGet | `artifacts/packages`를 패키지 원본으로 지정하고 직접 빌드한 `CianJS.Npc.Autonomy` 1.0.1 설치 |
 | 개별 모듈을 쓰는 .NET 프로젝트 | [모듈별 안내](docs/development.md)에 따라 `net10.0` 프로젝트 참조 또는 DLL 사용 |
 
 [첫 행동을 만드는 C# 코드](src/Npc.Autonomy/README.md) · [업무 전환과 협력, 저장과 복원](docs/ports.md) · [판단 근거와 설계](docs/design.md)

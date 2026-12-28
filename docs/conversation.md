@@ -27,7 +27,7 @@ Windows x64, PowerShell 7과 .NET 11 SDK로 저장소 루트에서 실행한다.
 - `-Social`은 [연주를 들은 손님들과 동행 약속](social.md)을 보여 준다. `-Change`를 붙이면 약속을 취소한다. `-Social -Verify`는 이 장면의 세 발화를 검사한다.
 - `-OwnPlan`은 [자기 일정을 지키는 누리](social.md#자기-일정을-지키게-할-때)를 보여 준다. 처음 한 번 거절하는 말만 모델이 만든다. 화가 난 날의 거절과 횟수를 말하는 대사는 게임에 미리 써 둔 문장이다.
 - `-Compare`는 같은 질문에서 기억, 감정, 현재 상황, 성격을 하나씩 바꾼다. 이어서 산책 요청을 받아들이거나 거절한 결과를 각각 말한다.
-- `-Verify`는 8가지 상황, 저장 후 후속 질문, 두 NPC의 대화, 조건별 비교와 결정 표현을 [실제 출력으로 확인](../samples/Conversation/ConversationChecks.cs)한다. [실측과 한계](verification-speech.md)를 함께 본다.
+- `-Verify`는 8가지 상황, 저장 후 후속 질문, 두 NPC의 대화, 조건별 비교와 결정 표현을 [실제 출력으로 확인](../samples/Conversation/ConversationChecks.cs)한다. [실측과 한계](verification-speech.md)를 함께 본다. `-Reasons`, `-Promises`, `-Partner`를 덧붙이면 같은 서버에서 [실제 판단](#이름만-주고-실제-판단을-말하게-할-때)과 약속, [다른 사람을 먼저 찾은 이유](social.md#부탁을-지나친-상대-대신-다른-사람을-찾게-할-때)를 말하는 장면도 이어서 검사한다. 정해진 틀에서 고르는 말이 섞여 있어 앞선 응답 시간 통계에는 넣지 않는다.
 
 ### 한 문장으로 답하기
 
@@ -125,6 +125,70 @@ await NpcAgent.WarmUpSpeechAsync();
 
 임시 NPC와 짧은 고정 응답으로 요청부터 표시까지 거친 뒤 결과를 버린다. 플레이어 데이터, 네트워크, 실제 모델은 사용하지 않으며 이후의 대답도 바꾸지 않는다. HTTP와 JSON 처리, 모델 서버는 미리 준비하지 않는다. `await`에 도달하기 전의 초기화는 호출한 스레드에서 동기로 실행되므로 로딩 화면에서 비용을 치른다. 준비를 끝내지 못하면 `InvalidOperationException`이 발생한다.
 
+### 플레이어가 말하기 전에 준비하기
+
+CPU만 쓰는 PC에서는 모델이 인물과 상황을 읽는 시간도 답을 늦춘다. 플레이어가 다가오거나 입력창을 열 때 `TryPrepareSpeech`를 부르면 이미 정해진 앞부분을 서버가 먼저 읽는다. 이 소스 빌드의 선택 기능이며 부르지 않으면 이전과 똑같이 동작한다.
+
+```csharp
+// 다가오거나 입력을 시작할 때, 장면이 바뀌었을 때 부른다. 여유가 없는 프레임에는 부르지 않는다.
+void OnTypingStarted(CancellationToken left) =>
+    npc.TryPrepareSpeech(chat, scene, service, PublicFact, cancellationToken: left);
+```
+
+- 플레이어의 말은 추측하지 않고 대사도 만들지 않는다. 서버에는 조각마다 `n_predict: 1`을 보낸다. 이때 나온 토큰 하나는 읽지 않고 버리며 표시, 기록, 답변에 쓰지 않는다. NPC, 대화 기록, 저장 내용은 그대로다. 실제 요청의 프롬프트와 설정, 표시 직전 검사도 바뀌지 않는다.
+- 게임 스레드에서는 프롬프트만 만들고 기다리지 않는다. 같은 맥락으로 다시 불러도 한 번만 보내지만 부를 때마다 프롬프트를 만드므로 매 프레임 부르지 않는다. 장면이 바뀌면 이전 준비가 멈춘 뒤 새로 시작한다. 그사이 여러 번 바뀌었으면 가장 최근 장면만 준비한다.
+- 앞부분은 짧은 조각으로 나누어 보낸다. 준비 중에 실제 요청이 오면 `Busy`로 끝내지 않고, 보내던 조각 하나만 기다린 뒤 나머지를 건너뛴다. 그 시간도 요청의 제한 시간에 들어간다. 기본 700ms인 `ReplyAsync`와 서비스를 함께 쓰면 준비 중에 기본 대사가 나올 가능성이 커진다.
+- 실패하거나 제한 시간을 넘긴 준비는 맥락이 바뀌거나 대사를 요청할 때까지 되풀이하지 않는다. `false`여도 평소처럼 요청하면 된다.
+- 서버 캐시는 하나다. 준비한 뒤 다른 NPC가 말하면 효과가 사라진다. 플레이어의 말에 따라 고르는 기억이나 동기가 달라지거나 `RequestOutcome` 등으로 장면이 달라지면 그 앞까지만 재사용한다. `SpeechScheduler`의 예측은 준비가 끝날 때까지 기다린다.
+- 모델이 읽는 일을 앞당길 뿐 없애지는 않는다. 플레이어가 말을 걸지 않으면 그만큼 CPU를 더 쓴다.
+- 현재 `LlamaCppModel`만 지원한다. `AdaptiveLlamaCppModel`과 `PacedLlamaCppModel`에서는 `false`다. 다른 모델은 `IPreparableDialogueModel`을 구현한다.
+
+[장르 검사](../verification/PortScenarios.cs)의 `PreparedSpeech`는 일곱 게임의 업무로 이 규칙을 확인한다. 준비한 앞부분에 플레이어의 다음 말이 없는지, 모델이 느려도 업무가 계속되는지, 실제 입력이 준비를 멈추는지, 하던 일이 바뀌면 이전 답을 버리는지 본다. 모의 모델이므로 속도와 대사 품질은 확인하지 않는다.
+
+#### 측정 결과
+
+Ryzen 9 5900X와 RTX 3070 Ti가 있는 PC 한 대에서 CPU와 서버를 고정하고, 만든 장면으로 1회씩 잰 값이다. 표본이 작아 다른 PC나 게임, 렌더링과 함께 돌릴 때의 속도는 이 값으로 짐작할 수 없다.
+
+먼저 준비 기능 없이 여덟 장면의 자유 생성 대답 23개를 쟀다.
+
+| 실행 | 중앙값 | p95 | 최대 |
+| --- | ---: | ---: | ---: |
+| Vulkan GPU 33/33 레이어, 스레드 2개 | 136ms | 306ms | 363ms |
+| CPU만, 스레드 2개 | 3,098ms | 4,895ms | 5,677ms |
+| CPU만, 스레드 1개 | 6,244ms | 8,668ms | 10,100ms |
+
+정해진 문장 틀에서 고르는 대답은 위 표에 넣지 않고 따로 확인했다. 세 실행 모두 사실 대답 5/5, 약속 대사 4/4(지킨 약속 2/2 포함)를 통과했다.
+
+준비 기능은 서로 다른 입력 다섯 개로 비교했다. 스레드 1개와 2개 모두 15/15가 시간 초과 없이 답했지만, **문장이 달라져 두 실행 다 엄격한 검사에서 `PRIME_FAIL`로 끝났다.** 준비를 마친 경우 준비하지 않은 대답과 글자까지 같은 것은 3/5였다. 도서관 대사는 짧아졌고 항구 대사는 비슷한 말로 바뀌었다. 400ms만 준비한 경우는 4/5가 같았고 항구 대사가 달랐다. 준비해도 같은 문장이 나온다고 보장하지 않는다.
+
+아래 중앙값은 준비를 마쳤고 문장도 같았던 세 입력만의 값이다. 문장이 달라진 두 입력은 빠져 있다.
+
+| CPU 스레드 | 말을 마친 뒤 표시까지, 준비 없음 → 준비 완료 | 준비 시작부터 표시까지, 준비 완료 |
+| --- | ---: | ---: |
+| 1개 | 7,112 → 2,368ms | 7,247ms |
+| 2개 | 4,069 → 1,537ms | 3,782ms |
+
+문장이 달라진 것까지 다섯 입력의 전체 시간을 더하면 준비했을 때와 하지 않았을 때가 스레드 1개에서 36,683ms와 36,386ms, 2개에서 20,408ms와 20,370ms다. 플레이어가 말한 뒤의 기다림은 줄었지만 전체 처리 시간은 줄지 않았다. 읽는 비용을 앞으로 옮겼을 뿐이며, 플레이어가 준비보다 먼저 말을 마치면 이득도 작아진다.
+
+앞부분을 128토큰 단위로 나누는 방식도 따로 시험했다. 시작 토큰(BOS) 1개에 127개를 읽어 다음 요청이 128개를 재사용했지만(`start=1 read=127 next_cached=128`), 준비 오류가 두 번 났고 항구 대사가 달라지거나 시간을 넘겨 쓰지 않기로 했다.
+
+#### 직접 비교하기
+
+설치한 모델을 CPU로만 띄우는 [측정 스크립트](../verification/measure-priming.ps1)는 준비 없음, 준비 완료, 400ms만 준비한 경우를 같은 입력으로 비교한다. 매번 캐시를 비우고, 준비를 부른 때부터 말을 마칠 때까지(`lead_ms`), 그때부터 표시까지(`reply_ms`), 처음부터 끝까지(`wall_ms`)를 시계 하나로 잰다. 준비가 모델을 쓴 시간은 `prep_busy_ms`다. 그중 말을 마친 뒤로 넘어온 `prep_wait_ms`는 이미 `reply_ms`에 들어 있으므로 둘을 더하지 않는다. `n_predict: 1`이 정확히 토큰 하나만 만들고 다음 요청이 캐시를 다시 쓰는지도 확인한다. 답이 하나라도 빠지거나 문장이 다르면 기록을 남기고 실패한다. `-Cold`는 막 켠 서버의 첫 대답을 비교한다.
+
+처음에는 토큰을 만들지 않으려고 `n_predict: 0`을 보냈다. CPU 스레드 2개로 띄운 b13368에서 이 확인이 실패해 비교를 시작하지 못했다(장면 0/5). 0을 보내도 토큰 하나를 만들었기 때문이다. 아래는 그때의 실패 기록이며 효과를 보여 주는 결과가 아니다.
+
+```text
+PROBE n_predict=0 holds=False predicted=1 read=128 next_read=4 next_cached=129
+```
+
+```powershell
+./verification/measure-priming.ps1 -Threads 1
+./verification/measure-priming.ps1 -Threads 2
+./verification/measure-priming.ps1 -Threads 1 -Cold
+./verification/measure-priming.ps1 -Threads 2 -Cold
+```
+
 ### 여러 대사의 순서와 미리 생성
 
 여러 NPC의 요청이 겹치거나 곧 필요할 대사를 미리 만들고 싶다면 `SpeechScheduler`를 쓴다. 이 소스 빌드의 선택 기능이며 기존 `v1.0.0` 배포 파일에는 없다. 대화가 한 번에 하나뿐이라면 위의 `TryBeginSpeech`로 충분하다. 모델 연결 방식과는 별개이므로 HTTP 서버를 그대로 쓸 수 있고, 모델 실행 방식의 선택은 [GPU 안내](gpu.md)에서 다룬다.
@@ -209,6 +273,7 @@ void UpdateScheduled(SpeechScene now, bool spareTime, Action<string> show)
 
 ### 인물과 기억
 
+- `NpcAgent.Persona`를 넣으면 행동을 정한 성격이 프롬프트에도 그대로 들어간다. 상대에 대한 감정이나 기억에 따른 태도는 120자까지 덧붙는다. [작성법](social.md#한-번-적은-성격으로-행동하고-말하게-할-때)을 참고한다.
 - 두 사람의 내부 ID는 참여자 비교에 쓰인다. 모델에는 화면에 보이는 이름, 성격, 말투, 상황, 의도, 상대에 대한 신뢰 단계와 가장 강한 감정, 공개할 기억, 최근 대화가 전달된다. 이름은 32자, 성격 80자, 말투 40자, 상황 160자, 의도 80자, 감정 이름 32자, 공개 기억 120자까지다. 줄 구분자와 역할 구분자 `<|`, `|>`는 거부한다. 길이는 UTF-16 코드 단위다.
 - `DescribeForSpeech`는 현재 상대가 행위자이고 NPC가 직접 겪은 유효한 사건만 다룬다. 소문·목격·학습용 기록과 해결·만료된 사건은 제외한다. 공개 함수가 반환한 설명 중 최근 발화와 겹치는 두 글자 묶음, 중요도, 최신 순으로 하나를 고른다. 공개 함수를 생략하거나 null을 돌려주면 사건 본문을 모델에 보내지 않는다. 함수는 시작과 표시 때 모두 호출할 수 있으므로 상태를 읽기만 한다.
 - 게임이 이미 처리한 요청에는 `SpeechScene.RequestOutcome`에 실제 `plan.Decision.Command`를 넘길 수 있다. 이때만 모델 문법이 수락 또는 거절에 맞는 한국어 말머리를 제한한다. 나머지 표현과 이유는 모델이 생성한다. `Intent`는 행동의 목적을 전달하는 선택 필드다.
@@ -240,7 +305,7 @@ var breakTime = scene with
 | `Work` | `WhileWorking`이고 일을 하고 있다. 부탁받아 하는 일이면 `RequesterId`도 있다 | 하는 행동 |
 
 - 한 번에 동기 하나만 모델에 보낸다. 상대의 마지막 말과 겹치는 것, 아직 이 상대에게 말하지 않은 것, 위 표의 순서로 고른다.
-- 표시한 말의 동기는 상대별로 `UsedMotives`에 남아 NPC와 함께 저장된다. 불러온 뒤에도 같은 동기를 먼저 꺼내지 않으며, 상대의 말에 관련 낱말이 있으면 다시 쓴다. “왜 그래?”처럼 겹치는 낱말이 없는 질문은 알아보지 못한다. 약속이 다시 깨지거나 욕구가 새로 급해지면 새 동기다. 같은 틱 안에 허기가 가셨다가 다시 목표가 되어도 새 동기이고, 이전 허기로 만들던 말은 버린다.
+- 표시한 말의 동기는 상대별로 `UsedMotives`에 남아 NPC와 함께 저장된다. 불러온 뒤에도 같은 동기를 먼저 꺼내지 않으며, 상대의 말에 관련 낱말이 있으면 다시 쓴다. “왜 그래?”처럼 겹치는 낱말이 없는 질문은 알아보지 못한다. [`Facts`](#이름만-주고-실제-판단을-말하게-할-때)를 쓰면 방금 말한 동기를 이어 간다. 약속이 다시 깨지거나 욕구가 새로 급해지면 새 동기다. 같은 틱 안에 허기가 가셨다가 다시 목표가 되어도 새 동기이고, 이전 허기로 만들던 말은 버린다.
 - `Intent`, `Focus`, `RequestOutcome` 없이 먼저 말을 걸 때는 공개한 문장을 상대에게 직접 하는 말 한 문장으로 바꾸도록 모델에 요청한다. 누가 무엇을 했는지와 감정이 분명한 문장을 돌려준다.
 - 동기를 모델에 전달했다고 해서 문장에 실제로 드러났다는 뜻은 아니다. 꼭 드러나야 하는 장면은 `TryPresentSpeech`의 `approve`에서 확인한다. 거절된 말의 동기는 쓴 것으로 남지 않는다.
 - 생성하는 동안 약속이 회복되거나 목표나 일이 끝나면 그 말을 버린다. 그사이 새 동기가 생긴 것만으로는 버리지 않는다.
@@ -256,6 +321,52 @@ var breakTime = scene with
 
 [Cafe](../samples/Ports/Cafe/Program.cs)의 `BackDoorTalk`, [Life](../samples/Ports/Life/Program.cs)의 `FenceTalk`, [RPG](../samples/Ports/Rpg/Program.cs)의 `UnderTheShields`가 전체 예제다. 공개를 거두는 경우는 Cafe의 `SecondThoughts`, [Rhythm](../samples/Ports/Rhythm/Program.cs)의 `StageWhisper`, RPG의 `EnemyEars`에 있다. 받은 동기를 그대로 되돌려 주는 모의 모델로 검사하므로 실제 모델의 문장 품질을 보여 주지는 않는다.
 
+### 이름만 주고 실제 판단을 말하게 할 때
+
+[부탁을 견준 결과](social.md#일정과-부탁을-스스로-견주게-할-때)를 말로 전할 때는 `SpeechScene.Facts`를 쓴다. 게임은 상황별 속마음이나 거절 문장 대신 이름표와 공개 범위만 준다. 이 소스 빌드의 선택 기능이며 설정하지 않으면 프롬프트, 표시 검사, 저장 형식이 그대로다.
+
+```csharp
+// nuri, agenda, storage, known, chat, profile은 게임에 있는 것이다.
+SpeechLabel? Names(SpeechSubject s) => s switch
+{
+    { Kind: SpeechSubjectKind.Action, Id: "storage" } => new("창고", SpeechLabelForm.Place),  // “창고에 가다”
+    { Kind: SpeechSubjectKind.Action, Id: "spa" } => new("온천", SpeechLabelForm.Place),
+    { Kind: SpeechSubjectKind.Action, Id: "sweep" } => new("비질"),                           // “비질을 하다”
+    { Kind: SpeechSubjectKind.Need, Id: "rest" } => new("휴식", because: "밤샘"),
+    { Kind: SpeechSubjectKind.Emotion, Id: "anger" } => new("서운함"),
+    { Kind: SpeechSubjectKind.Circumstance, Id: "flooded" } => new("침수"),                   // 평가 함수가 돌려준 이유
+    _ => null                                                                                // 숨긴다
+};
+
+var request = new AgendaRequest(storage, "player");
+nuri.TryAnswer(agenda, request, known, _ => true, out var decision);
+var reply = new SpeechScene(profile, "player", "민호", "여관 마당에서 일하는 중이다")
+{
+    WhileWorking = true,
+    Facts = new SpeechFacts(Names) { Answer = new SpeechAnswer(decision, agenda, request, known) }
+};
+var turn = nuri.TryBeginSpeech(chat, reply, service);   // 표시는 똑같이 TryPresentSpeech로 한다.
+```
+
+온천 일정 때문에 창고 일을 거절했다면 “온천 때문에 창고에는 못 가요.”는 표시할 수 있다. “창고 때문에 온천에는 못 가요.”, “온천 때문에 창고에 갈게요.”, 두 주장을 섞은 말은 버린다.
+
+| 게임이 주는 것 | 키트가 정하는 것 |
+| --- | --- |
+| 행동·장소의 이름과 `Task`/`Place`, 욕구·감정·사정의 이름 | 무엇을 부탁받았고 어떤 답을 했으며 어느 일이 답을 갈랐는지 |
+| 이 상대에게 공개할지. `RequesterId`가 있으면 다른 사람이 부탁했거나 주최한 일이다 | 조사, 수락·거절·미룸의 서술어, 이유와 부탁의 자리 |
+| 지금의 장면과 `SpeechAnswer`. `Tuning`과 `Facts`를 썼다면 같은 값 | 표시할 때 다시 견주기, 달라졌거나 숨긴 사실의 폐기 |
+
+- **`Answer`가 있는 말은 자유 생성이 아니다.** 키트가 실제 답으로 만들 수 있는 문장을 모두 만들고, 모델은 성격과 기분에 맞는 하나를 골라 생성한다. 목록은 `DialoguePrompt.Lines`에 있다. 다른 `IDialogueModel`을 연결했다면 이 목록만 생성하게 한다. 목록에 없는 말은 `Invalid`이며 대신할 대사를 넣지 않는다. 화면에 구분해 표시하려면 `SpeechTurn.Answer`가 null인지 본다.
+- `Accept`는 부탁받은 일을 실제로 하고 있을 때만 말한다. `TryAnswer`가 true일 때 돌려준 `decision`이 그 일에 묶이므로, `WeighRequest`의 결과나 취소하고 다시 시작하기 전의 `decision`으로는 수락을 말하지 않는다. 이름이 같아도 대상, 일정, 하던 일이 다른 판단으로 바뀌면 만들던 말을 버린다. `Defer`는 “못 가니까 나중에 다시 말해 주세요”처럼 한 문장이며 그때 하겠다는 약속은 아니다. [PromiseBook](social.md#부탁을-약속으로-만들고-실제로-지키게-할-때)이 돌려준 `Speech`는 제안한 시각과 약속까지 말하고, 그 제안이나 약속이 남아 있을 때만 표시한다. `valid`가 거부한 `invalid`처럼 다시 견주어 확인할 수 없는 답은 턴이 생기지 않는다.
+- 부탁한 일의 이름을 숨기면 턴이 생기지 않는다. 이유의 이름을 숨기면 이유 없이 답하고, 까닭을 물으면 말하기 어렵다고만 한다. `Situation`과 공개 기억은 게임이 쓴 그대로 모델에 가므로 숨긴 이유를 적지 않는다.
+- 답을 전한 뒤 상대가 “왜?”라고 하면 `Answer`를 빼도 같은 대화에서 그 답의 이유를 이어 말한다. 그사이 답이 달라졌거나 말한 이유를 숨겼으면 턴을 만들지 않으므로 새 `decision`을 넘긴다. 이름표로 말한 동기도 같다. 끝났거나, 숨겼거나, 같은 틱에 새로 생긴 욕구로 바뀌었으면 “왜?”에 답하지 않는다. 질문에 다른 일의 이름이 있어도 방금 말한 동기를 지킨다. 알아보는 낱말은 “왜”, “왜요”, “왜죠”뿐이다. “무슨 일인데?”나 선택지 버튼에는 `AskedWhy = true`를 켠다. 다른 `Conversation`이나 상대에게는 이어지지 않고, `Conversation`의 저장본에도 남지 않는다. 불러온 뒤에는 다시 견준 `Answer`를 넘긴다. 이미 시작한 수락은 다시 견줄 수 없으므로 불러오기 전에 받은 `decision`이 없으면 말하지 않는다.
+- 부탁이 아직 화제라면 `Answer`를 계속 넘긴다. `Answer`도 없고 “왜”도 아닌 말에는 자유롭게 답하므로 수락이나 거절을 잘못 말하는 것을 막지 못한다. `Answer`는 `Intent`, `Focus`, `RequestOutcome`과 함께 쓸 수 없다.
+- `Answer`가 없으면 `Goal`, `Work`, `Conflict` 단서를 이름표로 “나는 밤샘 때문에 휴식이 필요하다” 같은 사실로 바꿔 [동기](#자기-동기로-말하기)로 쓴다. `Because`는 욕구와 하는 일에만 붙는다. 이 말은 자유 생성이므로 뜻까지 확인하지 않는다. 방금 말한 동기는 화제가 바뀌지 않는 한 이어 간다. `Motive`를 함께 주면 동기의 문장은 `Motive`를 따른다.
+- 부탁받은 일이 아니라 “왜 나 말고 그 사람이야?”에 답하려면 `Answer` 대신 [`Partner`](social.md#부탁을-지나친-상대-대신-다른-사람을-찾게-할-때)를 준다. 방금 전한 답이나 동기가 있으면 그 이유가 먼저다. 확인되는 이유가 없으면 턴을 만들지 않으며, “왜”가 아닌 말에는 영향이 없다.
+- 이름은 한글, 숫자, 공백으로 20자까지다. 고정된 틀에 끼우므로 “창고”, “컵 설거지”처럼 “~에 가다”나 “~을 하다”에 어울리는 명사를 쓴다. 이름 자체가 사실인지는 확인하지 않는다.
+
+[ReasonScene](../samples/Conversation/ReasonScene.cs)은 플레이어와 다미의 부탁을 같은 코드로 처리하고 다미에게는 온천을 숨긴다. `dotnet run --project samples/Conversation -c Release -- 18083 --reasons --verify`로 실행한다. `--offline`을 붙이면 판단만 확인한다. 일곱 게임의 검사는 모의 모델을 쓰므로 실제 모델이 고른 말투의 품질은 보여 주지 않는다.
+
 ### 대화 순서와 저장
 
 - 플레이어 입력은 한 줄 192자까지다. `Hear`는 플레이어가 실제로 한 말에만 호출한다. NPC 두 명에게 같은 `Conversation`을 전달하고 화자·상대·상황을 바꿔 다음 턴을 요청하면 직전 발화의 주인이 바뀐다. NPC끼리는 한 번씩 번갈아 최대 4턴 말한다. 플레이어의 새 입력은 자동 턴 수를 초기화한다. 같은 NPC가 자기 말에 답할 수 없다.
@@ -268,6 +379,6 @@ var breakTime = scene with
 
 서버는 한 번에 하나씩 생성한다. `TryBeginSpeech`를 직접 호출하는 경로에는 대기열과 생성 결과 캐시가 없다. 대기 순서와 미리 생성이 필요하면 [`SpeechScheduler`](#여러-대사의-순서와-미리-생성)를 사용한다. 직접 호출에서 서버가 없거나 바쁘거나 기본 12초 이내에 유효한 문장이 오지 않으면 그 턴은 말없이 끝난다. 게임은 전경 대화를 우선하고, 각 프레임마다 같은 요청을 다시 만들지 않는다. 자동 발화는 한 문장, 사용자 응답은 보통 한두 문장이다. 로컬 어댑터는 최대 64토큰, 출력은 96자까지 허용한다. 입력 길이 상한과 서버의 2,048토큰 문맥 한도는 별개다. 긴 입력은 게임에서 요약한다.
 
-한국어 평문·역할·반복 검사로 의미의 정확성까지 증명할 수 없다. 게임이 제공하지 않은 사실을 말하거나 역할을 혼동할 수 있다. 보상, 아이템 이동, 실제 요청 수락은 게임 상태로 결정한다. 반드시 정확해야 하는 장면에는 [검수한 표현](dialogue.md)을 사용할 수 있다. 다른 모델은 `IDialogueModel.GenerateAsync`에서 `DialoguePrompt.Messages`, `RequestAccepted`, `IsAutomatic`을 읽어 연결한다.
+한국어 평문·역할·반복 검사로 의미의 정확성까지 증명할 수 없다. 게임이 제공하지 않은 사실을 말하거나 역할을 혼동할 수 있다. 보상, 아이템 이동, 실제 요청 수락은 게임 상태로 결정한다. 반드시 정확해야 하는 장면에는 [검수한 표현](dialogue.md)을 사용할 수 있다. 다른 모델은 `IDialogueModel.GenerateAsync`에서 `DialoguePrompt.Messages`, `Lines`, `RequestAccepted`, `IsAutomatic`을 읽어 연결한다.
 
 기본 생성 예제는 [Kakao Kanana 1.5 2.1B Instruct 2505](https://huggingface.co/kakaocorp/kanana-1.5-2.1b-instruct-2505)와 [horongbul의 Q4_K_M GGUF](https://huggingface.co/horongbul/kanana-1.5-2.1b-instruct-2505-GGUF), [llama.cpp b13368](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)을 사용한다. 모델과 서버는 NuGet과 Unity 패키지에 포함하지 않는다. 설치 스크립트는 버전과 SHA-256을 고정하고 [모델 라이선스](https://huggingface.co/kakaocorp/kanana-1.5-2.1b-instruct-2505/blob/7df4bc35ccd610e451809d7106e1c3cf82bfd44c/LICENSE)도 로컬에 둔다. 게임에 함께 배포할 때는 서버·모델·변환본 각각의 배포 조건을 확인한다.

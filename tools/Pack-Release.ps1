@@ -24,13 +24,20 @@ foreach ($script in 'Install-LocalModel','LocalModel','Start-LocalModel','Start-
     $entries["tools/$script.ps1"] = "tools/$script.ps1"
 }
 # Source only. Users build this optional worker themselves.
-foreach ($file in 'PacedWorker.csproj','Program.cs','Native.cs','PacedModel.cs') {
+$worker = 'PacedWorker.csproj','Program.cs','Native.cs','PacedModel.cs'
+foreach ($file in $worker) {
     $entries["tools/PacedWorker/$file"] = "tools/PacedWorker/$file"
+}
+# A file added to the worker later must not be left out of the ZIP unnoticed.
+$present = @(git -C $kit ls-files --cached --others --exclude-standard -- tools/PacedWorker | Sort-Object -Unique)
+if ($LASTEXITCODE -or (Compare-Object $present @($worker | ForEach-Object { "tools/PacedWorker/$_" }))) {
+    throw "Worker files differ from the list above: $($present -join ', ')"
 }
 foreach ($module in 'Autonomy','Decision','Emotion','Execution','Memory','Relationship','Persistence') {
     $project = if ($module -eq 'Persistence') { 'Persistence' } else { 'Autonomy' }
     $entries["Modules/net10.0/Npc.$module.dll"] = "src/Npc.$project/bin/Release/net10.0/Npc.$module.dll"
 }
+$dlls = [ordered]@{}
 foreach ($package in $core,$client) {
     $name = if ($package -eq $core) { 'Npc.Autonomy' } else { 'Npc.LocalLlm' }
     $manifest = Get-Content -LiteralPath "$kit/artifacts/$package/package.json" -Raw | ConvertFrom-Json
@@ -46,6 +53,18 @@ foreach ($package in $core,$client) {
     dotnet pack "$kit/src/$name" -c Release --no-build -warnaserror -p:DeterministicTimestamp=$epoch -o $stage
     if ($LASTEXITCODE) { throw "Cannot pack $name" }
     $nuget = "CianJS.$name.$version.nupkg"
+    # Unity, NuGet and the ZIP must carry one and the same DLL.
+    $dlls[$name] = (Get-FileHash -LiteralPath "$kit/artifacts/$package/$name.dll").Hash.ToLowerInvariant()
+    $zip = [IO.Compression.ZipFile]::OpenRead("$stage/$nuget")
+    try {
+        $stream = $zip.GetEntry("lib/netstandard2.1/$name.dll").Open()
+        try { $hash = (Get-FileHash -InputStream $stream).Hash } finally { $stream.Dispose() }
+        $reader = [IO.StreamReader]::new($zip.GetEntry("CianJS.$name.nuspec").Open())
+        try { $spec = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $zip.Dispose() }
+    $needs = $spec.SelectSingleNode("//*[local-name()='dependency' and @id='CianJS.Npc.Autonomy']")
+    if ($hash -ne $dlls[$name] -or $spec.package.metadata.version -ne $version -or
+        ($package -eq $client -and $needs.version -ne $version)) { throw "Wrong DLL, version or dependency in $nuget" }
     Copy-Item -LiteralPath "$stage/$nuget" -Destination $out
     Move-Item -LiteralPath "$stage/$nuget" -Destination "$kit/artifacts/packages/$nuget" -Force
     $assets += $nuget
@@ -71,9 +90,32 @@ try {
     }
 } finally { $zip.Dispose() }
 
+# What these files were built from. A commit alone is not enough when the checkout has local changes.
+$scope = 'src','tools','docs/install.md','LICENSE.md','global.json'
+[string[]]$sources = git -C $kit -c core.quotepath=off ls-files --cached --others --exclude-standard -- $scope |
+    Sort-Object -Unique | Where-Object { Test-Path -LiteralPath "$kit/$_" }
+if ($LASTEXITCODE -or !$sources) { throw 'Cannot list the source files' }
+[Array]::Sort($sources, [StringComparer]::Ordinal)
+$manifest = foreach ($file in $sources) { "$((Get-FileHash -LiteralPath "$kit/$file").Hash.ToLowerInvariant())  $file" }
+[IO.File]::WriteAllText("$out/SOURCE.sha256", ($manifest -join "`n") + "`n")
+$commit = git -C $kit rev-parse HEAD
+if ($LASTEXITCODE) { throw 'Missing commit' }
+$changes = @(git -C $kit status --porcelain -- $scope)
+if ($LASTEXITCODE) { throw 'Cannot read the checkout status' }
+$receipt = [ordered]@{
+    version = $version
+    baseCommit = $commit
+    localChanges = $changes.Count -ne 0
+    sourceFiles = $sources.Count
+    sourceManifestSha256 = (Get-FileHash -LiteralPath "$out/SOURCE.sha256").Hash.ToLowerInvariant()
+    dllSha256 = $dlls
+}
+[IO.File]::WriteAllText("$out/BUILD.json", ($receipt | ConvertTo-Json).Replace("`r`n", "`n") + "`n")
+$assets += 'SOURCE.sha256','BUILD.json'
+
 $checksums = foreach ($file in $assets) {
     "$((Get-FileHash -LiteralPath "$out/$file").Hash.ToLowerInvariant())  $file"
 }
 [IO.File]::WriteAllText("$out/SHA256SUMS", ($checksums -join "`n") + "`n")
 $checksums
-Write-Output "RELEASE_PACK_PASS version=$version files=$($entries.Count)"
+Write-Output "RELEASE_PACK_PASS version=$version files=$($entries.Count) commit=$commit local_changes=$($receipt.localChanges) source=$($receipt.sourceManifestSha256)"

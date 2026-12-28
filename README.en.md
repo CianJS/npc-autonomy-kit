@@ -1,8 +1,8 @@
-# NPC Autonomy Kit 1.0.0
+# NPC Autonomy Kit
 
 [한국어](README.md) · [Report a bug](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml) · [Suggest a change](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
-> **The public release and this source are different builds.** The release to download is [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0). The source on this branch is for review only and has not been approved for release. It keeps package version 1.0.0 only so the checks can run, so do not overwrite the public files with it. To try it, use a separate NuGet feed and cache, and tell the DLLs apart by SHA-256. Saves that use the new features are schema 3, which the public release rejects. Back up existing saves and use a separate slot. See the [verified scope and remaining failures (in Korean)](docs/integration-1.0.md).
+> **The public release and this source are different builds.** The release to download is [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0). This source is an unpublished **1.0.1 local candidate** that has not been approved for release. You have to build it yourself, and there are no 1.0.1 files to download. To try it, use a separate NuGet feed and cache. See [saves and going back to 1.0.0](#saves-and-going-back-to-100), the [candidate notes](docs/release-1.0.1.md) and the [verified scope and remaining failures](docs/integration-1.0.md) (both in Korean).
 
 Give a C# game character a set of possible actions, and let them choose based on experience, trust, and emotion. In the inn sample, Nuri greets guests when you carry a tray. Greet them yourself and she clears the table. Turn down her requests for help twice and she proposes another way to share the work.
 
@@ -23,7 +23,7 @@ Look for both `INN_PASS first=greet` and `INN_PASS first=tidy`. To play in Korea
 
 ## Try a shared activity
 
-One guest applauds, another wants to sleep, and a server keeps working. A friend remembers a plan after a save and asks once when the player changes course. The player can still leave. The [sample](samples/Conversation/SocialScene.cs) and [integration notes in Korean](docs/social.md) cover invitations, limited speaking turns, and scheduled updates for offscreen characters. These additions require the 1.0 source build. The original `v1.0.0` downloads predate them.
+One guest applauds, another wants to sleep, and a server keeps working. A friend remembers a plan after a save and asks once when the player changes course. The player can still leave. The [sample](samples/Conversation/SocialScene.cs) and [integration notes in Korean](docs/social.md) cover invitations, limited speaking turns, and scheduled updates for offscreen characters. These additions require this source build. The original `v1.0.0` downloads predate them.
 
 ```sh
 dotnet build src/Npc.LocalLlm -c Release
@@ -40,7 +40,7 @@ dotnet run --project samples/Conversation -c Release -- --own-plan --offline --v
 
 ## Add it to a game
 
-For prebuilt binaries, download [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip) and follow the [installation guide](docs/install.md). The [release page](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) also provides two NuGet packages and SHA-256 checksums.
+For prebuilt binaries, download [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip) and follow the [1.0.0 installation guide](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/install.md). The [release page](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) also provides two NuGet packages and SHA-256 checksums.
 
 To build from source, run `dotnet pack src/Npc.Autonomy -c Release` from the repository root. Choose one integration.
 
@@ -48,7 +48,7 @@ To build from source, run `dotnet pack src/Npc.Autonomy -c Release` from the rep
 | --- | --- |
 | Unity | Copy `artifacts/com.cianjs.npc-autonomy` into your project's `Packages` directory. |
 | Godot .NET or another C# host | Reference `Npc.Autonomy.dll` from that folder. It targets .NET Standard 2.1. |
-| Local NuGet | Add `artifacts/packages` as a source and install `CianJS.Npc.Autonomy` 1.0.0. |
+| Local NuGet | Add `artifacts/packages` as a source and install the `CianJS.Npc.Autonomy` 1.0.1 package you built. |
 
 Start with a shared work board. Each NPC offers its own evaluation of the available work. Apply a world change only when completion succeeds.
 
@@ -81,6 +81,28 @@ They can also learn from what they did themselves. Name the situation in `Action
 To use all of this in a new game, implement `INpcWorld` (`Options`, `Facts`, `Allows`, `Apply`) and call `NpcDriver.Step(tick)` for each NPC. The driver runs every confirmed effect and lesson once, refuses late or repeated callbacks, retries, and delivers requests between NPCs. It uses the same `NpcAgent` calls and adds nothing to the save. The Cafe, Life, RPG and [Rhythm](samples/Ports/Rhythm/Program.cs) ports each combine all five features this way.
 
 Generated dialogue can use the same state. `SpeechScene.Motive` turns the NPC's goal, a promise the listener broke, or its current job into a sentence you allow the model to see. Used motives are saved per listener, and a line whose motive ended while it was generated is dropped. When what may be disclosed changes, pass the current scene to `TryPresentSpeech` and `Prefetch` again: a line whose motive that scene hides or words differently is not shown, and an unsent prediction is withdrawn. See [the Korean guide](docs/conversation.md#자기-동기로-말하기).
+
+Three more optional parts of the source build work without a model, and their guides are in Korean.
+
+- [`Persona`](docs/social.md#한-번-적은-성격으로-행동하고-말하게-할-때) describes a character once, for both its choices and its generated lines.
+- [`PromiseBook`](docs/social.md#부탁을-약속으로-만들고-실제로-지키게-할-때) turns a request into an agreed time. A counteroffer is not a promise until the other side agrees, and trust changes only with the real outcome.
+- [`WhyNot`](docs/social.md#부탁을-지나친-상대-대신-다른-사람을-찾게-할-때) gives the remembered reason a character went to someone else instead of you.
+
+```sh
+dotnet run --project samples/Conversation -c Release -- --promises --offline --verify
+dotnet run --project samples/Conversation -c Release -- --partner --offline --verify
+```
+
+## Saves and going back to 1.0.0
+
+The 1.0.1 candidate accepts valid schema 1 and 2 saves. In the .NET tests it resumed the saves written by the published 1.0.0 DLLs, but those tests cannot cover every game, so try a copy of your own saves first. It keeps writing the same schema 2 until a character uses something 1.0.0 does not know: needs, incidents, history with a partner, lessons, used motives, or current or paused work with `Serves` or `Teaches`. Those saves are schema 3, and 1.0.0 refuses them.
+
+- **Before the first save,** copy the whole 1.0.0 slot and leave that copy alone. Write 1.0.1 saves to a separate slot.
+- **To go back,** reinstall the 1.0.0 files and open the copy. Later progress is not carried over. There is no converter, and changing the schema number to 2 can make 1.0.0 drop data without an error.
+- **To check a save,** call `npc.Capture("my-game").FindV100Losses()`. An empty list means that character's snapshot holds no value that 1.0.0 lacks. If your 1.0.0 reader rejects unknown fields and you save with the single .NET Standard 2.1 DLL, also leave out `null` values when writing. The separate .NET 10 modules already omit them. The check covers one character and not the rest of your slot.
+- **Save together** the world, its clock and event numbers, every character, and any `SharedAgenda`, `PromiseBook`, `Conversation` and `WakeSchedule` you use. Tokens are new after a load, so reconnect animations and ask again where consent was pending. Assign `Persona` again before the first decision. The [save guide in Korean](docs/ports.md#한-슬롯에-함께-저장할-것) has the full list.
+
+Before 1.0.1, source builds wrote work with only `Serves` as schema 2, and 1.0.0 dropped the value silently. The candidate reads those saves and writes schema 3 while such work remains. This was checked on .NET with the DLLs from the published 1.0.0 archive. Exchanging saves with 1.0.0 inside Unity or Godot has not been tested.
 
 ## Optional local dialogue
 

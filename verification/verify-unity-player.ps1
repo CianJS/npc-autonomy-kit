@@ -22,7 +22,7 @@ foreach ($package in $packages.Values) {
     Copy-Item -LiteralPath "$kit/artifacts/$package" -Destination "$project/Packages" -Recurse
 }
 Copy-Item -LiteralPath "$PSScriptRoot/UnityPlayer/BuildProbe.cs" -Destination "$project/Assets/Editor"
-Copy-Item -LiteralPath "$PSScriptRoot/EngineProbe.cs","$PSScriptRoot/PortSave.cs","$PSScriptRoot/PortScenarios.cs","$PSScriptRoot/UnityPlayer/PlayerProbe.cs",
+Copy-Item -LiteralPath "$PSScriptRoot/EngineProbe.cs","$PSScriptRoot/PortSave.cs","$PSScriptRoot/PortScenarios.cs","$PSScriptRoot/PartnerScenarios.cs","$PSScriptRoot/UnityPlayer/PlayerProbe.cs",
     "$PSScriptRoot/EngineDialogueProbe.cs","$kit/samples/Dialogue/DialogueExamples.cs" -Destination "$project/Assets"
 foreach ($genre in 'Rpg','Cafe','Strategy','Survival','Life','Sports','Rhythm') {
     Copy-Item -LiteralPath "$kit/samples/Ports/$genre/Program.cs" -Destination "$project/Assets/$($genre)Port.cs"

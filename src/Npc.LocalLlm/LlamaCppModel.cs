@@ -7,7 +7,7 @@ using Npc.Autonomy;
 namespace Npc.LocalLlm;
 
 /// <summary>같은 PC의 llama.cpp에 선택형 대사 또는 대화를 요청한다.</summary>
-public sealed class LlamaCppModel : IDialogueModel, IDisposable
+public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
 {
     private readonly HttpClient _http;
     private readonly bool _singleSentence;
@@ -69,6 +69,47 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
         return Accept(prompt, request, (Response?)new DataContractJsonSerializer(typeof(Response)).ReadObject(content));
     }
 
+    // 서버는 프롬프트 묶음을 읽는 도중에는 취소를 받지 못한다. 조금씩 늘려 보내면 실제 요청이 조각 하나만 기다린다.
+    // 각 조각은 실제 프롬프트의 앞부분 그대로다. 고정한 b13368은 n_predict 0에도 토큰 하나를 뽑으므로 처음부터 1로 요청한다.
+    // 그 토큰은 플레이어의 말도 NPC의 답도 아니다. 응답 본문을 해석하지 않고 버리며 어디에도 넘기지 않는다.
+    async Task IPreparableDialogueModel.PrepareAsync(IReadOnlyList<SpeechMessage> messages, CancellationToken cancellationToken)
+    {
+        if (messages == null) throw new ArgumentNullException(nameof(messages));
+        foreach (var prefix in Prefixes(Transcript(messages) + "<|start_header_id|>user<|end_header_id|>\n\n"))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var body = new ByteArrayContent(Serialize(new Request { Prompt = prefix, Limit = 1 }));
+            body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            // 보낸 조각은 끝까지 받는다. 연결만 끊으면 서버가 비었는지 알 수 없다.
+            using var response = await _http.PostAsync("completion", body, CancellationToken.None).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+        }
+    }
+
+    private const int PrefixStep = 96;
+
+    // 줄이 끝난 자리에서만 나누어 다음 조각에서 다시 읽을 토큰을 줄인다.
+    internal static IEnumerable<string> Prefixes(string text)
+    {
+        int sent = 0;
+        for (int i = PrefixStep; i < text.Length; i++)
+        {
+            if (i - sent < PrefixStep || text[i - 1] != '\n' || text[i] == '\n') continue;
+            sent = i;
+            yield return text.Substring(0, i);
+        }
+        yield return text;
+    }
+
+    private static string Transcript(IReadOnlyList<SpeechMessage> messages)
+    {
+        var prompt = new System.Text.StringBuilder();
+        foreach (var message in messages)
+            prompt.Append("<|start_header_id|>").Append(message.Role).Append("<|end_header_id|>\n\n")
+                .Append(message.Content).Append("<|eot_id|>");
+        return prompt.ToString();
+    }
+
     internal static byte[] Serialize(Request request)
     {
         using var buffer = new MemoryStream();
@@ -95,12 +136,8 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
 
     internal static Request ConversationRequest(DialoguePrompt dialogue, bool singleSentence)
     {
-        bool single = singleSentence && !dialogue.IsAutomatic && dialogue.Focus == null && dialogue.RequestAccepted == null;
-        var prompt = new System.Text.StringBuilder();
-        foreach (var message in dialogue.Messages!)
-            prompt.Append("<|start_header_id|>").Append(message.Role).Append("<|end_header_id|>\n\n")
-                .Append(message.Content).Append("<|eot_id|>");
-        prompt.Append("<|start_header_id|>assistant<|end_header_id|>\n\n");
+        bool single = singleSentence && !dialogue.IsAutomatic && dialogue.Focus == null && dialogue.RequestAccepted == null &&
+            dialogue.Lines == null; // 정해진 문장은 Accepts가 글자까지 비교하므로 형식을 따로 보지 않는다.
         bool polite = dialogue.Voice.Contains("존댓말", StringComparison.Ordinal);
         string line = polite
             ? "[가-힣] [가-힣0-9 ,]* (\"요\" | \"죠\" | \"니다\" | \"니까\") [.!?~]"
@@ -121,9 +158,11 @@ public sealed class LlamaCppModel : IDialogueModel, IDisposable
             _ when dialogue.Focus?.FirstPerson == true => polite ? "\"제가 \" line" : "\"내가 \" line",
             _ => single || dialogue.IsAutomatic || dialogue.Focus != null ? "line" : "line (\" \" line)?"
         };
+        // 실제 답을 전하는 말은 키트가 만든 틀만 생성할 수 있다. 한글, 숫자, 문장 부호뿐이라 문법의 따옴표를 벗어나지 않는다.
+        if (dialogue.Lines != null) (root, line) = ("line", string.Join(" | ", dialogue.Lines.Select(l => $"\"{l}\"")));
         return new Request
         {
-            Prompt = prompt.ToString(),
+            Prompt = Transcript(dialogue.Messages!) + "<|start_header_id|>assistant<|end_header_id|>\n\n",
             Grammar = "root ::= " + root + "\nline ::= " + line,
             Temperature = 0,
             RepeatPenalty = 1.06,

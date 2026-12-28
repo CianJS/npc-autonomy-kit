@@ -17,6 +17,7 @@
 | 결과에서 배우기 | `ActionPolicy.Teaches`, `NpcAgent.LearnFrom` | [학습](ports.md#직접-겪은-결과에서-배우기) |
 | 자기 동기로 말하기 | `SpeechScene.Motive`, `OnlyNewMotive` | [동기](conversation.md#자기-동기로-말하기) |
 | 게임에 한 번에 연결 | `INpcWorld`, `NpcDriver` | [연결](ports.md#다섯-기능을-한-번에-연결하기) |
+| 다른 사람을 먼저 찾은 이유 | `NpcAgent.WhyNot`, `PartnerQuestion`, `SpeechFacts.Partner` | [상대 고르기](social.md#부탁을-지나친-상대-대신-다른-사람을-찾게-할-때) |
 
 이 밖에 선택형 로컬 대화의 실행 조율을 정비했다. [`AdaptiveLlamaCppModel`](gpu.md#부하에-맞춰-서버-고르기)은 부하에 따라 서버를 고르고, [`PacedLlamaCppModel`](gpu.md#프레임에-맞춰-생성-늦추기)은 프레임 시간에 맞춰 생성을 늦추며, [`SpeechScheduler`](conversation.md#여러-대사의-순서와-미리-생성)는 여러 대사의 순서와 미리 생성을 맡는다. 쓰지 않으면 핵심 행동에 GPU나 모델이 필요 없다.
 
@@ -57,7 +58,7 @@
 ### 확인하지 않은 것
 
 - 실제 저사양 PC에서의 성능. 스레드나 GPU 레이어를 줄인 시험은 이를 대신하지 않는다.
-- 공개판과 저장을 주고받을 때의 Unity 플레이어, IL2CPP, Godot과 배포된 `v1.0.0` 파일 자체. [시험 범위](#공개판-v100과-주고받을-때)는 아래에 있다.
+- 공개판과 저장을 주고받을 때의 Unity 플레이어, IL2CPP, Godot. [시험 범위](#공개판-v100과-주고받을-때)는 아래에 있다. 배포된 `v1.0.0` 파일은 [1.0.1 로컬 후보](release-1.0.1.md#확인한-것)에서 .NET으로 확인했다.
 
 ## 직접 다시 확인하기
 
@@ -87,8 +88,8 @@ dotnet run --project verification/Soak -c Release -f net11.0 -- 128 98304
 
 이 명령은 보조 확인용이며 **위 표의 ABBA 측정을 그대로 재현하지 않는다.** 표의 값은 공개판의 Soak 소비자 소스를 net11.0으로 빌드하고, 공개판과 후보의 단일 DLL을 각각 참조시켜 번갈아 실행한 결과다. 위 명령은 현재 체크아웃의 Soak 소스와 단일 DLL만 한 번 실행한다.
 
-- [verify-package.ps1](../verification/verify-package.ps1)은 새 폴더와 전용 캐시에서 두 패키지를 설치한 소비자를 빌드하고 실행한다.
-- [verify-genres.sh](../verification/verify-genres.sh)는 저장소 밖에서 7개 장르를 확인한다. 위의 네 명령을 모두 실행해야 28건이다. `DRIVER_DIAGNOSTIC`에 `meets_frozen=false`가 나오면 스크립트가 끝까지 실행됐어도 고정 기록과는 다르다.
+- [verify-package.ps1](../verification/verify-package.ps1)은 새 폴더와 전용 캐시에서 두 패키지를 설치한 소비자를 빌드하고 실행한다. 먼저 `Pack-Release.ps1`이 만든 `SHA256SUMS`를 대조하고, ZIP만으로 `PacedWorker`를 빌드하며, 실행 중인 소비자가 읽은 두 DLL의 해시를 확인한다.
+- [verify-genres.sh](../verification/verify-genres.sh)는 저장소 밖에서 7개 장르를 확인한다. 위의 네 명령을 모두 실행해야 28건이다. `DRIVER_DIAGNOSTIC`에 `meets_frozen=false`가 나오면 스크립트가 끝까지 실행됐어도 고정 기록과는 다르다. 이 값은 실제 행동을 고정 기록과 비교해 구한다. 같은 줄의 `learning_off`는 같은 입력에서 학습만 끈 결과다. 저장 번호, 우선순위, 두 성격, 게임별 `NpcDriver` 장면, 상대 고르기의 표시가 한 게임에서라도 빠지면 실패한다.
 - [verify-port.sh](../verification/verify-port.sh)는 개별 모듈 DLL로 RPG와 카페, 회귀 시험을 확인한다.
 - 렌더링은 [verify-frame-budget.ps1](../verification/verify-frame-budget.ps1)을 `-Buffered`, `-ResolveOnce`, `-PreciseClock`, `-Pipeline` 없이 실행한다. 준비 방법은 [렌더링 문서](rendering.md#직접-측정하기)에 있다.
 
@@ -130,12 +131,14 @@ var text = JsonConvert.SerializeObject(npc.Capture("my-game"), settings);
 | 스키마 2, 짧은 모양 | 열린다 | 새 필드에 값이 하나도 없으면 열린다 |
 | 스키마 3, 두 모양 모두 | 복원할 때 거부한다 | 열리지 않는다 |
 
+아래 두 항목은 후보 `69fbdf8`까지의 기록이다. 실제 배포 파일과 다시 확인한 결과와 되돌아가는 방법은 [1.0.1 로컬 후보](release-1.0.1.md)에 있다.
+
 - **시험 범위.** 스키마 2의 공통 상태 네 가지인 빈 상태, 진행 중, 중단, 재시도 대기를 양방향으로 확인했다. 기본 판독 설정에서는 두 빌드가 서로의 스키마 2 저장을 읽었고 짧은 모양도 열렸다. 모르는 필드를 거부하는 설정의 결과는 위 표처럼 다르며, Newtonsoft.Json의 `MissingMemberHandling.Error`만 시험했다.
 - **시험한 빌드.** [할당 변경](#계획이-없는-후보의-할당) 전 후보로 먼저 확인했고, 변경 뒤의 `69fbdf8`에서도 다시 확인했다. `69fbdf8`의 Unity 편집기와 .NET 교차 검사는 443 / 443이며, 거부되어야 하는 34건이 실제로 거부된 것을 포함한다. 공개판은 공개 커밋의 소스를 로컬에서 다시 빌드한 단일 DLL이다. .NET의 System.Text.Json과 Unity 6000.7.0f1 편집기의 Newtonsoft.Json 3.2.1로 읽었다. 배포된 `v1.0.0` 파일, Unity 플레이어, IL2CPP, Godot은 시험하지 않았다.
-- **조용히 빠지는 값.** 욕구가 없는 NPC의 진행 중인 일에 `Serves`가 있으면 스키마 2로 저장된다. 공개판은 이 값을 오류 없이 무시하고 다시 저장할 때 뺀다. 욕구가 없으면 `Serves`는 효과가 없고 복원한 NPC에 욕구를 더할 수도 없으므로 행동은 같다. 짧은 모양은 `null`만 빼므로 이 `Serves`를 지우지 않는다. 따라서 거부 설정에서는 짧은 모양도 열리지 않을 수 있다.
+- **조용히 빠지던 값.** 1.0.1 전의 소스 빌드는 욕구가 없는 NPC의 진행 중이거나 중단한 일에 `Serves`만 있으면 스키마 2로 저장했다. 공개판은 이 값을 오류 없이 무시하고 다시 저장할 때 뺐다. 이제 스키마 3으로 저장해 공개판이 거부하게 한다. 이전 번호로 쓴 저장도 그대로 읽는다. `AgentSnapshot.FindV100Losses()`는 공개판이 잃을 값을 알려 준다.
 - **스키마 3은 내리지 않는다.** 번호만 2로 고치면 공개판은 복원에 성공하고 새 값을 잃는다. 되돌리는 변환은 제공하지 않는다.
-- **원본과 슬롯.** 업그레이드 전 저장을 고치지 않은 채 보관하고, 욕구, 개입, 이력, 배운 것, 말한 동기, `Teaches`를 쓰는 게임은 별도 슬롯에 저장한다. 공개판으로 돌아가면 보관한 원본부터 이어 간다.
-- **빌드 구분.** 두 빌드의 버전 번호가 모두 1.0.0이므로 번호로 구분하지 않는다. DLL의 SHA-256을 확인하고, 후보는 별도 NuGet 피드와 캐시(`NUGET_PACKAGES`)에서만 쓴다.
+- **원본과 슬롯.** 업그레이드 전 저장을 고치지 않은 채 보관하고, 욕구, 개입, 이력, 배운 것, 말한 동기, `Serves`, `Teaches`를 쓰는 게임은 별도 슬롯에 저장한다. 공개판으로 돌아가면 보관한 원본부터 이어 간다.
+- **빌드 구분.** `69fbdf8`과 합쳐진 `a2bf6e5`는 공개판과 번호가 같은 1.0.0이므로 번호로 구분할 수 없다. 지금 소스는 1.0.1이지만 로컬에서 만든 1.0.1끼리도 다를 수 있다. DLL의 SHA-256을 확인하고, 후보는 별도 NuGet 피드와 캐시(`NUGET_PACKAGES`)에서만 쓴다.
 
 ## 고치지 않은 세 가지
 

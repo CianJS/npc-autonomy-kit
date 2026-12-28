@@ -18,6 +18,11 @@ public sealed class Deed
     /// <summary>시작할 때의 ActionPolicy.Teaches. 이 결과가 어떤 상황의 경험인지 나타낸다.</summary>
     public string? Teaches { get; }
 
+    // 동의를 받지 못해 시작하지 못한 채 끝났다. 행위자의 잘못으로 보지 않는다.
+    internal bool AwaitedConsent { get; }
+    // 이 결과를 낸 명령. 이름과 대상이 같은 다른 시도와 구별한다.
+    internal long OrderId { get; }
+
     internal Deed(string actorId, Activity job, Outcome end, long version)
     {
         ActorId = actorId;
@@ -29,5 +34,7 @@ public sealed class Deed
         Tick = end.Tick;
         Version = version;
         Teaches = job.Policy.Teaches;
+        AwaitedConsent = job.Phase == ActionPhase.AwaitingConsent;
+        OrderId = job.Order.Id;
     }
 }

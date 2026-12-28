@@ -31,12 +31,12 @@ if [[ "$flavor" == portable ]]; then
     dest="$work/tests"
     mkdir -p "$dest/lib"
     cp "$lib/Npc.Autonomy.dll" "$dest/lib/"
-    cp global.json tests/Npc.Decision.Tests/{Agent,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,ReactionScene,Recollection,SharedAgenda,SpeechContext,SpeechScheduler,SpeechTurn,State,Takeover,WakeSchedule}Tests.cs "$dest/"
+    cp global.json tests/Npc.Decision.Tests/{Agent,CompactSave,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,PartnerReason,Persona,PromiseBook,ReactionScene,Recollection,ReleaseSave,Scheduling,SharedAgenda,SpeechContext,SpeechFact,SpeechPreparation,SpeechScheduler,SpeechTurn,State,Takeover,WakeSchedule}Tests.cs "$dest/"
     cp tests/Npc.Decision.Tests/agent-v1.json "$dest/"
-    cp samples/Inn/SharedShift.cs samples/Conversation/OwnPlanScene.cs "$dest/"
+    cp samples/Inn/SharedShift.cs samples/Conversation/{OwnPlan,Partner,Reason}Scene.cs "$dest/"
     sed -e "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" \
         -e '/<ProjectReference /d' -e '/<None Update="NPC-\|<None Update="cases\./d' \
-        -e '/<Compile Include=".*SharedShift.cs"/d' -e '/<Compile Include=".*OwnPlanScene.cs"/d' \
+        -e '/<Compile Include=".*SharedShift.cs"/d' -e '/<Compile Include=".*\(OwnPlan\|Partner\|Reason\)Scene.cs"/d' \
         -e 's|</Project>|  <ItemGroup><Reference Include="lib/Npc.Autonomy.dll" /></ItemGroup></Project>|' \
         tests/Npc.Decision.Tests/Npc.Decision.Tests.csproj > "$dest/Portable.Tests.csproj"
     (
@@ -54,7 +54,7 @@ for game in samples/Ports/*; do
     dest="$work/$name"
     mkdir -p "$dest/lib"
     cp "$lib"/Npc.*.dll "$dest/lib/"
-    cp "$game/"*.cs verification/PortSave.cs verification/PortScenarios.cs global.json "$dest/"
+    cp "$game/"*.cs verification/PortSave.cs verification/PortScenarios.cs verification/PartnerScenarios.cs global.json "$dest/"
     cat > "$dest/PortCheck.cs" <<EOF
 public static class PortCheck {
     public static void Main() {
@@ -72,8 +72,24 @@ EOF
         dotnet build Play.csproj -c Release -p:StartupObject=PortCheck -warnaserror -v:q
         cd "bin/Release/$tfm"
         sha256sum -c "$work/hashes"
-        dotnet Play.dll
+        dotnet Play.dll | tee "$dest/play.log"
     )
+    grep "^SPEECH_FACT_PASS $name " "$dest/play.log" >> "$work/spoken"
+    grep "^PROMISE_PASS $name " "$dest/play.log" >> "$work/promised"
+    # Two duties, four stopped states: 8 older saves read, 40 mismatched ones refused, 40 effects.
+    grep -a -o "^SAVE_VERSION_PASS $name duties=[a-z-]*,[a-z-]* states=4 legacy_read=8 refused=40 effects=40" "$dest/play.log" >> "$work/versions"
+    # Earlier lines may hold Korean in the console's code page, so keep only the ASCII name of this marker.
+    grep -a -o "^PREPARE_PASS $name " "$dest/play.log" >> "$work/prepared"
+    grep "^MONTH_PASS $name " "$dest/play.log" >> "$work/months"
+    # Only Cafe and Rhythm play a month in their own world. The exact count is checked below.
+    # These lines quote Korean speech in the console's code page, which grep may take for binary. Keep the ASCII name.
+    grep -a -o "^MONTH_SCENE $name [a-z_]*" "$dest/play.log" >> "$work/scenes" || true
+    grep -a -o "^PRIORITY_PASS $name " "$dest/play.log" >> "$work/priorities"
+    # Two characters per game. The quality and its sign tell them apart.
+    grep -a -o "^PERSONA_PASS $name [a-z]*=-\{0,1\}[0-9]* " "$dest/play.log" >> "$work/personas"
+    # Every game drives its own world: a full run and its variations. Cafe's diagnostic line has another name and is not counted.
+    grep -a -o "^DRIVER_PASS $name [a-z_]*" "$dest/play.log" >> "$work/driven"
+    grep -a -o "^PARTNER_PASS $name favour=[a-z-]* chore=[a-z-]* coworker=[a-z]* [a-z_]*=[0-9]*->[0-9]* " "$dest/play.log" >> "$work/partners"
     sources > "$work/after"
     diff -u "$work/before" "$work/after"
     (cd "$lib" && sha256sum -c "$work/hashes" --quiet)
@@ -81,5 +97,21 @@ EOF
     count=$((count+1))
 done
 test "$count" -ge 7
+test "$(sort -u "$work/spoken" | wc -l)" -eq "$count"
+test "$(sort -u "$work/promised" | wc -l)" -eq "$count"
+test "$(sort -u "$work/prepared" | wc -l)" -eq "$count"
+test "$(sort -u "$work/months" | wc -l)" -eq "$count"
+for required in Cafe Rpg Survival Strategy Life Sports Rhythm; do
+    # Counted per game, so one game cannot stand in for another.
+    test "$(grep -c "^SAVE_VERSION_PASS $required " "$work/versions")" -eq 1 || { echo "Missing save versions: $required"; exit 1; }
+    test "$(grep -c "^PRIORITY_PASS $required " "$work/priorities")" -eq 1 || { echo "Missing priorities: $required"; exit 1; }
+    test "$(sort -u "$work/personas" | grep -c "^PERSONA_PASS $required ")" -eq 2 || { echo "Missing characters: $required"; exit 1; }
+    test "$(sort -u "$work/driven" | grep -c "^DRIVER_PASS $required ")" -ge 6 || { echo "Missing driver runs: $required"; exit 1; }
+    test "$(grep -c "^PARTNER_PASS $required " "$work/partners")" -eq 1 || { echo "Missing partner choice: $required"; exit 1; }
+done
+# The games must not share one pasted favour, chore or stock.
+for field in 3 4 6; do test "$(cut -d' ' -f$field "$work/partners" | sort -u | wc -l)" -eq "$count"; done
+test "$(sort -u "$work/scenes" | grep -c "^MONTH_SCENE Cafe ")" -eq 4
+test "$(sort -u "$work/scenes" | grep -c "^MONTH_SCENE Rhythm ")" -eq 4
 grep -Fxq "PORT_PASS Rhythm $tfm $flavor source_delta=0" "$work/passed"
 echo "GENRES_PASS count=$count source_manifest=$(sha256sum "$work/before" | cut -d' ' -f1)"

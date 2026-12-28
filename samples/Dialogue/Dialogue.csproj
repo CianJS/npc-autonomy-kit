@@ -9,6 +9,6 @@
     <RestorePackagesPath>$(MSBuildProjectDirectory)/obj/packages</RestorePackagesPath>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="CianJS.Npc.LocalLlm" Version="1.0.0" />
+    <PackageReference Include="CianJS.Npc.LocalLlm" Version="1.0.1" />
   </ItemGroup>
 </Project>

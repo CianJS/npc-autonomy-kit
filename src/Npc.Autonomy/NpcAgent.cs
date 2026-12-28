@@ -168,19 +168,7 @@ public sealed partial class NpcAgent : IDisposable
         for (int i = 0; i < choices.Count; i++)
         {
             var option = choices[i];
-            ArgumentNullException.ThrowIfNull(option);
-            ArgumentNullException.ThrowIfNull(option.Evaluate);
-            ArgumentNullException.ThrowIfNull(option.Goal);
-            ArgumentException.ThrowIfNullOrWhiteSpace(option.Goal.Id);
-            ArgumentException.ThrowIfNullOrWhiteSpace(option.Id);
-            if (option.TargetId != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.TargetId);
-            if (option.ExperienceKey != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.ExperienceKey);
-            if (option.PreferenceKey != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.PreferenceKey);
-            if (option.Partner != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.Partner);
-            if (option.Goal.StartsAt < 0 || option.Goal.Until <= option.Goal.StartsAt)
-                throw new ArgumentException("Invalid goal interval.", nameof(choices));
-            if (option.Incident is { } incident && (incident.EventId < 1 || incident.Within < 1))
-                throw new ArgumentException("Invalid incident.", nameof(choices));
+            Check(option, nameof(choices));
             if (option.Step != null || option.Goal.Aim != null) (planning ??= new()).Add(option);
             if (held != null && option.Id == held.ActionId && option.TargetId == held.TargetId)
             {
@@ -197,11 +185,7 @@ public sealed partial class NpcAgent : IDisposable
         string? Target(string key) => index.TryGetValue(key, out var choice) ? choice.TargetId : null;
         // 비교 전용 판단은 실행기와 _last를 바꾸지 않는다. revision 0은 시작할 수 없다.
         var revision = held != null ? 0 : _runner.Observe(request, request == null ? null : Target(request), requester);
-        var memories = Journal.History.Count == 0 ? Array.Empty<Decision.Memory>() :
-            Journal.RecallWhere(e => !IsFeedback(e), prioritizePinned: true)
-                .Select(e => new Decision.Memory(e.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                e.Kind, e.SubjectId)).ToArray();
-        var input = new NpcInput(Id, revision, request, facts ?? EmptyFacts, memories);
+        var input = Read(revision, request, facts);
         var open = held == null && !replacing ? _runner.FilterByTarget(rules, Target) : Hold(rules, Target, held);
         // 요청이 없을 때만 목표를 새로 세운다. 비교 전용 판단도 목표를 세우며, 평가가 실패하면 이전 목표를 유지한다.
         if (request == null && margin is { } lead && Needs.Count != 0) drive = ChooseNeed(choices, open, input, lead);
@@ -212,8 +196,37 @@ public sealed partial class NpcAgent : IDisposable
         return plan;
     }
 
-    // 경로와 점수를 따지기 전에 지금 이 후보가 열려 있는지 본다.
-    private Evaluation Gate(Opportunity option, NpcInput input)
+    private static void Check(Opportunity option, string argument)
+    {
+        ArgumentNullException.ThrowIfNull(option);
+        ArgumentNullException.ThrowIfNull(option.Evaluate);
+        ArgumentNullException.ThrowIfNull(option.Goal);
+        ArgumentException.ThrowIfNullOrWhiteSpace(option.Goal.Id);
+        ArgumentException.ThrowIfNullOrWhiteSpace(option.Id);
+        if (option.TargetId != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.TargetId);
+        if (option.ExperienceKey != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.ExperienceKey);
+        if (option.PreferenceKey != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.PreferenceKey);
+        if (option.Partner != null) ArgumentException.ThrowIfNullOrWhiteSpace(option.Partner);
+        if (option.Qualities != null)
+            foreach (var pair in option.Qualities)
+                if (string.IsNullOrWhiteSpace(pair.Key) || pair.Value is < 0 or > 100) throw new ArgumentException("Invalid quality.", argument);
+        if (option.Goal.StartsAt < 0 || option.Goal.Until <= option.Goal.StartsAt)
+            throw new ArgumentException("Invalid goal interval.", argument);
+        if (option.Incident is { } incident && (incident.EventId < 1 || incident.Within < 1))
+            throw new ArgumentException("Invalid incident.", argument);
+    }
+
+    private NpcInput Read(long revision, string? request, IReadOnlyDictionary<string, int>? facts)
+    {
+        var memories = Journal.History.Count == 0 ? Array.Empty<Decision.Memory>() :
+            Journal.RecallWhere(e => !IsFeedback(e), prioritizePinned: true)
+                .Select(e => new Decision.Memory(e.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                e.Kind, e.SubjectId)).ToArray();
+        return new(Id, revision, request, facts ?? EmptyFacts, memories);
+    }
+
+    // 경로와 점수를 따지기 전에 지금 이 후보가 열려 있는지 본다. 아직 받지 않은 부탁을 견줄 때는 requester를 직접 준다.
+    private Evaluation Gate(Opportunity option, NpcInput input, string? requester = null)
     {
         var goal = option.Goal;
         if (Tick < goal.StartsAt) return Evaluation.Block("goal_pending");
@@ -228,7 +241,7 @@ public sealed partial class NpcAgent : IDisposable
         // 급한 욕구는 지금의 목표가 아니어도 나설 이유가 된다. 이미 나선 일은 다시 묻지 않는다.
         // 나설 이유가 없는 일도 여기서 막아야 경로가 그 단계를 믿고 다른 길을 버리지 않는다.
         bool ordered = input.RequestedId == option.Id;
-        var partner = PartnerOf(option, ordered);
+        var partner = PartnerOf(option, ordered, requester);
         var conflict = ConflictWith(partner);
         bool intervening = option.Incident != null && !Underway(option);
         if (evaluation.Status == Eligibility.Allowed && (intervening || conflict != null))
@@ -268,7 +281,9 @@ public sealed partial class NpcAgent : IDisposable
             { Need = drive != null && Helps(option, drive.Id) ? drive.Level : 0, Urgency = cause?.Importance ?? 0,
               Bond = partner == null ? 0 : Trust.Get(partner) - Trust.Initial, Lesson = LessonFor(option.Policy?.Teaches) };
         if (option.ExperienceKey != null) score = ApplyExperience(score, option.ExperienceKey);
-        return (score, (long)evaluation.Score + goal.Priority + score.Preference + score.Learned + score.Need + score.Urgency + score.Bond + score.Lesson);
+        if (_persona != null && Lean(_persona, option, partner) is { } reasons)
+            score = score with { Persona = reasons.Sum(r => r.Points), PersonaReasons = reasons };
+        return (score, (long)evaluation.Score + goal.Priority + score.Preference + score.Learned + score.Need + score.Urgency + score.Bond + score.Lesson + score.Persona);
     }
 
     private Score ApplyExperience(Score score, string key)

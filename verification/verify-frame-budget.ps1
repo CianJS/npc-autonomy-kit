@@ -3,6 +3,7 @@
 #   ./verification/verify-frame-budget.ps1 -Built <folder> -Mode Off -Out off-1
 #   ./verification/verify-frame-budget.ps1 -Built <folder> -Mode Gpu -Out gpu-1
 #   ./verification/verify-frame-budget.ps1 -Built <folder> -Mode Adaptive -Out adaptive-1 -Pipeline
+#   ./verification/verify-frame-budget.ps1 -Built <folder> -Mode Relief -Out relief-1
 #   ./verification/verify-frame-budget.ps1 -Built <folder> -Mode Paced -Out paced-1 -PacedWorker <Npc.PacedWorker.exe>
 #   ./verification/verify-frame-budget.ps1 -Built <folder> -Mode Dual -Out dual-1 -PacedWorker <Npc.PacedWorker.exe> -PacedCpuThreads <N>
 # Add -Endurance to any of them for 7200 frames and 48 replies (Off: none) under the same limits.
@@ -12,7 +13,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Built,
-    [Parameter(Mandatory)][ValidateSet('Off','Gpu','Adaptive','Paced','Unpaced','Dual')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Off','Gpu','Adaptive','Relief','Paced','Unpaced','Dual')][string]$Mode,
     # One new folder name. Windows device names are refused.
     [Parameter(Mandatory)][ValidatePattern('^(?!(con|prn|aux|nul|com[0-9]|lpt[0-9])\z)[a-z0-9][a-z0-9-]{0,63}\z')][string]$Out,
     [switch]$Pipeline, # Two frames in flight instead of one. Never pool it with default runs.
@@ -62,7 +63,7 @@ if ($isPaced) {
     $gate.Render.PacedCpuThreads = $PacedCpuThreads
     $gate.Render.NoPacing = $Mode -eq 'Unpaced'
 }
-# Start-LocalModel passes port, process. Start-AdaptiveModel passes GPU port, relief port, processes.
+# Start-LocalModel and Start-AdaptiveModel -ReliefOnly pass port, process. Start-AdaptiveModel passes GPU port, relief port, processes.
 # A render error is kept instead of thrown, so anything the launcher throws afterwards is a cleanup error.
 $gate.Run = {
     if ($args) { $gate.Render.Port = $args[0] }
@@ -84,6 +85,7 @@ try {
     switch ($Mode) {
         'Gpu' { & "$kit/tools/Start-LocalModel.ps1" -Conversation -Port 0 -Threads 2 -GpuLayers all -Run $gate.Run }
         'Adaptive' { & "$kit/tools/Start-AdaptiveModel.ps1" -GpuPort 0 -ReliefPort 0 -Run $gate.Run }
+        'Relief' { & "$kit/tools/Start-AdaptiveModel.ps1" -ReliefOnly -ReliefPort 0 -Run $gate.Run }
         default { & $gate.Run }
     }
 } catch { $launchError = "$_" }

@@ -126,6 +126,8 @@ Relief는 입력 처리와 생성에 같은 수의 스레드를 쓰며, 기본�
 ./tools/Start-AdaptiveModel.ps1 -ReliefLayers 8
 ```
 
+[Relief 서버만 띄울 때](#relief-서버만-띄우기)도 같은 조건과 로그를 쓰며, 그 서버가 준비된 뒤 한 번 시도한다.
+
 배치 판단 코드는 저장소 루트에서 PowerShell 7로 확인한다. 가상의 CPU 구성만 검사하므로 모델이 필요 없고 서버도 띄우지 않는다. 통과하면 `PLACEMENT_PASS`가 나온다. 자신의 PC에 적용됐는지는 위의 시작 로그로 확인한다.
 
 ```powershell
@@ -212,6 +214,62 @@ Relief는 CPU를 많이 쓰므로 이미 바쁜 CPU에 추론까지 더하지 �
 - 슬롯이 풀리기 전에 들어온 새 생성 요청은 **대기열에 넣지 않고** 바로 `Busy`로 끝낸다. 나중에 자동으로 실행되지 않으므로 필요하면 게임이 다시 요청한다. 검수 대사를 고르는 `ReplyAsync`는 캐시에 답이 있으면 이때도 바로 돌려준다.
 
 어느 서버를 골라도 모델 가중치, 프롬프트, 2,048토큰 문맥, 문법과 생성 설정은 같다. `-SingleSentence`에 해당하는 설정은 없다. 다만 연산 장치가 다르므로 문장이 글자까지 같다고 보장할 수는 없다. 효과는 게임과 PC에 따라 달라지므로 [4K 비교 절차](rendering.md#부하에-맞춘-서버-선택-비교하기)로 확인한다.
+
+## Relief 서버만 띄우기
+
+세션 내내 렌더링으로 GPU가 바빠 자동 선택이 계속 Relief만 고르는 게임이라면 `-ReliefOnly`로 Relief 서버 하나만 띄울 수 있다. 직접 켜는 선택 기능이며 현재 1.0 소스 빌드에만 있다.
+
+```powershell
+./tools/Start-AdaptiveModel.ps1 -ReliefOnly
+```
+
+`Relief dialogue ready.`가 나오면 기존 `LlamaCppModel`을 연결한다. 프로토콜, 모델 파일, 프롬프트와 생성 설정은 다른 HTTP 방식과 같다.
+
+```csharp
+using var model = new LlamaCppModel(18084);
+var dialogue = new DialogueService(model);
+```
+
+| 방식 | 띄우는 모델 | 게임의 연결 객체 | 실행 중 동작 |
+| --- | --- | --- | --- |
+| `Start-AdaptiveModel.ps1` | HTTP 서버 두 개 | `AdaptiveLlamaCppModel` | 요청마다 부하를 보고 서버를 고른다 |
+| `Start-AdaptiveModel.ps1 -ReliefOnly` | HTTP 서버 한 개 | `LlamaCppModel` | 항상 Relief를 쓴다 |
+| [`Npc.PacedWorker.exe`](#프레임에-맞춰-생성-늦추기) | 게임이 띄우는 작업자 프로세스 | `PacedLlamaCppModel` | 프레임 시간을 보고 토큰 사이에서 쉰다 |
+
+- 레이어, 스레드, 우선순위, `-NoPoll`, `-NoOpOffload`, [CPU 배치](#relief-서버의-cpu-배치)는 두 서버 방식의 Relief와 같은 코드로 적용한다. `-ReliefPort`, `-ReliefLayers`, `-ReliefThreads`도 그대로 쓴다. CPU 배치가 적용됐는지는 시작 로그로만 판단한다.
+- GPU 서버가 없으므로 모델은 한 벌만 적재한다. 대신 GPU가 한가해져도 빠른 서버로 옮기지 않고, 서버가 실패했을 때 피할 곳도 없다. 장면마다 부하가 크게 달라지면 두 서버 방식을 쓴다.
+- `-GpuPort`나 `-GpuThreads`를 함께 지정하면 서버를 띄우기 전에 오류로 끝난다.
+- `-Run` 블록은 Relief 포트와 서버 프로세스를 차례로 받는다. 두 서버 방식의 블록은 전처럼 GPU 포트, Relief 포트, GPU 서버 프로세스, Relief 서버 프로세스를 받는다.
+- 블록이 끝나거나 오류가 나거나 Ctrl+C를 누르면 서버를 정리한다. PowerShell 프로세스를 강제로 끝내면 서버가 남을 수 있다.
+
+```powershell
+./tools/Start-AdaptiveModel.ps1 -ReliefOnly -ReliefPort 0 -Run {
+    param($port, $server)
+    Start-Process -FilePath './MyGame.exe' -ArgumentList '-modelPort',$port -Wait # 인자 이름은 게임에 맞춘다.
+}
+```
+
+서버 하나만 띄운 구성은 [PC 한 대에서만 측정했다](#서버-하나의-4k-측정). 두 서버 방식의 결과나 `Npc.PacedWorker.exe`의 결과를 이 구성의 성능으로 보지 않는다. 60fps도 보장하지 않으며 CPU를 더 쓰고 답이 늦어질 수 있다. [4K 측정](rendering.md#직접-측정하기)에서는 `verify-frame-budget.ps1 -Mode Relief`로 같은 기준에 따라 확인한다.
+
+시작 인자, 콜백, 오류와 정리 순서는 가짜 서버로 확인한다. 모델과 네트워크를 쓰지 않으며 통과하면 `RELIEF_PASS`가 나온다. 실제 배치와 프레임은 확인하지 않는다.
+
+```powershell
+./verification/verify-relief.ps1
+```
+
+### 서버 하나의 4K 측정
+
+Ryzen 9 5900X, RTX 3070 Ti 8 GB에서 `verify-frame-budget.ps1 -Mode Relief`로 쟀다. 4K, MSAA 4배, 렌더링 패스 9개에 고정된 Kanana 모델을 쓰고 요청은 한 번에 하나만 보냈다. 시작 로그로 8/33 레이어, CPU 스레드 6개, 두 번째 LLC, 보통보다 낮은 우선순위, `-NoPoll`과 `-NoOpOffload`를 확인했다. 아래 실행은 모두 같은 렌더링 빌드다.
+
+| 실행 | 프레임 | 평균 fps | p99 | 최장 | 20ms 초과 | 답변 | 응답 중앙값 / 최장 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Relief 1 | 1,200 | 59.990 | 16.7953ms | 17.0930ms | 0 | 8/8 | 1,308.7 / 1,617.1ms |
+| Relief 2 | 1,200 | 59.992 | 16.7873ms | 16.9513ms | 0 | 8/8 | 1,309.1 / 1,651.5ms |
+| Relief 장시간 | 7,200 | 59.991 | 16.7944ms | 17.1181ms | 0 | 48/48 | 1,267.5 / 1,757.2ms |
+
+- 장시간의 48건은 같은 장면 8개를 되풀이한 것이다. 같은 길이의 자동 선택도 48건을 모두 Relief로 보냈다. 두 실행의 대사는 글자까지 같았고 NPC의 행동 기록도 같았다.
+- 같은 빌드에서 GPU 33/33을 쓴 기존 작업자는 두 번 모두 기준을 넘지 못했다. 20ms를 넘은 프레임이 12개와 9개였다. 작업자의 실험판은 두 번 중 한 번 마지막 답이 늦어 측정에 실패했으므로 비교에서 모두 뺐다.
+- HTTP 서버 하나를 쓰는 이 경로의 결과이며 `Npc.PacedWorker.exe`의 결과가 아니다. 실제 저사양 PC와 다른 게임에서는 재지 않았다.
 
 ## 프레임에 맞춰 생성 늦추기
 

@@ -40,17 +40,29 @@ public sealed partial class NpcAgent
     private SpeechContext? ContextFor(Conversation conversation, SpeechScene scene, Func<Experience, string?>? describe)
     {
         var last = conversation.Last;
-        var context = DescribeForSpeech(scene.Listener, scene.Speaker, describe, last?.Text);
-        if (scene.Motive is { } explain)
+        var context = PublicContext(scene, describe, last?.Text);
+        // 더는 사실이 아닌 말은 대화 기록만 보고 이어 말하지 못하게 턴을 만들지 않는다.
+        if (TryGround(conversation, scene, out _, out var fact)) return fact == null ? null : context with { Fact = fact };
+        if (scene.Motive != null || scene.Facts != null)
         {
+            var told = scene.Facts == null ? null : conversation.ToldBy(Id)?.Context;
+            bool why = AsksWhy(conversation, scene);
+            if (why && told?.Cue != null && !HasOwnPurpose(scene))
+            {
+                // 이유를 물은 동기만 이어 간다. 질문에 다른 일의 이름이 있어도 바꾸지 않는다.
+                context = context with { Cue = told.Cue, Motive = told.Motive, GoalRun = told.GoalRun };
+                return MotiveHolds(scene, context) ? context : null;
+            }
             var words = new TopicWords(last?.Text);
             int best = 0;
             foreach (var cue in CuesFor(scene.Listener))
             {
-                var text = explain(cue)?.Trim();
+                var text = Explain(scene, cue);
                 if (text is null || text.Length == 0) continue;
-                bool used = UsedMotives.Contains(Used(scene.Listener, cue));
-                int rank = words.CountIn(text) * 2 + (used ? 0 : 1);
+                // 방금 말한 동기는 화제가 바뀌지 않는 한 이어 간다. 이유를 물었는데 말한 동기가 없으면 아무 동기나 이유로 대지 않는다.
+                bool same = cue == told?.Cue && (cue.Kind != SpeechCueKind.Goal || told.GoalRun == _goalRun);
+                bool used = why || UsedMotives.Contains(Used(scene.Listener, cue));
+                int rank = words.CountIn(text) * 3 + (same ? 2 : used ? 0 : 1);
                 if (rank <= best) continue;
                 best = rank;
                 context = context with { Cue = cue, Motive = text, GoalRun = cue.Kind == SpeechCueKind.Goal ? _goalRun : 0 };
@@ -62,7 +74,7 @@ public sealed partial class NpcAgent
     // 새 동기가 생겨도 이미 만든 말은 유효하다. 그 말의 동기가 끝났거나, 지금 장면이 숨기거나 달리 설명할 때만 버린다.
     private bool MotiveHolds(SpeechScene scene, SpeechContext context) => context.Cue is not { } cue ||
         CuesFor(scene.Listener).Contains(cue) && (cue.Kind != SpeechCueKind.Goal || context.GoalRun == _goalRun) &&
-        scene.Motive?.Invoke(cue)?.Trim() == context.Motive;
+        Explain(scene, cue) == context.Motive;
 
     // 명사 뒤의 조사와 서술·연결 어미. 여기 없는 꼴은 다른 낱말로 보아 말을 그대로 둔다. 부정, 부탁, 추측은 일부러 넣지 않았다.
     private static readonly HashSet<string> Particles = new(StringComparer.Ordinal)

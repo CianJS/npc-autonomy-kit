@@ -2,11 +2,11 @@
 
 각 게임은 인물 ID, 관찰할 사실, 행동 후보, 성공 조건을 정의한다. 키트는 후보의 허용 여부와 점수를 비교하고 선택한 일의 실행 상태를 관리한다. 한 세계의 시간과 상태 변경은 게임 스레드 하나에서 처리한다.
 
-혼자 지킬 일정과 함께할 약속은 `SharedAgenda`, 같은 사건을 본 인물들의 반응은 `ReactionScene`, 화면 밖의 다음 판단 시각은 `WakeSchedule`로 관리할 수 있다. [1.0 소스 빌드의 연동 예제](social.md)에서 저장 범위와 호출 순서를 설명한다.
+혼자 지킬 일정과 함께할 약속은 `SharedAgenda`, 같은 사건을 본 인물들의 반응은 `ReactionScene`, 화면 밖의 다음 판단 시각은 `WakeSchedule`로 관리할 수 있다. [이 소스 빌드의 연동 예제](social.md)에서 저장 범위와 호출 순서를 설명한다. NPC가 욕구와 관계에 따라 [일정을 고르고 부탁과 견주게](social.md#일정과-부탁을-스스로-견주게-할-때) 할 수도 있다.
 
 ## 1. 설치
 
-[1.0.0 릴리스](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에는 빌드된 DLL과 패키지가 있다. 배포용 ZIP을 받았다면 [압축 해제 후 설치 방법](install.md)을 따른다. 아래의 파일 경로는 소스에서 빌드할 때 적용된다.
+[1.0.0 릴리스](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에는 빌드된 DLL과 패키지가 있다. 배포용 ZIP을 받았다면 [압축 해제 후 설치 방법](install.md)을 따른다. 아래의 파일 경로와 1.0.1은 소스에서 직접 빌드할 때 적용된다. 1.0.1은 [발행하지 않은 로컬 후보](release-1.0.1.md)라 nuget.org나 릴리스 페이지에 없다.
 
 직접 빌드하려면 저장소 루트에서 .NET 11 SDK로 아래 두 명령을 실행한다.
 
@@ -19,7 +19,7 @@ dotnet pack src/Npc.Autonomy -c Release --no-restore -warnaserror
 | --- | --- | --- |
 | Unity | `artifacts/com.cianjs.npc-autonomy/`를 게임의 `Packages/` 아래에 같은 이름으로 복사 | `overrideReferences`가 켜진 asmdef는 `precompiledReferences`에 `Npc.Autonomy.dll`을 추가한다. 공개 타입을 직접 쓰는 검사 어셈블리도 포함한다. |
 | Godot .NET | 위 폴더의 DLL을 게임의 `lib/`에 복사 | 아래 참조를 게임의 C# 프로젝트에 넣는다. GDScript 전용 빌드는 검증 범위 밖이다. |
-| .NET | `artifacts/packages/CianJS.Npc.Autonomy.1.0.0.nupkg`를 로컬 패키지 원본에 두거나 같은 단일 DLL을 참조 | [Sports.csproj](../samples/Ports/Sports/Sports.csproj)처럼 패키지 버전을 지정한다. |
+| .NET | `artifacts/packages/CianJS.Npc.Autonomy.1.0.1.nupkg`를 로컬 패키지 원본에 두거나 같은 단일 DLL을 참조 | [Sports.csproj](../samples/Ports/Sports/Sports.csproj)처럼 패키지 버전을 지정한다. |
 | 기존 .NET 모듈 소비자 | 빌드 후 `src/Npc.Autonomy/bin/Release/net10.0/`의 DLL 6개를 함께 복사하거나 프로젝트를 참조 | `Npc.Persistence`가 필요한 기존 게임은 해당 모듈도 유지한다. |
 
 ```xml
@@ -31,7 +31,7 @@ dotnet pack src/Npc.Autonomy -c Release --no-restore -warnaserror
 로컬 NuGet을 쓰는 새 프로젝트의 예다. 아래 원본만 지정하면 해당 SDK의 빌드용 참조 파일도 설치돼 있어야 한다.
 
 ```sh
-dotnet add package CianJS.Npc.Autonomy --version 1.0.0 --source "/path/to/npc-autonomy-kit/artifacts/packages"
+dotnet add package CianJS.Npc.Autonomy --version 1.0.1 --source "/path/to/npc-autonomy-kit/artifacts/packages"
 ```
 
 단일 DLL에는 판단·기억·감정·관계·실행 모듈과 통합 API가 함께 들어 있다. 개별 모듈 DLL이나 같은 타입의 소스 복제본을 동시에 포함하면 이름이 겹친다. Unity 패키지와 NuGet 패키지에 담긴 DLL은 같다. 엔진의 직렬화 방식은 게임이 정한다.
@@ -351,15 +351,25 @@ sealed class Kitchen : INpcWorld
 - 플레이어의 명령은 기존 `Decide`와 `TryStart`로 시작하고 `Step`이 끝낸다. 시작하지 못했으면 `Agent.Invalidate()`로 명령을 비워야 스스로 하는 일을 다시 고른다.
 - 창구에는 저장할 상태가 없다. `Step` 사이에 `Agent.Capture`로 저장하고, 복원한 `NpcAgent`로 창구를 새로 만든다.
 
-[카페](../samples/Ports/Cafe/Program.cs)의 `WholeShift`, [생활](../samples/Ports/Life/Program.cs)의 `HarvestDay`, 애니메이션 콜백을 쓰는 [RPG](../samples/Ports/Rpg/Program.cs)의 `LastGate`, [리듬](../samples/Ports/Rhythm/Program.cs)의 `Encore`가 다섯 기능을 한 세계에서 함께 쓰는 실행 예제다.
+[카페](../samples/Ports/Cafe/Program.cs)의 `WholeShift`, [생활](../samples/Ports/Life/Program.cs)의 `HarvestDay`, 애니메이션 콜백을 쓰는 [RPG](../samples/Ports/Rpg/Program.cs)의 `LastGate`, [리듬](../samples/Ports/Rhythm/Program.cs)의 `Encore`가 다섯 기능을 한 세계에서 함께 쓰는 실행 예제다. 나머지 세 게임은 부탁과 학습 없이 욕구, 여러 단계 계획, 나서기, 재시도를 함께 쓴다.
+
+| 장면 | 계획과 복구 | 욕구 | 나설 일과 거부권 |
+| --- | --- | --- | --- |
+| [생존](../samples/Ports/Survival/Program.cs) `StormNight` | 폭풍 전에 지붕 고치기. 천을 잃으면 갈대를 엮고, 돌풍에 찢기면 다시 한다. | 추위 | 바깥의 낯선 사람. 플레이어가 막을 수 있다. |
+| [전략](../samples/Ports/Strategy/Program.cs) `SupplyLine` | 한 턴씩 보급 두 번. 다리가 무너지면 정찰하고 여울로 건넌다. | 사기 | 물에 잠긴 마을. 장군의 명령이 있어야 한다. |
+| [스포츠](../samples/Ports/Sports/Program.cs) `FinalQuarter` | 공격 두 번. 길이 막히면 스크린을 서고, 빗나가면 다시 쏜다. 애니메이션 콜백으로 끝낸다. | 호흡 | 다친 동료의 자리. 감독이 허락해야 한다. |
+
+세 장면 모두 거절당한 경우, 일을 보지 못한 경우, 덜 급해서 하던 계획부터 마치는 경우를 비교한다. 매 틱 저장하고 불러와도 결과와 효과의 횟수가 같고, 끝난 토큰과 불러오기 전의 승인은 거부된다.
 
 ## 3. 왜 그 행동을 골랐는지 읽기
 
 `Goal`의 유효 구간은 `StartsAt <= tick < Until`이다. 기한이 없으면 종료 시각을 생략한다. 한 번에 여러 틱이 지나도 승인 대기, 실행, 재시도, 일시정지 중인 일을 기한에 취소한다. 쿨다운도 그 시점부터 센다. 대상의 소멸이나 우선순위 변경은 게임이 `valid`, `Invalidate`, `TryCancel`로 알린다.
 
 ```text
-총점 = 규칙 점수 + 목표 우선순위 + 개인 선호 + 경험 보정 + 스스로 세운 목표의 욕구 + 나설 사건의 중요도 + 함께할 상대에 대한 신뢰 + 직접 겪은 결과의 경향
+총점 = 규칙 점수 + 목표 우선순위 + 개인 선호 + 경험 보정 + 스스로 세운 목표의 욕구 + 나설 사건의 중요도 + 함께할 상대에 대한 신뢰 + 직접 겪은 결과의 경향 + 성격
 ```
+
+성격은 [Persona](social.md#한-번-적은-성격으로-행동하고-말하게-할-때)를 넣은 NPC에게만 더한다. 저장본에 들어가지 않으므로 복원한 뒤 다시 넣는다.
 
 - `Allow`인 후보만 점수 비교에 들어간다. `Block`은 물리적 불가, `Refuse`는 거절이다. 허용된 명령이 먼저이고 나머지는 최고점, 동점이면 ID의 Ordinal 순이다. 대안이 있을 때 `Decision.Reason`은 요청 결과이고 `Selected`는 실제 대안이다.
 - 개인 선호는 `PreferenceKey` 또는 기본값인 목표 ID로 찾는다. 기본 점수는 0이다. 명령 수락 여부를 성향과 신뢰에 연결하는 기준은 [RPG 예제](../samples/Ports/Rpg/Program.cs)에서 정한다.
@@ -397,24 +407,44 @@ npc.TryMarkMentioned("neighbor:flowers", memory.Latest.Id);
 
 일지, 해결 근거, 장기 기억에 같은 순번이 있으면 같은 사건이어야 한다. 신뢰와 감정의 근거가 남아 있다면 주체도 일치해야 한다. 정상적으로 만료된 근거를 되살릴 필요는 없다. 수락한 고정 대상 명령은 실행 중에도 중단 중에도 그 대상을 유지한다. 거절 뒤 택한 대안은 다른 대상을 가질 수 있다. 낮은 수준의 `ActionRunner`로 자기 자신에게 하는 작업을 지시할 때는 지시 시점부터 본인을 지정한다. [카페의 이전 저장 변환](../samples/Cafe/Worker.cs)은 그 게임의 옛 주문 기록에만 적용된다.
 
-1.0은 0.5.0과 같은 `AgentSnapshot` 스키마 2로 저장한다. 비어 있어도 `Preferences`와 `Recollections`는 빈 사전으로 기록한다. `LastSpokeAt`은 마지막 언급 시각이며 처음에는 null이다. 대사를 만들던 요청과 캐시는 저장하지 않는다. 0.4.0의 스키마 1은 기존 데이터를 유지하고 장기 기록은 빈 상태로 불러온다. 다시 저장하면 0.4.0에서 열 수 없으므로 원본을 보관한다. 욕구가 있거나, 이미 나선 사건을 기억하거나, `ObserveDeed`로 상대와의 이력이 생겼거나, `LearnFrom`으로 배운 것이 있거나, 자기 동기로 한 말을 기억하거나, 진행 중이거나 중단한 일에 `Teaches`가 있는 NPC만 스키마 3으로 저장하며 `Needs`와 `CurrentGoal`, `HandledEvents`, `Bonds`, `Lessons`, `UsedMotives`가 값을 가진다. 욕구 설정과 현재 값이 함께 들어 있어 복원할 때 다시 넘기지 않는다. `HandledEvents`에는 일지에 남아 있는 사건만 있다. 나서는 중인 일에는 `CauseEventId`가 함께 저장되고, 원인이 일지에 열려 있지 않으면 복원을 거부한다. `Goal.Aim`으로 찾은 경로는 저장하지 않고 불러온 뒤 관찰한 사실에서 다시 찾는다. 1.0.0은 스키마 3을 거부한다. 모두 없으면 계속 스키마 2이고 이전 저장도 그대로 읽는다. 다만 JSON의 모양은 빌드마다 다르다. System.Text.Json의 기본 설정에서 개별 모듈은 이 여섯 필드를 생략하지만, 단일 DLL은 `"Needs":null`부터 `"UsedMotives":null`까지 모두 `null`로 적는다. 두 모양 모두 읽을 수 있다. 저장 파일을 글자 단위로 비교하거나 필드가 없는지 검사하지 않는다. 기존 0.3의 `Checkpoint<T>` 저장에는 그 API를 유지한다. 게임이 가진 기존 도메인 데이터를 통합 스냅샷으로 자동 변환하지 않는다.
+1.0은 0.5.0과 같은 `AgentSnapshot` 스키마 2로 저장한다. 비어 있어도 `Preferences`와 `Recollections`는 빈 사전으로 기록한다. `LastSpokeAt`은 마지막 언급 시각이며 처음에는 null이다. 대사를 만들던 요청과 캐시는 저장하지 않는다. 0.4.0의 스키마 1은 기존 데이터를 유지하고 장기 기록은 빈 상태로 불러온다. 다시 저장하면 0.4.0에서 열 수 없으므로 원본을 보관한다. 욕구가 있거나, 이미 나선 사건을 기억하거나, `ObserveDeed`로 상대와의 이력이 생겼거나, `LearnFrom`으로 배운 것이 있거나, 자기 동기로 한 말을 기억하거나, 진행 중이거나 중단한 일에 `Serves`나 `Teaches`가 있는 NPC만 스키마 3으로 저장하며 `Needs`와 `CurrentGoal`, `HandledEvents`, `Bonds`, `Lessons`, `UsedMotives`가 값을 가진다. 욕구 설정과 현재 값이 함께 들어 있어 복원할 때 다시 넘기지 않는다. `HandledEvents`에는 일지에 남아 있는 사건만 있다. 나서는 중인 일에는 `CauseEventId`가 함께 저장되고, 원인이 일지에 열려 있지 않으면 복원을 거부한다. `Goal.Aim`으로 찾은 경로는 저장하지 않고 불러온 뒤 관찰한 사실에서 다시 찾는다. 1.0.0은 스키마 3을 거부한다. 모두 없으면 계속 스키마 2이고 이전 저장도 그대로 읽는다. 다만 JSON의 모양은 빌드마다 다르다. System.Text.Json의 기본 설정에서 개별 모듈은 이 여섯 필드를 생략하지만, 단일 DLL은 `"Needs":null`부터 `"UsedMotives":null`까지 모두 `null`로 적는다. 두 모양 모두 읽을 수 있다. 저장 파일을 글자 단위로 비교하거나 필드가 없는지 검사하지 않는다. 기존 0.3의 `Checkpoint<T>` 저장에는 그 API를 유지한다. 게임이 가진 기존 도메인 데이터를 통합 스냅샷으로 자동 변환하지 않는다.
 
-이 빌드로 처음 저장하기 전에 `v1.0.0`의 원본을 따로 보관하고, 스키마 3을 만드는 기능은 별도 슬롯에서 쓴다. 스키마 번호를 낮추지 않는다. 모르는 필드를 거부하는 판독 설정과 공개판이 조용히 빼는 `Serves`는 [공개판과 주고받을 때](integration-1.0.md#공개판-v100과-주고받을-때)에 정리했다.
+이 빌드로 처음 저장하기 전에 `v1.0.0`의 원본을 따로 보관하고, 스키마 3을 만드는 기능은 별도 슬롯에서 쓴다. 스키마 번호를 낮추지 않는다. 공개판에서도 열 수 있는 저장인지는 `FindV100Losses()`로 확인한다. [되돌아가는 방법과 실제 공개 DLL로 확인한 결과](release-1.0.1.md#공개판으로-돌아갈-수-있게-해-두기)를 참고한다. 번호와 내용이 맞지 않는 저장은 거부한다. 1.0.1 전의 소스 빌드가 스키마 2에 `Serves`만 적은 저장은 예외로 읽고, 일이 남아 있을 때 다시 저장하면 3이 된다.
+
+### 한 슬롯에 함께 저장할 것
+
+`AgentSnapshot`은 NPC 한 명의 상태일 뿐이다. 쓰는 기능에 따라 아래 항목을 **같은 시점에 한 파일이나 한 묶음으로** 저장한다. 일부만 바꿔 끼우지 않는다. 슬롯마다 게임 ID나 슬롯 ID도 확인한다.
+
+| 저장할 것 | 불러온 뒤 게임이 할 일 |
+| --- | --- |
+| 세계 상태, 시각, 마지막 사건 순번, 이미 준 보상 | 먼저 복원한다. 사건 순번이 되돌아가면 새 사건을 이미 본 것으로 무시한다. |
+| 모든 NPC의 `Capture` | 새 `WorkBoard`에 모두 복원한다. 하나라도 거부되면 전체를 버리고 실행 중인 세계를 유지한다. |
+| `SharedAgenda.Capture()`의 일정, 초대, 합류 요청 | 답하지 않은 초대와 요청을 화면에 다시 띄운다. 답이 없으면 동의한 것이 아니다. |
+| `PromiseBook.Capture()`의 제안과 약속 | 일정과 NPC를 복원한 뒤 `Restore(saved, agenda, workers)`로 잇는다. 제안(`Countered`)은 아직 약속이 아니므로 다시 보여 준다. 예약이나 하는 일이 다르면 `InvalidDataException`이다. |
+| 상대별 `Conversation.Capture()`, `WakeSchedule.Capture()` | 같은 참여자와 시각으로 복원한다. |
+| 게임이 낸 부탁 표처럼 답을 기다리는 화면 상태 | 표를 새로 만들어 이전 화면의 답을 거절한다. |
+
+저장되지 않아 게임이 다시 준비할 것도 있다.
+
+- **토큰.** 진행, 중단, 재시도, 동의 대기는 이어지지만 토큰은 새로 나온다. 애니메이션과 버튼을 `CurrentToken`, `SuspendedToken`에 다시 연결한다. 동의 대기 중이던 일은 다시 묻고, 받은 뒤에만 `TryApprove`를 부른다.
+- **결과의 증거.** `LastDeed`는 저장되지 않는다. 끝난 일을 `PromiseBook.Settle`, `ObserveDeed`, `LearnFrom`으로 모두 정산한 뒤 저장한다.
+- **성격과 규칙.** `Persona`, 후보와 평가 함수, 이름표는 게임 자료에서 다시 넣는다. `Persona`는 첫 판단 전에 넣는다.
+- **만들던 대사.** 요청, 예측, 캐시는 사라진다. 이전 `SpeechTurn`은 복원한 NPC가 표시하지 않는다.
 
 단일 DLL에서 `new MemoryJournal()`의 실제 용량은 64이고 `new TrustMap()`의 기본 신뢰도는 50이다. 1.0.0의 생성자 메타데이터에는 두 선택 인수의 생략 표식으로 `int.MinValue`가 보인다. 에디터 등에서 리플렉션으로 기본 설정을 채우는 경우 인스턴스의 `Capacity`와 `Initial`을 사용한다. 생략 표식을 저장하지 않는다. Unity에서 Newtonsoft.Json이 잘못된 용량을 가진 저장을 읽을 때 생성자 예외가 `TargetInvocationException`으로 감싸질 수 있다.
 
 ## 5. 이식 결과를 직접 확인하기
 
-[검증 기록](verification-1.0.md)에 실행 명령과 수치가 있다. 각 예제의 `Main`은 게임을 실행한다. `Duties`는 [공통 이식 검사](../verification/PortScenarios.cs)를 위해 게임의 업무 둘을 제공한다. 실제 게임은 이 검사 함수를 구현하지 않아도 된다. 예제의 [PortSave](../verification/PortSave.cs)는 호스트의 직렬화 코드다.
+[검증 기록](verification-1.0.md)에 실행 명령과 수치가 있다. 각 예제의 `Main`은 게임을 실행한다. `Duties`는 [공통 이식 검사](../verification/PortScenarios.cs)를 위해 게임의 업무 둘을 제공한다. 실제 게임은 이 검사 함수를 구현하지 않아도 된다. 예제의 [PortSave](../verification/PortSave.cs)는 호스트의 직렬화 코드다. [PartnerScenarios](../verification/PartnerScenarios.cs)는 같은 두 업무로 [부탁을 지나친 다음 날](social.md#부탁을-지나친-상대-대신-다른-사람을-찾게-할-때)을 검사한다. `SaveVersions`는 두 업무를 진행, 중단, 재시도, 동의 대기에서 저장하고 이전 번호의 저장, 맞지 않는 번호, 다른 주인을 검사한다. 장르 검사는 게임마다 `SAVE_VERSION_PASS` 1건, `PRIORITY_PASS` 1건, 성격이 다른 `PERSONA_PASS` 2건, `DRIVER_PASS` 6건 이상, `PARTNER_PASS` 1건이 없으면 실패한다.
 
 | 시나리오 | 실제 상태와 판정 |
 | --- | --- |
 | [RPG](../samples/Ports/Rpg/Program.cs) | 부상자 우선 치료, 동료의 선점, 같은 명령에 수락과 동행 제안 |
-| [카페 경영](../samples/Ports/Cafe/Program.cs) | 주문 피크, 직원 선호, 플레이어 선점, 동료 도움과 감정 감쇠 |
+| [카페 경영](../samples/Ports/Cafe/Program.cs) | 주문 피크, 직원 선호, 플레이어 선점, 동료 도움과 감정 감쇠, [우유를 맡긴 한 달](social.md#같은-경험이-한-달-뒤의-행동을-바꾸게-할-때) |
 | [생존](../samples/Ports/Survival/Program.cs) | 오염된 물 거절, 펌프 양보, 지난 위험에 따른 우회 |
 | [전략](../samples/Ports/Strategy/Program.cs) | 방어와 보급 분담, 복원 후 중복 완료 방지 |
 | [생활](../samples/Ports/Life/Program.cs) | 빌린 사람과 목격자의 차이, 한 번만 보답 |
 | [스포츠](../samples/Ports/Sports/Program.cs) | 공 추격과 공간 수비 분담, 중단 중 기한 만료, 재개 후 늦은 콜백 차단 |
-| [리듬](../samples/Ports/Rhythm/Program.cs) | 같은 악보에서 실제 입력 오차에 따라 두 연주자가 다음 마디의 파트를 바꾼다. 마디 사이에서 저장하고 불러온다. |
+| [리듬](../samples/Ports/Rhythm/Program.cs) | 같은 악보에서 실제 입력 오차에 따라 두 연주자가 다음 마디의 파트를 바꾼다. 마디 사이에서 저장하고 불러온다. [후렴을 맡긴 한 달](social.md#같은-경험이-한-달-뒤의-행동을-바꾸게-할-때)도 있다. |
 
 리듬 예제는 `dotnet pack src/Npc.Autonomy -c Release`로 로컬 패키지를 만든 뒤 `dotnet run --project samples/Ports/Rhythm -c Release`로 실행한다. `melody`는 60ms, `pulse`는 120ms까지 허용한다. 첫 연주자가 90ms 늦는 경우와 20ms 늦는 경우를 비교한다. 키트는 판정 결과를 입력받아 `Learn`으로 점수를 바꾼다.

@@ -26,6 +26,9 @@ public sealed record Opportunity(string Id, string? TargetId, Goal Goal,
 
     /// <summary>지정하면 NpcDriver가 이 일을 마칠 때 Ask로 부탁을 전한다. 직접 Ask를 부르는 게임은 비워 둔다.</summary>
     public Errand? Asks { get; init; }
+
+    /// <summary>이 일의 성질과 정도(0~100). 이름은 게임이 정한다. Persona에 같은 이름을 적은 NPC에게만 점수가 된다.</summary>
+    public IReadOnlyDictionary<string, int>? Qualities { get; init; }
 }
 
 public sealed record Score(string GoalId, int Rule, int Priority, int Learned = 0,
@@ -42,6 +45,10 @@ public sealed record Score(string GoalId, int Rule, int Priority, int Learned = 
 
     /// <summary>같은 상황(ActionPolicy.Teaches)에서 직접 겪은 결과가 남긴 경향. 배운 적이 없으면 0이다.</summary>
     public int Lesson { get; init; }
+
+    /// <summary>NpcAgent.Persona가 더하거나 뺀 점수. PersonaReasons의 합이다. 성격을 넣지 않았으면 0과 null이다.</summary>
+    public int Persona { get; init; }
+    public IReadOnlyList<PersonaReason>? PersonaReasons { get; init; }
 }
 
 /// <summary>결정과 그 시점의 점수 내역. 같은 NPC의 가장 최근 결과만 시작할 수 있다.</summary>
