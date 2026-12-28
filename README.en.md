@@ -2,9 +2,22 @@
 
 [한국어](README.md) · [Report a bug](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml) · [Suggest a change](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
-> **[Download v1.0.0](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0).** This branch contains the 1.0 improvements under review in [PR #6](https://github.com/CianJS/npc-autonomy-kit/pull/6). Its `1.0.1` package version is for source builds. Use a separate NuGet feed and cache. Back up existing saves first. The public release cannot read schema 3 saves. See [save compatibility](#saves-and-going-back-to-100), [candidate notes](docs/release-1.0.1.md) and [remaining checks](docs/integration-1.0.md).
+> **[Download v1.0.0](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0).** The 1.0 improvements on `main` build as package version `1.0.1` from source. Use a separate NuGet feed and cache. Back up existing saves first. The public release cannot read schema 3 saves. See [save compatibility](#saves-and-going-back-to-100), [candidate notes](docs/release-1.0.1.md) and [remaining checks](docs/integration-1.0.md).
 
 Give a C# game character a set of possible actions, and let them choose based on experience, trust, and emotion. In the inn sample, Nuri greets guests when you carry a tray. Greet them yourself and she clears the table. Turn down her requests for help twice and she proposes another way to share the work.
+
+## Will it work in my game?
+
+**The core is a .NET Standard 2.1 DLL for C# games.** You can use the prebuilt release without compiling the kit. Building this repository and its samples requires the .NET 11 SDK.
+
+| Environment | Integration | Tested configuration |
+| --- | --- | --- |
+| Unity 6 with C# | Copy the core package into `Packages`. | Unity 6000.7.0f1 on Windows x64, hidden player with behavior, save and dialogue checks. |
+| Godot .NET with C# | Reference `Npc.Autonomy.dll`. | Godot 4.8 .NET on Windows x64, headless tests across seven genres with dialogue. |
+| Other C# hosts | Choose the portable DLL or the separate .NET 10 modules. | Windows build and package tests, plus seven genres on Ubuntu with both formats on .NET 10 and 11. |
+| Optional local LLM | Add `Npc.LocalLlm` alongside the core. | CPU and Vulkan GPU inference on Windows x64 with PowerShell 7. |
+
+Engine results apply to the [builds tested](docs/release-1.0.1.md#엔진과-실제-모델). IL2CPP, macOS, mobile devices, consoles and Steam Deck remain unverified. Minimum hardware requirements for low-end devices are still unknown. [Installation](#add-it-to-a-game) · [CI results](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)
 
 ## Do I need an LLM?
 
@@ -16,17 +29,13 @@ The game defines what NPCs can see and do, checks success and applies results. T
 | Finish an order by another route when supplies run out | Give the [planner](docs/ports.md#여러-단계를-스스로-이어-가기) action requirements and effects. It can combine them without a scripted sequence. |
 | Recall yesterday’s gift and reply in their own voice | Connect [local dialogue generation](#optional-local-dialogue) and provide memories and context. Authored lines also work. |
 
-Incident responses and multi-step planning require a source build.
+Incident responses, multi-step planning and the strategy features below require a source build.
 
-**Does a model solve more problems?** In [PR #6](https://github.com/CianJS/npc-autonomy-kit/pull/6), both approaches solved all 14 test scenarios across seven genres. In a separate test we changed each courier's personality description from hurried to frugal. Without a model, all four kept their original modes of travel. With the model, three switched from a paid rental bike to walking.
-
-Build the source in PR #6 to try this strategy feature. [Choices, latency, failure cases and reproducible examples in Korean](https://github.com/CianJS/npc-autonomy-kit/blob/500c6c7f26d6952285e2547bd6353c11d8e1a1aa/docs/llm-comparison.md)
-
-## When does a local LLM help?
+### Choosing between solutions
 
 **Start with the model-free planner.** If everyday jobs leave a goal blocked, the game can supply extra actions and nearby objects. Enable `new StrategyAdvisor(planWhenDeferred: true)` for a bounded search by action cost. With a local model connected, the kit works backwards from the goal. Only when multiple candidates remain does the model choose one or decline. The game still checks consent and applies each effect.
 
-| Scene tested in this branch | Bounded search without a model | Local LLM enabled |
+| Scene tested | Bounded search without a model | Local LLM enabled |
 | --- | --- | --- |
 | A canal closes before food can reach a village | Make three mule trips, then distribute food | Same sequence, zero inference calls |
 | Change four couriers from hurried to frugal | All four keep their original routes | Three switch from paid bike rental to walking |
@@ -39,7 +48,7 @@ Both configurations completed 14/14 scenarios across seven genres. They followed
 Install Git and the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). The first build may contact NuGet.
 
 ```sh
-git clone --branch feat/npc-autonomy-1.0.1 https://github.com/CianJS/npc-autonomy-kit.git
+git clone https://github.com/CianJS/npc-autonomy-kit.git
 cd npc-autonomy-kit
 dotnet build src/Npc.Autonomy -c Release
 dotnet run --project samples/Inn -c Release -- --verify
@@ -75,6 +84,7 @@ To build from source, run `dotnet pack src/Npc.Autonomy -c Release` from the rep
 | Unity | Copy `artifacts/com.cianjs.npc-autonomy` into your project's `Packages` directory. |
 | Godot .NET or another C# host | Reference `Npc.Autonomy.dll` from that folder. It targets .NET Standard 2.1. |
 | Local NuGet | Add `artifacts/packages` as a source and install the `CianJS.Npc.Autonomy` 1.0.1 package you built. |
+| Separate .NET 10 modules | Use the project references or DLLs described in the [development guide](docs/development.md). |
 
 Start with a shared work board. Each NPC offers its own evaluation of the available work. Apply a world change only when completion succeeds.
 
