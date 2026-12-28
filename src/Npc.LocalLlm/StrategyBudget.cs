@@ -86,7 +86,10 @@ public sealed class StrategyBudget
         {
             _cpu = cpu >= 0 && cpu <= 1 ? cpu : -1;
             _gpu = gpu >= 0 && gpu <= 1 ? gpu : -1;
-            _loadAt = _cpu < 0 && _gpu < 0 ? double.PositiveInfinity : _clock();
+            double now = _clock();
+            // 두 프레임 사이에 부하 보고가 끊겼다 돌아오면 이전 시각을 덮기 전에 감지한다.
+            if (now - _loadAt > LoadStale) _quietSince = now;
+            _loadAt = _cpu < 0 && _gpu < 0 ? double.PositiveInfinity : now;
         }
     }
 }

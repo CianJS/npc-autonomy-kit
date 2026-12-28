@@ -114,6 +114,24 @@ public sealed class StrategyBudgetTests
     }
 
     [Fact]
+    public void ALoadGapBetweenFramesAlsoRestartsTheQuietPeriod()
+    {
+        var game = new Game();
+        game.Settle();
+        game.LoadStopped = true;
+        game.Budget.ReportLoad(0.2, 0.3);
+        for (int i = 0; i < 60; i++) Assert.True(game.Next(16.5));
+
+        game.Now += Frame / 1000; // The sensor recovers just after its sample expires, before the next frame.
+        Assert.False(game.Budget.HasSpareTime);
+        game.Budget.ReportLoad(0.2, 0.3);
+        game.Budget.ReportFrame(Frame);
+        Assert.False(game.Budget.HasSpareTime);
+        game.LoadStopped = false;
+        Assert.InRange(game.Settle(), 0.99, 1.1);
+    }
+
+    [Fact]
     public void FramesAloneAreEnoughWithoutASensor()
     {
         var game = new Game { LoadStopped = true };
