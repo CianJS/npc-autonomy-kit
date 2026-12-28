@@ -50,8 +50,45 @@ public sealed class NpcDriver
         ArgumentNullException.ThrowIfNull(agent);
         ArgumentNullException.ThrowIfNull(world);
         (Agent, _world, _finishOnTime) = (agent, world, finishOnTime);
-        _allows = job => world.Allows(agent, job);
+        _allows = Allowed;
     }
+
+    /// <summary>가장 최근에 받아들인 제안. 저장하지 않으므로 불러온 뒤에는 없다.</summary>
+    public StrategyRun? Strategy { get; private set; }
+
+    /// <summary>
+    /// 모델이 제안한 순서를 지금의 세계에서 다시 확인하고, 맞으면 이후의 Step이 한 단계씩 평소 후보와 견주어 한다. 세계는 IStrategyWorld여야 한다.
+    /// 기다리거나 모델을 부르지 않는다. 받지 않았으면 돌려준 State에 까닭이 있고 아무것도 바뀌지 않는다. 확인한 요청은 다시 쓸 수 없다.
+    /// StrategyMemory에서 꺼낸 순서도 같은 확인을 모두 거친다. 결과는 요청에 넘긴 기억에만 남는다.
+    /// </summary>
+    public StrategyRun Follow(StrategyRequest request) => Run(() =>
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (_world is not IStrategyWorld world) throw new InvalidOperationException("The world must implement IStrategyWorld to follow a strategy.");
+        // 답은 다른 스레드에서 정해진다. 결과를 한 번만 읽고, 순서는 그 뒤에 읽는다.
+        bool proposed = request.Outcome == StrategyOutcome.Proposed;
+        var steps = proposed ? request.Steps : Array.Empty<StrategyPrimitive>();
+        var run = new StrategyRun(this, world, request, steps);
+        var refused = steps.Count == 0 ? StrategyState.NotProposed
+            : !ReferenceEquals(request.Agent, Agent) || Agent.Disposed ? StrategyState.WrongNpc
+            : Strategy is { IsActive: true } ? StrategyState.Busy
+            : !request.TryUse() ? StrategyState.Used : run.CheckStart();
+        if (refused is { } state)
+        {
+            // 받지 않은 제안은 따르던 제안의 다음 단계를 건드리지 않는다.
+            run.Refuse(state);
+            return run;
+        }
+        Strategy = run;
+        run.Begin();
+        return run;
+    });
+
+    internal void Cancel(StrategyRun run) => Run(() =>
+    {
+        if (run.IsActive && ReferenceEquals(run, Strategy)) run.End(StrategyState.Cancelled);
+        return true;
+    });
 
     /// <summary>
     /// 게임의 절대 시각까지 진행하고 끝난 일의 효과를 낸 뒤 다음 일을 고른다. 같은 시각에 다시 불러도 효과는 한 번이다.
@@ -60,13 +97,18 @@ public sealed class NpcDriver
     public Pursuit Step(long tick) => Run(() =>
     {
         Agent.AdvanceTo(tick);
+        Strategy?.Sync();
+        DropStrays();
         if (_finishOnTime) Finish(Agent.CurrentToken);
         // 자기 효과로 세계를 떠난 NPC는 더 고르지 않는다.
         if (Agent.Disposed) return new Pursuit(PursuitStep.Idle, null);
+        if (Strategy is { IsActive: true } run) run.Recheck(completing: false);
         // 다른 주체가 맡은 대상은 기다리지 않고 다른 일을 찾는다. 목록에서 사라진 일은 다시 시작하지 않는다.
         if (Agent.Execution.Current is { Phase: ActionPhase.RetryWait, RetryIn: 0 } retry && Offered(retry) != null)
             Agent.TryRetry(Agent.CurrentToken, _allows, cancelIfReserved: true);
-        return Agent.Pursue(Options(), _allows, _world.Facts(Agent));
+        var pursuit = Agent.Pursue(Options(), _allows, _world.Facts(Agent));
+        Strategy?.Observe(pursuit);
+        return pursuit;
     });
 
     /// <summary>시작할 때 읽어 둔 토큰의 동작이 실제로 끝났다. 늦거나 중복된 호출, 거부된 일은 false이고 효과가 없다.</summary>
@@ -79,14 +121,23 @@ public sealed class NpcDriver
     public bool TryFail(Guid token, string reason) => Run(() =>
     {
         if (token == Guid.Empty || token != Agent.CurrentToken ||
-            Agent.Execution.Current is not { Phase: ActionPhase.Running } job || Offered(job) == null) return false;
+            Agent.Execution.Current is not { Phase: ActionPhase.Running } job) return false;
+        if (Strategy is { } run && run.Owns(job))
+        {
+            if (!run.Recheck(completing: false)) return false;
+        }
+        else if (Offered(job) == null) return false;
         if (!_allows(job))
         {
             Agent.TryCancel(token, "invalid");
             return false;
         }
         if (!Agent.TryFail(token, reason)) return false;
-        if (Agent.Execution.Current == null) Settle();
+        if (Agent.Execution.Current == null)
+        {
+            Strategy?.Sync();
+            Settle();
+        }
         return true;
     });
 
@@ -98,9 +149,35 @@ public sealed class NpcDriver
         if (token == Guid.Empty || token != Agent.CurrentToken ||
             Agent.Execution.Current is not { Phase: ActionPhase.Running, Remaining: 0 } job) return false;
         if (Offered(job) is not { } option) return false;
+        var run = Strategy?.Owns(job) == true ? Strategy : null;
+        if (run?.Recheck(completing: true) == false) return false;
         if (!(option.Asks is { } errand ? Deliver(token, job, errand) : Agent.TryComplete(token, _allows))) return false;
-        Settle();
+        try { Settle(run); }
+        catch
+        {
+            if (run is { IsActive: true }) run.End(StrategyState.Unconfirmed);
+            throw;
+        }
         return true;
+    }
+
+    // 게임의 최종 답. 제안의 단계는 시작, 승인, 재시도할 때 제안 전체도 다시 확인한다. 하던 일을 매번 다시 묻는 확인에서는 게임의 답만 본다.
+    private bool Allowed(Activity job)
+    {
+        var run = Strategy?.Owns(job) == true ? Strategy : null;
+        if (run == null) return !(_world is IStrategyWorld && StrategyPrimitive.Started(job)) && _world.Allows(Agent, job);
+        return run.Admits(_world.Allows(Agent, job), full: !ReferenceEquals(job, Agent.Execution.Current));
+    }
+
+    // 저장본에서 돌아왔거나 다른 창구가 남긴 제안의 단계는 따르는 제안이 없으므로 효과 없이 거둔다.
+    // 제안을 쓰지 않는 게임에서는 이름이 같아도 그 게임의 평소 일이다.
+    private void DropStrays()
+    {
+        bool Stray(Activity? job) => job != null && StrategyPrimitive.Started(job) && Strategy?.Owns(job) != true;
+        if (Strategy is not { IsActive: true }) Agent.Following = null;
+        if (_world is not IStrategyWorld) return;
+        if (Stray(Agent.Execution.Current)) Agent.TryCancel(Agent.CurrentToken, "strategy_lost");
+        if (Stray(Agent.Execution.Suspended)) Agent.TryCancel(Agent.SuspendedToken, "strategy_lost");
     }
 
     // 목록에서 사라진 현재 일은 부탁이었는지도 알 수 없으므로 효과 없이 취소하고 null을 돌려준다.
@@ -124,16 +201,23 @@ public sealed class NpcDriver
     }
 
     // 완료나 실패가 확정된 뒤에만 부른다. Apply가 예외를 내도 그 일은 이미 끝났으므로 효과가 되풀이되지 않는다.
-    private void Settle()
+    private void Settle(StrategyRun? run = null)
     {
         var deed = Agent.LastDeed!;
+        if (run != null) Agent.UnverifiedStep = deed;
         int result = _world.Apply(Agent, deed);
+        if (run != null)
+        {
+            run.Confirm();
+            if (run.State is StrategyState.Following or StrategyState.Confirmed) Agent.UnverifiedStep = null;
+        }
         if (result != 0 && !Agent.Disposed) Agent.LearnFrom(deed, result);
     }
 
     private IReadOnlyList<Opportunity> Options()
     {
         var options = _world.Options(Agent);
+        if (Strategy is { IsActive: true } run) options = run.Join(options);
         foreach (var option in options)
             if (option.Asks is { } errand && (errand.Helper.Id != option.TargetId || !Agent.CanAsk(errand.Helper)))
                 throw new ArgumentException($"'{option.Id}' must target its helper, another NPC on the same board.");
@@ -144,7 +228,14 @@ public sealed class NpcDriver
     {
         if (_running) throw new InvalidOperationException("The driver was called from its own world callback.");
         _running = true;
-        try { return body(); }
+        Strategy?.Renew();
+        try
+        {
+            var result = body();
+            // 방금 거부되거나 거둔 단계의 까닭을 다음 Step까지 미루지 않는다.
+            Strategy?.Sync();
+            return result;
+        }
         finally { _running = false; }
     }
 }

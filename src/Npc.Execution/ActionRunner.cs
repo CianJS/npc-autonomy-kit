@@ -182,6 +182,15 @@ public sealed class ActionRunner
         return true;
     }
 
+    // PromiseBook이 양쪽이 동의한 약속을 어긴 것으로 끝낼 때만 쓴다. 게임에는 공개하지 않는다. 하던 일과 토큰, Last, LastDeed는 그대로다.
+    internal Deed Forfeit(string actionId, string? targetId, string requesterId, string reason)
+    {
+        Invalidate();
+        var job = new Activity(new(State.Version, actionId, targetId, requesterId), actionId, targetId, CommandResult.Accepted, reason,
+            new ActionPolicy(), ActionPhase.Running, 0, 0, 0, null, false, null);
+        return new(State.NpcId, job, new(State.Version, actionId, EndStatus.Cancelled, reason, State.Tick), State.Version);
+    }
+
     public void AdvanceTo(long tick)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(tick, State.Tick);

@@ -16,6 +16,9 @@ dotnet pack src/Npc.LocalLlm -c Release --no-build
 dotnet run --project samples/Inn -c Release -- --verify
 dotnet run --project samples/Conversation -c Release -- --social --offline --change --verify
 dotnet run --project samples/Conversation -c Release -- --own-plan --offline --verify
+dotnet run --project samples/Conversation -c Release -- --reasons --offline --verify
+dotnet run --project samples/Conversation -c Release -- --promises --offline --verify
+dotnet run --project samples/Conversation -c Release -- --partner --offline --verify
 dotnet run --project verification/Soak -c Release -f net10.0 -- --social
 dotnet run --project samples/Ports/Rhythm -c Release
 bash verification/verify-genres.sh portable net10.0
@@ -34,7 +37,7 @@ dotnet build -c Release --no-restore -warnaserror -p:ContinuousIntegrationBuild=
 ./verification/verify-package.ps1
 ```
 
-`artifacts/release/1.0.0`에 [설치 안내](install.md)를 포함한 ZIP, NuGet 패키지 두 개와 `SHA256SUMS`가 생성된다. 같은 도구 버전으로 빌드한 뒤 [Kit CI](../.github/workflows/ci.yml)의 Windows 패키지 단계에 출력된 SHA-256과 비교할 수 있다. CI에서는 패키지 설치까지 검사하고 GitHub 릴리스는 별도로 발행한다.
+`artifacts/release/1.0.1`에 [설치 안내](install.md)를 포함한 ZIP, NuGet 패키지 두 개, 소스 목록 `SOURCE.sha256`, 빌드 정보 `BUILD.json`과 `SHA256SUMS`가 생성된다. 1.0.1은 [발행하지 않은 로컬 후보](release-1.0.1.md)다. 같은 도구 버전으로 빌드한 뒤 [Kit CI](../.github/workflows/ci.yml)의 Windows 패키지 단계에 출력된 SHA-256과 비교할 수 있다. CI에서는 패키지 설치까지 검사하고 GitHub 릴리스는 별도로 발행한다.
 
 `--lifecycle`로 실행과 복원까지 확인한다. RPG에서는 같은 사건을 겪은 동료, 목격한 동료, 전해 들은 동료의 선택을 비교한다. 동행 제안을 저장한 뒤 복원하고 승인·중단·재개를 거쳐 한 번만 완료한다. 카페에서는 동료를 돕다 실패한 직원이 저장 후 재시도해 일을 마친다. 직후 10회 판단에서 같은 보답이 반복되는지 검사한다.
 
@@ -54,7 +57,7 @@ dotnet build -c Release --no-restore -warnaserror -p:ContinuousIntegrationBuild=
 | 프로젝트 | 공개 형식 | 책임 |
 | --- | --- | --- |
 | [Npc.Autonomy](../src/Npc.Autonomy) | `NpcAgent`, `Goal`, `Opportunity`, `WorkBoard`, `AgentSnapshot`, `DialogueService` | 행동 후보 평가, 성향과 경험 반영, 예약, 실행, 장기 기억, 대화, 저장·복원 |
-| [Npc.Autonomy의 공동 활동](social.md) | `SharedAgenda`, `ReactionScene`, `WakeSchedule` | 자기 일정과 한 번의 이의, 동행 동의와 합류 요청, 목격자별 반응과 발언 순서, 화면 밖 일정 처리 |
+| [Npc.Autonomy의 공동 활동](social.md) | `SharedAgenda`, `PromiseBook`, `ReactionScene`, `WakeSchedule` | 자기 일정과 한 번의 이의, [부탁의 협상과 약속 이행](social.md#부탁을-약속으로-만들고-실제로-지키게-할-때), [욕구와 관계로 일정과 부탁을 견주기](social.md#일정과-부탁을-스스로-견주게-할-때), [행동과 대사가 함께 읽는 성격](social.md#한-번-적은-성격으로-행동하고-말하게-할-때), 동행 동의와 합류 요청, 목격자별 반응과 발언 순서, 화면 밖 일정 처리 |
 | [Npc.LocalLlm](../src/Npc.LocalLlm) | `LlamaCppModel` | 로컬 모델에 대화 기록과 공개 사실을 전달해 문장을 생성하거나, 검수한 표현 중 하나를 선택 |
 | [Npc.Decision](../src/Npc.Decision) | `Decider` | 명령 수락·거부·불가 구분, 대안 선택, 후보별 점수와 사유 반환 |
 | [Npc.Memory](../src/Npc.Memory) | `MemoryJournal` | 사건 기록, 관련 기억 회상, 중요도와 시간에 따른 보존, 만료와 해결 |
@@ -118,6 +121,7 @@ if (loaded.TryComplete(token)) Console.WriteLine("동행 완료");
 ## 개발 문서
 
 - [사건 처리 계약, 게임별 수치, 조사 자료와 설계 근거](design.md)
+- [1.0.1 로컬 후보: 빌드 구분, 공개판과의 저장 호환, 남은 검사](release-1.0.1.md)
 - [1.0 개발 계획](roadmap-1.0.ko.md)과 [1.0.0 검증 기록](verification-1.0.md)
 - [0.5.0 검증 기록](verification-0.5.md)과 [0.4.0 검증 기록](verification.md)
 - 0.1.0 배포 당시의 [설계서](v0.1/NPC-자율행동-보일러플레이트-설계서.md)와 [검증 보고서](v0.1/NPC-자율행동-검증보고서.md)

@@ -46,13 +46,22 @@ public sealed partial class NpcAgent
             Deadline(order), order.Incident?.EventId);
 
         // 하던 일과 대상이 같으면 예약을 이어 쓴다. 다르면 새 예약을 얻은 뒤에 이전 예약을 반환한다.
-        var old = _claim;
+        var (old, tools) = (_claim, _tools);
         bool same = old != null && Execution.Current?.TargetId == order.TargetId;
-        if (!(same ? Start() : Reserve(order.TargetId, Start))) return false;
+        // 하던 일에 함께 쓰던 물건이 새 일의 대상이면 그 예약을 대상의 예약으로 바꿔 쓴다.
+        IDisposable? tool = null;
+        if (!same && order.TargetId != null) tools?.TryGetValue(order.TargetId, out tool);
+        if (!(same || tool != null ? Start() : Reserve(order.Id, order.TargetId, Start))) return false;
         if (!same)
         {
             old?.Dispose();
-            if (_claim == old) _claim = null;
+            if (_claim == old) _claim = tool;
+        }
+        if (tools != null)
+        {
+            if (tool != null) tools.Remove(order.TargetId!);
+            Release(tools);
+            if (_tools == tools) _tools = null;
         }
         _runner = next;
         _last = null;

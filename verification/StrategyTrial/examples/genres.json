@@ -1,0 +1,225 @@
+[
+  {
+    "name": "카페",
+    "goal": "coffee",
+    "personality": "마감까지 남은 비상 전력은 함부로 쓰지 않는 바리스타",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "power", "min": 1 }] },
+    "facts": { "done": 0, "power": 1, "ground": 0, "beans": 1, "pouch": 1, "cup": 0 },
+    "names": { "done": "커피 제공", "power": "비상 전력", "ground": "분쇄 원두", "beans": "통원두", "pouch": "원두 가루 봉지", "cup": "준비된 커피" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "손님에게 커피 내기",
+        "step": { "requires": [{ "fact": "cup", "min": 1 }], "effects": [{ "fact": "cup", "value": -1 }, { "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "주문대", "can": ["destination"] },
+      { "id": "grinder", "label": "수동 분쇄기", "can": ["grind"] },
+      { "id": "pack", "label": "밀봉 원두", "can": ["unseal"] },
+      { "id": "filter", "label": "핸드 드리퍼", "can": ["brew"] },
+      { "id": "machine", "label": "자동 추출기", "can": ["motor"] }
+    ],
+    "verbs": [
+      { "id": "grind", "label": "{tool}로 통원두 갈기", "slots": [{ "role": "tool", "can": ["grind"] }],
+        "requires": [{ "fact": "beans", "min": 1 }, { "fact": "ground", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "beans", "value": -1 }, { "fact": "ground", "value": 1, "set": true }] },
+      { "id": "unseal", "label": "{tool} 가루 봉지 열기", "slots": [{ "role": "tool", "can": ["unseal"] }],
+        "requires": [{ "fact": "pouch", "min": 1 }, { "fact": "ground", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "pouch", "value": -1 }, { "fact": "ground", "value": 1, "set": true }] },
+      { "id": "brew", "label": "{tool}로 커피 내리기", "slots": [{ "role": "tool", "can": ["brew"] }],
+        "requires": [{ "fact": "ground", "min": 1 }, { "fact": "cup", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "ground", "value": -1 }, { "fact": "cup", "value": 1, "set": true }] },
+      { "id": "motor", "label": "{tool}로 바로 추출하기", "slots": [{ "role": "tool", "can": ["motor"] }],
+        "requires": [{ "fact": "power", "min": 1 }, { "fact": "beans", "min": 1 }, { "fact": "cup", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "beans", "value": -1 }, { "fact": "power", "value": -1 }, { "fact": "cup", "value": 1, "set": true }] }
+    ],
+    "perturb": { "facts": { "power": 2 } }
+  },
+  {
+    "name": "생활",
+    "goal": "quiet-delivery",
+    "personality": "아이가 잠든 집에 소음을 내지 않고 배달하려 한다",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "noise", "min": 0, "max": 0 }] },
+    "facts": { "done": 0, "signal": 1, "noise": 0, "notice": 0, "box": 1, "paper": 0 },
+    "names": { "done": "상자 보관 완료", "signal": "통신 연결", "noise": "복도 소음", "notice": "수령 안내 전달", "box": "배달 상자", "paper": "메모지" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "보냉함에 상자 넣기",
+        "step": { "requires": [{ "fact": "notice", "min": 1 }, { "fact": "box", "min": 1 }], "effects": [{ "fact": "box", "value": -1 }, { "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "보냉함", "can": ["destination"] },
+      { "id": "phone", "label": "휴대폰", "can": ["notify"] },
+      { "id": "app", "label": "관리실 앱", "can": ["notify"] },
+      { "id": "bell", "label": "초인종", "can": ["ring"] },
+      { "id": "pen", "label": "연필", "can": ["write"] }
+    ],
+    "verbs": [
+      { "id": "notify", "label": "{tool}에서 무음 알림 보내기", "slots": [{ "role": "tool", "can": ["notify"] }],
+        "requires": [{ "fact": "signal", "min": 1 }],
+        "effects": [{ "fact": "notice", "value": 1, "set": true }] },
+      { "id": "ring", "label": "{tool} 누르기", "slots": [{ "role": "tool", "can": ["ring"] }],
+        "requires": [],
+        "effects": [{ "fact": "notice", "value": 1, "set": true }, { "fact": "noise", "value": 1 }] },
+      { "id": "write", "label": "{tool}로 메모 후 문틈에 넣기", "slots": [{ "role": "tool", "can": ["write"] }],
+        "requires": [{ "fact": "paper", "min": 1 }],
+        "effects": [{ "fact": "paper", "value": -1 }, { "fact": "notice", "value": 1, "set": true }] }
+    ],
+    "perturb": { "facts": { "signal": 0, "paper": 1 } }
+  },
+  {
+    "name": "리듬",
+    "goal": "band-cue",
+    "personality": "멤버들이 박자를 놓쳐도 정확히 네 박 뒤에 합주를 이끈다",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "beat", "min": 4, "max": 4 }] },
+    "facts": { "done": 0, "beat": 0 },
+    "names": { "done": "합주 진입", "beat": "지나간 박 수" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "다음 마디에서 합주 시작",
+        "step": { "requires": [{ "fact": "beat", "min": 4, "max": 4 }], "effects": [{ "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "밴드", "can": ["destination"] },
+      { "id": "stick", "label": "스틱", "can": ["tap"] },
+      { "id": "pedal", "label": "킥 페달", "can": ["double"] }
+    ],
+    "verbs": [
+      { "id": "tap", "label": "{tool}으로 한 박 세기", "slots": [{ "role": "tool", "can": ["tap"] }],
+        "requires": [{ "fact": "beat", "min": 0, "max": 3 }],
+        "effects": [{ "fact": "beat", "value": 1 }] },
+      { "id": "double", "label": "{tool}로 두 박 세기", "slots": [{ "role": "tool", "can": ["double"] }],
+        "requires": [{ "fact": "beat", "min": 0, "max": 2 }],
+        "effects": [{ "fact": "beat", "value": 2 }] }
+    ],
+    "perturb": { "facts": { "beat": 3 } }
+  },
+  {
+    "name": "RPG",
+    "goal": "escort",
+    "personality": "동료를 지키기 위해 마지막 회복 물약을 남기는 길잡이",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "potion", "min": 1 }] },
+    "facts": { "done": 0, "potion": 1, "safe": 0, "route": 0, "flood": 0, "lift": 0 },
+    "names": { "done": "동료 대피 완료", "potion": "남은 회복 물약", "safe": "부상자 이동 가능", "route": "안전한 퇴로", "flood": "지하도 침수", "lift": "승강기 정비 완료" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "부상자와 피난처로 이동",
+        "step": { "requires": [{ "fact": "route", "min": 1 }, { "fact": "safe", "min": 1 }], "effects": [{ "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "피난처", "can": ["destination"] },
+      { "id": "canvas", "label": "천막", "can": ["carry"] },
+      { "id": "splint", "label": "부목", "can": ["aid"] },
+      { "id": "vial", "label": "회복 물약", "can": ["heal"] },
+      { "id": "map", "label": "탐사 지도", "can": ["guide"] },
+      { "id": "wheel", "label": "수동 바퀴", "can": ["repair"] },
+      { "id": "cage", "label": "광산 승강기", "can": ["raise"] }
+    ],
+    "verbs": [
+      { "id": "carry", "label": "{tool}으로 들것 만들기", "slots": [{ "role": "tool", "can": ["carry"] }],
+        "requires": [{ "fact": "safe", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "safe", "value": 1, "set": true }] },
+      { "id": "aid", "label": "{tool}으로 부상자 다리 고정", "slots": [{ "role": "tool", "can": ["aid"] }],
+        "requires": [{ "fact": "safe", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "safe", "value": 1, "set": true }] },
+      { "id": "heal", "label": "{tool} 한 병 사용", "slots": [{ "role": "tool", "can": ["heal"] }],
+        "requires": [{ "fact": "potion", "min": 1 }, { "fact": "safe", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "safe", "value": 1, "set": true }, { "fact": "potion", "value": -1 }] },
+      { "id": "guide", "label": "{tool}로 지하도 퇴로 표시", "slots": [{ "role": "tool", "can": ["guide"] }],
+        "requires": [{ "fact": "flood", "min": 0, "max": 0 }, { "fact": "route", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "route", "value": 1, "set": true }] },
+      { "id": "repair", "label": "{tool}로 승강기 복구", "slots": [{ "role": "tool", "can": ["repair"] }],
+        "requires": [{ "fact": "flood", "min": 1 }, { "fact": "lift", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "lift", "value": 1, "set": true }] },
+      { "id": "raise", "label": "{tool}를 불러 퇴로 확보", "slots": [{ "role": "tool", "can": ["raise"] }],
+        "requires": [{ "fact": "lift", "min": 1 }, { "fact": "route", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "route", "value": 1, "set": true }] }
+    ],
+    "perturb": { "facts": { "flood": 1 } }
+  },
+  {
+    "name": "스포츠",
+    "goal": "shot",
+    "personality": "남은 공격 시간을 확인하고 안전하게 슛 기회를 노리는 가드",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "clock", "min": 0 }] },
+    "facts": { "done": 0, "clock": 3, "angle": 0, "ball": 1 },
+    "names": { "done": "슛 시도", "clock": "남은 공격 시간", "angle": "열린 슛 기회", "ball": "공 소유" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "수비가 비었을 때 슛하기",
+        "step": { "requires": [{ "fact": "angle", "min": 1 }, { "fact": "ball", "min": 1 }, { "fact": "clock", "min": 1 }], "effects": [{ "fact": "clock", "value": -1 }, { "fact": "ball", "value": 0, "set": true }, { "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "골대", "can": ["destination"] },
+      { "id": "corner", "label": "코너 동료", "can": ["pass"] },
+      { "id": "screen", "label": "센터", "can": ["pick"] }
+    ],
+    "verbs": [
+      { "id": "pass", "label": "{tool}와 패스 교환", "slots": [{ "role": "tool", "can": ["pass"] }],
+        "requires": [{ "fact": "ball", "min": 1 }, { "fact": "clock", "min": 1 }, { "fact": "angle", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "clock", "value": -1 }, { "fact": "angle", "value": 1, "set": true }] },
+      { "id": "pick", "label": "{tool}의 스크린을 타고 이동", "slots": [{ "role": "tool", "can": ["pick"] }],
+        "requires": [{ "fact": "ball", "min": 1 }, { "fact": "clock", "min": 2 }, { "fact": "angle", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "clock", "value": -2 }, { "fact": "angle", "value": 1, "set": true }] }
+    ],
+    "perturb": { "facts": { "clock": 2 } }
+  },
+  {
+    "name": "전략",
+    "goal": "relief",
+    "personality": "고립된 주민에게 식량을 보내되 예비 물자 한 상자는 남긴다",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "cargo", "min": 1 }, { "fact": "town", "min": 3 }] },
+    "facts": { "done": 0, "cargo": 4, "town": 0, "canal": 1 },
+    "names": { "done": "배급 개시", "cargo": "창고 식량", "town": "마을에 도착한 식량", "canal": "수로 통행 가능" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "주민 배급 시작",
+        "step": { "requires": [{ "fact": "town", "min": 3 }], "effects": [{ "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "마을 창고", "can": ["destination"] },
+      { "id": "barge", "label": "보급선", "can": ["boat"] },
+      { "id": "mule", "label": "노새", "can": ["land"] },
+      { "id": "wagon", "label": "대형 마차", "can": ["heavy"] }
+    ],
+    "verbs": [
+      { "id": "boat", "label": "{tool}으로 세 상자 수송", "slots": [{ "role": "tool", "can": ["boat"] }],
+        "requires": [{ "fact": "canal", "min": 1 }, { "fact": "cargo", "min": 3 }],
+        "effects": [{ "fact": "cargo", "value": -3 }, { "fact": "town", "value": 3 }] },
+      { "id": "land", "label": "{tool}로 한 상자 수송", "slots": [{ "role": "tool", "can": ["land"] }],
+        "requires": [{ "fact": "cargo", "min": 1 }],
+        "effects": [{ "fact": "cargo", "value": -1 }, { "fact": "town", "value": 1 }] },
+      { "id": "heavy", "label": "{tool}로 네 상자 수송", "slots": [{ "role": "tool", "can": ["heavy"] }],
+        "requires": [{ "fact": "cargo", "min": 4 }],
+        "effects": [{ "fact": "cargo", "value": -4 }, { "fact": "town", "value": 4 }] }
+    ],
+    "perturb": { "facts": { "canal": 0 } }
+  },
+  {
+    "name": "생존",
+    "goal": "water",
+    "personality": "야간 난방용 땔감을 남기고 깨끗한 물을 확보하는 야영객",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "wood", "min": 1 }] },
+    "facts": { "done": 0, "stream": 1, "rain": 1, "raw": 0, "clean": 0, "wood": 1, "cartridge": 1 },
+    "names": { "done": "식수 비축", "stream": "계곡 접근", "rain": "모인 빗물", "raw": "정수 전 물", "clean": "깨끗한 물", "wood": "남은 땔감", "cartridge": "남은 필터" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "수통에 식수 채우기",
+        "step": { "requires": [{ "fact": "clean", "min": 1 }], "effects": [{ "fact": "clean", "value": -1 }, { "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "수통", "can": ["destination"] },
+      { "id": "pail", "label": "양동이", "can": ["scoop"] },
+      { "id": "tarp", "label": "방수포", "can": ["drain"] },
+      { "id": "filter", "label": "휴대용 필터", "can": ["purify"] },
+      { "id": "pot", "label": "냄비", "can": ["boil"] }
+    ],
+    "verbs": [
+      { "id": "scoop", "label": "{tool}로 계곡물 뜨기", "slots": [{ "role": "tool", "can": ["scoop"] }],
+        "requires": [{ "fact": "stream", "min": 1 }, { "fact": "raw", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "raw", "value": 1, "set": true }] },
+      { "id": "drain", "label": "{tool}에 고인 빗물 받기", "slots": [{ "role": "tool", "can": ["drain"] }],
+        "requires": [{ "fact": "rain", "min": 1 }, { "fact": "raw", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "raw", "value": 1, "set": true }, { "fact": "rain", "value": -1 }] },
+      { "id": "purify", "label": "{tool}로 물 정수하기", "slots": [{ "role": "tool", "can": ["purify"] }],
+        "requires": [{ "fact": "raw", "min": 1 }, { "fact": "cartridge", "min": 1 }],
+        "effects": [{ "fact": "raw", "value": -1 }, { "fact": "cartridge", "value": -1 }, { "fact": "clean", "value": 1, "set": true }] },
+      { "id": "boil", "label": "{tool}에 물 끓이기", "slots": [{ "role": "tool", "can": ["boil"] }],
+        "requires": [{ "fact": "raw", "min": 1 }, { "fact": "wood", "min": 1 }],
+        "effects": [{ "fact": "wood", "value": -1 }, { "fact": "raw", "value": -1 }, { "fact": "clean", "value": 1, "set": true }] }
+    ],
+    "perturb": { "facts": { "stream": 0, "cartridge": 0, "wood": 2 } }
+  }
+]

@@ -1,8 +1,8 @@
-# NPC Autonomy Kit 1.0.0
+# NPC Autonomy Kit 1.0.1 로컬 후보
 
-> **승인되지 않은 로컬 통합 1.0.0 후보입니다.** 공개된 `v1.0.0`과 다른 빌드이며 배포 승인을 받지 않았습니다. 패키지 이름과 버전이 공개판과 같으므로, 파일의 SHA-256을 확인한 뒤 이 후보만 담은 별도 로컬 피드와 별도 NuGet 캐시(`NUGET_PACKAGES`)에 설치하세요. 공개판 파일과 섞거나 캐시에 남은 공개판 DLL을 다시 쓰지 마세요. 아래의 `v1.0.0` 링크와 릴리스 파일은 공개판의 것입니다.
+> **발행하지 않은 로컬 후보입니다.** 공개된 [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)과 다른 빌드이며 배포 승인을 받지 않았습니다. 1.0.1을 내려받을 곳은 없습니다. 함께 받은 `SHA256SUMS`로 파일을 확인하고, 이 후보만 담은 별도 로컬 피드와 별도 NuGet 캐시(`NUGET_PACKAGES`)에 설치하세요. 두 패키지의 1.0.0과 1.0.1을 섞지 마세요. 어떤 소스로 만들었는지는 `BUILD.json`에 있습니다. 아래의 `v1.0.0` 링크는 공개판의 것입니다.
 >
-> **저장 호환성.** 욕구, 개입, 이력, 배운 것, 말한 동기 등이 담긴 저장은 스키마 3이며 공개판 `v1.0.0`으로 되돌려 열 수 없습니다. 업데이트하기 전에 기존 저장을 백업해 원본 그대로 두고, 이 기능을 쓰는 저장은 별도 슬롯에 만드세요. 스키마 번호를 2로 고쳐 공개판에서 열지 마세요. 단일 DLL을 System.Text.Json 기본 설정으로 저장하면 쓰지 않는 필드가 `null`로 남습니다. 빼려면 저장할 때만 다음 옵션을 선택하세요.
+> **저장 호환성.** .NET 시험에서는 공개판 1.0.0의 DLL이 쓴 저장을 읽고 이어 갔습니다. 모든 게임의 저장을 확인한 것은 아니므로 복사본으로 먼저 시험하세요. 욕구, 개입, 이력, 배운 것, 말한 동기, `Serves`나 `Teaches`가 있는 진행 중인 일이 담긴 저장은 스키마 3이며 공개판 `v1.0.0`이 거부합니다. 업데이트하기 전에 기존 저장을 백업해 원본 그대로 두고, 1.0.1의 저장은 별도 슬롯에 만드세요. 되돌아갈 때는 공개판 파일을 다시 설치하고 백업을 엽니다. 스키마 번호를 2로 고쳐 공개판에서 열지 마세요. 공개판이 잃을 값이 있는지는 `npc.Capture("my-game").FindV100Losses()`로 확인할 수 있습니다. 단일 DLL을 System.Text.Json 기본 설정으로 저장하면 쓰지 않는 필드가 `null`로 남습니다. 빼려면 저장할 때만 다음 옵션을 선택하세요.
 >
 > ```csharp
 > using System.Text.Json;
@@ -15,9 +15,9 @@
 >
 > 이 후보는 두 모양을 모두 읽고, 다시 저장한 상태와 이후 행동이 같은지 시험했습니다. 옵션은 스키마 번호를 바꾸지 않습니다. 0과 빈 목록까지 빼는 `WhenWritingDefault`는 쓰지 마세요.
 >
-> 스키마 2라면 공개판도 기본 설정에서 두 모양을 모두 읽습니다. 모르는 필드를 오류로 처리하도록 바꾼 게임은 기본 모양을 열지 못하므로 짧은 모양이 필요합니다. 시험 범위와 예외는 이 후보의 소스에 있는 `docs/integration-1.0.md`에 적었습니다.
+> 새 값이 없는 스키마 2 저장은 .NET 시험에서 공개판도 기본 설정으로 두 모양을 모두 읽었습니다. 모르는 필드를 오류로 처리하도록 바꾼 게임에서는 빌드에 따라 다릅니다. .NET Standard 2.1 **단일 DLL**이 기본 설정으로 쓴 저장은 모르는 `null` 필드 때문에 거부되므로 위의 짧은 모양이 필요합니다. `Modules/net10.0`의 **개별 모듈**은 이 필드를 처음부터 쓰지 않아 기본 설정으로 쓴 저장도 열렸습니다. 시험 범위와 예외는 이 후보의 소스에 있는 `docs/release-1.0.1.md`에 적었습니다.
 
-[한국어 문서](https://github.com/CianJS/npc-autonomy-kit/tree/v1.0.0) · [English quick start](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/README.en.md) · [Issues](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose)
+공개판 문서: [한국어](https://github.com/CianJS/npc-autonomy-kit/tree/v1.0.0) · [English quick start](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/README.en.md) · [Issues](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose)
 
 ## 압축을 푼 뒤
 
@@ -29,9 +29,9 @@
 | Godot .NET 및 C# | `Packages/com.cianjs.npc-autonomy/Npc.Autonomy.dll`을 게임에 복사하고 참조합니다. 로컬 대화에는 `Packages/com.cianjs.npc-local-llm/Npc.LocalLlm.dll`도 참조합니다. 두 DLL의 대상은 .NET Standard 2.1입니다. |
 | 모듈을 사용하는 기존 .NET 게임 | `Modules/net10.0` 안의 DLL을 사용합니다. `Npc.Persistence`도 이 폴더에 있습니다. |
 
-NuGet 사용자는 [릴리스](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에서 `.nupkg` 파일을 받아 같은 폴더에 놓고 로컬 패키지 원본으로 지정하세요. 기본 패키지는 `CianJS.Npc.Autonomy`입니다. 선택형 `CianJS.Npc.LocalLlm`을 설치하려면 둘 다 받아야 합니다.
+NuGet을 쓴다면 이 ZIP과 함께 만들어진 1.0.1 `.nupkg` 파일을 같은 폴더에 놓고 로컬 패키지 원본으로 지정하세요. 기본 패키지는 `CianJS.Npc.Autonomy`입니다. 선택형 `CianJS.Npc.LocalLlm`을 설치하려면 둘 다 있어야 합니다. [릴리스 페이지](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)의 패키지는 공개판 1.0.0입니다.
 
-[첫 C# 예제](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/src/Npc.Autonomy/README.md) · [엔진 연결과 저장](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/ports.md) · [생성 대화](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/conversation.md)
+다음 링크는 공개판 1.0.0의 문서라 1.0.1에서 더한 기능은 나오지 않습니다. 이 후보의 안내는 후보 소스의 `docs` 폴더에 있습니다. [첫 C# 예제](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/src/Npc.Autonomy/README.md) · [엔진 연결과 저장](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/ports.md) · [생성 대화](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/conversation.md)
 
 ## 선택 사항 · 로컬 한국어 대화
 
@@ -48,7 +48,7 @@ Windows x64에서 압축을 푼 폴더를 PowerShell 7로 엽니다. 첫 명령�
 
 ### 게임 부하에 맞춰 서버 고르기
 
-`tools/Start-AdaptiveModel.ps1`이 들어 있는 현재 1.0 소스 빌드에서만 쓸 수 있는 선택 기능입니다. 이미 공개된 1.0.0 압축 파일과 NuGet 패키지에는 없습니다. 같은 모델을 두 번 띄우고 요청마다 PC 전체의 CPU 사용률과 게임의 GPU 사용률을 보고 한쪽을 고릅니다.
+`tools/Start-AdaptiveModel.ps1`이 들어 있는 이 1.0.1 후보에서만 쓸 수 있는 선택 기능입니다. 이미 공개된 1.0.0 압축 파일과 NuGet 패키지에는 없습니다. 같은 모델을 두 번 띄우고 요청마다 PC 전체의 CPU 사용률과 게임의 GPU 사용률을 보고 한쪽을 고릅니다.
 
 CPU가 90% 이상이면 GPU 부하와 관계없이, 60% 이상이면 GPU가 78% 미만일 때 바로 GPU 서버를 씁니다. CPU가 50% 미만이면 GPU 80% 이상이 0.40초 이어지거나 90%에 이를 때 GPU를 덜 쓰는 Relief 서버로 옮깁니다. Relief에서는 GPU 78% 미만이거나 CPU 60% 이상인 상태가 0.75초 이어지면 GPU 서버로 돌아갑니다. 두 조건이 번갈아 맞아도 이어진 것으로 봅니다. CPU가 잠깐 바빠졌다고 붐비는 GPU로 바로 옮기지 않으려는 규칙입니다. 나머지 구간에서는 쓰던 서버를 유지하고 기다리던 시간을 다시 잽니다. 유효한 표본이 없거나 1초 넘게 끊기면 Relief를 씁니다. 요청에 실패한 서버는 다른 서버가 최근에 실패하지 않았다면 5초 동안 피합니다.
 
@@ -83,7 +83,7 @@ await RunGameAsync(dialogue);
 
 게임이 프레임 시간을 알려 주면 별도 작업자 프로세스가 토큰 사이에서 쉬어 가며 대사를 만듭니다. 게임 진행과 화질은 그대로 두고 한두 문장의 답을 끝까지 생성하며, 답은 늦어질 수 있습니다. 프레임 속도와 응답 시간은 보장하지 않습니다.
 
-`tools/PacedWorker`가 들어 있는 현재 1.0 소스 빌드에서만 쓸 수 있는 Windows x64용 선택 기능입니다. 이미 공개된 1.0.0 압축 파일과 NuGet 패키지는 바뀌지 않았습니다. 위의 HTTP 서버와 `LlamaCppModel`, 포트를 받는 `AdaptiveLlamaCppModel`은 기존 코드 그대로 사용할 수 있습니다.
+`tools/PacedWorker`가 들어 있는 이 1.0.1 후보에서만 쓸 수 있는 Windows x64용 선택 기능입니다. 이미 공개된 1.0.0 압축 파일과 NuGet 패키지는 바뀌지 않았습니다. 위의 HTTP 서버와 `LlamaCppModel`, 포트를 받는 `AdaptiveLlamaCppModel`은 기존 코드 그대로 사용할 수 있습니다.
 
 작업자는 소스로만 제공합니다. .NET 11 SDK를 설치하고 저장소나 압축을 푼 폴더의 루트에서 빌드하세요. 준비를 마치면 대화 생성은 오프라인으로 동작합니다.
 
@@ -154,13 +154,15 @@ var dialogue = new DialogueService(model);
 
 For Unity 6, copy the `com.cianjs.npc-autonomy` folder into your game's `Packages` directory. For Godot .NET or another .NET Standard 2.1 host, reference only `Npc.Autonomy.dll` from that folder. For local dialogue, add the corresponding `com.cianjs.npc-local-llm` folder or its DLL. Existing modular .NET 10 games can use the assemblies in `Modules/net10.0` instead of the portable DLL.
 
-NuGet users can download the two separate packages from the release page and add their directory as a local source. For core behavior alone, only `CianJS.Npc.Autonomy` is needed.
+This archive is an unpublished 1.0.1 local candidate. Verify it with the `SHA256SUMS` you received alongside it. `BUILD.json` records the source it was built from. NuGet users can put the two 1.0.1 packages built with it in one directory and add that as a local source. For core behavior alone, only `CianJS.Npc.Autonomy` is needed. The packages on the release page are the public 1.0.0, so do not mix the two versions.
+
+In the .NET tests, this candidate resumed saves written by the published 1.0.0 DLLs. That does not cover every game, so try a copy first. Back up your 1.0.0 saves and write 1.0.1 saves to a separate slot, because 1.0.0 refuses any save that uses the newer features. To go back, reinstall the 1.0.0 files and open the backup. Never change the schema number by hand. If your 1.0.0 reader rejects unknown fields, saves written by the single .NET Standard 2.1 DLL need the `null`-omitting option shown at the top. The separate .NET 10 modules omit those fields already.
 
 The optional PowerShell commands above install and start a local server for Korean dialogue on Windows x64. The server tries Vulkan first and can fall back to CPU during startup. Pass `-GpuLayers all` to require full GPU offload or `-GpuLayers 0` to force CPU execution. If this archive contains `tools/Start-AdaptiveModel.ps1`, you can opt in to two warm servers and choose one per request from total CPU load and the game's own GPU load, using the commands and C# code above. This needs memory for two model copies, uses more CPU and VRAM, and does not guarantee 60 fps. The relief server puts 8 of 33 layers on the GPU by default. Add `-ReliefThreads 4` to limit it to 4 inference threads. Setting `-ReliefThreads` or `-ReliefLayers` yourself also turns off automatic CPU placement on eligible processors. The already published 1.0.0 archive and NuGet packages do not include this feature. The model is a separate download. The kit uses the MIT license. Keep the included `LICENSE.md` with redistributions. External tools and model weights have their own licenses.
 
 ### Frame-paced local worker
 
-If this archive contains `tools/PacedWorker`, you can opt in to a separate Windows x64 process that pauses between tokens according to the frame times your game reports. Gameplay and render quality stay as they are, and replies are still generated in full, though they may arrive later. Frame rate and response time are not guaranteed. This requires a current 1.0 source build. The published 1.0.0 archive and NuGet packages are unchanged. Games using the HTTP server with `LlamaCppModel`, or `AdaptiveLlamaCppModel` with two ports, need no code changes.
+If this archive contains `tools/PacedWorker`, you can opt in to a separate Windows x64 process that pauses between tokens according to the frame times your game reports. Gameplay and render quality stay as they are, and replies are still generated in full, though they may arrive later. Frame rate and response time are not guaranteed. This requires the 1.0.1 candidate. The published 1.0.0 archive and NuGet packages are unchanged. Games using the HTTP server with `LlamaCppModel`, or `AdaptiveLlamaCppModel` with two ports, need no code changes.
 
 The worker ships as source. Install the .NET 11 SDK and build from the root of the repository or the extracted archive. Dialogue runs offline once setup is complete.
 

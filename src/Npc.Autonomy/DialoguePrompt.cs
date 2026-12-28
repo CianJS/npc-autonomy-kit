@@ -64,11 +64,17 @@ public sealed class DialoguePrompt
     /// <summary>처리한 요청이 있을 때만 수락 여부를 모델에 알린다. 실행 권한은 주지 않는다.</summary>
     public bool? RequestAccepted { get; private init; }
     public SpeechFocus? Focus { get; private init; }
+    /// <summary>
+    /// SpeechFacts.Answer나 Partner의 이유를 전하는 말이면 키트가 만든 문장 틀 전부다. 모델은 이 가운데 하나를 그대로 말해야 하며 다른 말은 받지 않는다.
+    /// 자유롭게 생성하는 말이면 null이다.
+    /// </summary>
+    public IReadOnlyList<string>? Lines { get; private init; }
     private string? ListenerName { get; init; }
 
-    internal static DialoguePrompt Speech(SpeechScene scene, SpeechMessage[] messages, bool automatic) =>
+    internal static DialoguePrompt Speech(SpeechScene scene, SpeechMessage[] messages, bool automatic, IReadOnlyList<string>? lines = null) =>
         new(scene.Situation, scene.Speaker.Voice)
         {
+            Lines = lines,
             Messages = Array.AsReadOnly(messages),
             Focus = scene.Focus,
             ListenerName = scene.ListenerName == scene.Speaker.Name ? null : scene.ListenerName,
@@ -107,6 +113,7 @@ public sealed class DialoguePrompt
         !string.IsNullOrWhiteSpace(line) && line!.Length <= 96 && line == line.Trim()
         && !line.Any(BreaksLine) && !line.Contains('<') && !line.Contains('>')
         && (Focus == null || Focus.Matches(line, ListenerName))
+        && (Lines == null || Lines.Contains(line, StringComparer.Ordinal))
         && (Choices.Count == 0 || Choices.Contains(line, StringComparer.Ordinal));
 }
 

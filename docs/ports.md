@@ -2,11 +2,11 @@
 
 각 게임은 인물 ID, 관찰할 사실, 행동 후보, 성공 조건을 정의한다. 키트는 후보의 허용 여부와 점수를 비교하고 선택한 일의 실행 상태를 관리한다. 한 세계의 시간과 상태 변경은 게임 스레드 하나에서 처리한다.
 
-혼자 지킬 일정과 함께할 약속은 `SharedAgenda`, 같은 사건을 본 인물들의 반응은 `ReactionScene`, 화면 밖의 다음 판단 시각은 `WakeSchedule`로 관리할 수 있다. [1.0 소스 빌드의 연동 예제](social.md)에서 저장 범위와 호출 순서를 설명한다.
+혼자 지킬 일정과 함께할 약속은 `SharedAgenda`, 같은 사건을 본 인물들의 반응은 `ReactionScene`, 화면 밖의 다음 판단 시각은 `WakeSchedule`로 관리할 수 있다. [이 소스 빌드의 연동 예제](social.md)에서 저장 범위와 호출 순서를 설명한다. NPC가 욕구와 관계에 따라 [일정을 고르고 부탁과 견주게](social.md#일정과-부탁을-스스로-견주게-할-때) 할 수도 있다.
 
 ## 1. 설치
 
-[1.0.0 릴리스](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에는 빌드된 DLL과 패키지가 있다. 배포용 ZIP을 받았다면 [압축 해제 후 설치 방법](install.md)을 따른다. 아래의 파일 경로는 소스에서 빌드할 때 적용된다.
+[1.0.0 릴리스](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에는 빌드된 DLL과 패키지가 있다. 배포용 ZIP을 받았다면 [압축 해제 후 설치 방법](install.md)을 따른다. 아래의 파일 경로와 1.0.1은 소스에서 직접 빌드할 때 적용된다. 1.0.1은 [발행하지 않은 로컬 후보](release-1.0.1.md)라 nuget.org나 릴리스 페이지에 없다.
 
 직접 빌드하려면 저장소 루트에서 .NET 11 SDK로 아래 두 명령을 실행한다.
 
@@ -19,7 +19,7 @@ dotnet pack src/Npc.Autonomy -c Release --no-restore -warnaserror
 | --- | --- | --- |
 | Unity | `artifacts/com.cianjs.npc-autonomy/`를 게임의 `Packages/` 아래에 같은 이름으로 복사 | `overrideReferences`가 켜진 asmdef는 `precompiledReferences`에 `Npc.Autonomy.dll`을 추가한다. 공개 타입을 직접 쓰는 검사 어셈블리도 포함한다. |
 | Godot .NET | 위 폴더의 DLL을 게임의 `lib/`에 복사 | 아래 참조를 게임의 C# 프로젝트에 넣는다. GDScript 전용 빌드는 검증 범위 밖이다. |
-| .NET | `artifacts/packages/CianJS.Npc.Autonomy.1.0.0.nupkg`를 로컬 패키지 원본에 두거나 같은 단일 DLL을 참조 | [Sports.csproj](../samples/Ports/Sports/Sports.csproj)처럼 패키지 버전을 지정한다. |
+| .NET | `artifacts/packages/CianJS.Npc.Autonomy.1.0.1.nupkg`를 로컬 패키지 원본에 두거나 같은 단일 DLL을 참조 | [Sports.csproj](../samples/Ports/Sports/Sports.csproj)처럼 패키지 버전을 지정한다. |
 | 기존 .NET 모듈 소비자 | 빌드 후 `src/Npc.Autonomy/bin/Release/net10.0/`의 DLL 6개를 함께 복사하거나 프로젝트를 참조 | `Npc.Persistence`가 필요한 기존 게임은 해당 모듈도 유지한다. |
 
 ```xml
@@ -31,7 +31,7 @@ dotnet pack src/Npc.Autonomy -c Release --no-restore -warnaserror
 로컬 NuGet을 쓰는 새 프로젝트의 예다. 아래 원본만 지정하면 해당 SDK의 빌드용 참조 파일도 설치돼 있어야 한다.
 
 ```sh
-dotnet add package CianJS.Npc.Autonomy --version 1.0.0 --source "/path/to/npc-autonomy-kit/artifacts/packages"
+dotnet add package CianJS.Npc.Autonomy --version 1.0.1 --source "/path/to/npc-autonomy-kit/artifacts/packages"
 ```
 
 단일 DLL에는 판단·기억·감정·관계·실행 모듈과 통합 API가 함께 들어 있다. 개별 모듈 DLL이나 같은 타입의 소스 복제본을 동시에 포함하면 이름이 겹친다. Unity 패키지와 NuGet 패키지에 담긴 DLL은 같다. 엔진의 직렬화 방식은 게임이 정한다.
@@ -207,12 +207,151 @@ npc.Pursue(jobs, Valid, Facts());            // 바뀐 사실에서 다시 찾�
 - `Pursue`는 `Requires`를 갖춘 단계를 `valid`에도 미리 묻고, 거부되면 그 단계가 없는 경로를 바로 찾는다. 아직 조건을 갖추지 못한 단계의 금지는 알 수 없어 도착해서야 드러난다. 미리 아는 금지는 평가 함수에서 막아야 헛걸음이 없다. `Decide`를 직접 쓰면 `valid`는 `TryStart`에서만 확인한다.
 - 목표마다 `MaxSteps`단계, 한 판단에서 `MaxStates`개 상태까지만 찾는다. 기본은 8과 512다. 판단할 때마다 다시 찾으므로 매 프레임이 아니라 상황이 바뀔 때 `Pursue`를 부른다. 조건에 나오지 않는 사실은 계산을 늘리지 않는다.
 - 제외 사유는 `Trace`에 남는다. `goal_met`은 이미 이룬 목표, `no_route`는 길이 없음, `plan_budget`은 한도 안에서 찾지 못함, `not_next`는 다음 단계가 아님, `need_quiet`은 욕구가 급하지 않음이다. 길이 없으면 다른 일을 한다.
+- 막힌 목표를 코드로 다룰 때는 `Trace` 문자열 대신 `Plan.Impasses`를 목표 ID로 읽는다. `NoRoute`는 지금 쓸 수 있는 단계를 모두 따져도 길이 없음, `BudgetExhausted`는 한도 때문에 끝까지 찾지 못함이다. 이룬 목표, 급하지 않은 욕구, 허용된 단계가 하나도 없는 목표, 명령을 다룬 판단은 들어가지 않는다. 중단·쿨다운·예약·시작 시각 때문에 잠시 빠진 단계가 있으면 `no_route`여도 넣지 않는다. 읽기만 하는 결과이며 모델을 부르지 않는다.
 - `Aim.Need`를 주면 그 욕구가 급할 때만 목표를 좇고, 모든 단계에 욕구 점수를 더한다. 욕구는 여전히 `Serves`가 있는 행동을 완료할 때만 줄어들므로 마지막 단계에 붙인다. 중간 단계에서 욕구가 가라앉으면 남은 단계를 멈춘다.
 - `no_motive`나 `conflict`로 막을지 정하는 합계에는 `Serves`와 `Aim.Need`가 가리키는 급한 욕구 중 `Level`이 가장 높은 하나만 넣는다. 점수에도 욕구는 하나만 들어가므로 둘이 다른 욕구여도 더하지 않고, 같은 욕구면 한 번만 센다. 지금 목표가 아닌 욕구도 나설 이유로는 세지만 `Score.Need`에는 더하지 않는다.
 - 플레이어가 단계 하나를 직접 명령하면 경로와 무관하게 그 단계의 `Requires`만 확인한다. 갖추지 못했으면 `precondition`이다.
 - 경로는 `Goal.Until`까지 끝낼 수 있는지 따지지 않는다. 기한이 되면 하던 단계를 취소한다.
 
 [카페](../samples/Ports/Cafe/Program.cs)의 우유 없는 라테, [생활](../samples/Ports/Life/Program.cs)의 비 새는 지붕, [RPG](../samples/Ports/Rpg/Program.cs)의 갑옷 입은 오거가 중간에 실패하거나 자원을 잃는 경우까지 포함한 실행 예제다.
+
+#### 막힌 목표의 순서를 로컬 모델에 묻기
+
+[모델 사용 전후의 실제 선택과 지연](llm-comparison.md)을 기준으로 결정한다. 대화 생성은 아래의 행동 제안과 별도로 연결한다.
+
+| 게임이 원하는 동작 | 설정 |
+| --- | --- |
+| 평소 업무만으로 계획하고 다시 판단 | `npc.Pursue`로 시작한다. 경로가 있으면 별도 요청이 필요 없다. |
+| 모델을 쓰지 않고 주변 사물로 새 경로 탐색 | `new StrategyAdvisor(planWhenDeferred: true)`를 사용한다. 아래 코드에서는 `model` 생성과 전달을 생략한다. |
+| 여유가 있을 때만 여러 후보 중 하나를 모델에 질문 | `new StrategyAdvisor(model, dialogue: dialogue, planWhenDeferred: true)`를 만들고 `spareTime`에 게임의 여유 여부를 넘긴다. |
+| 기억해 둔 순서만 재사용 | `new StrategyAdvisor()`를 만들고 `TryRequest`에 이전에 확인한 `StrategyMemory`를 전달한다. |
+
+`spareTime`은 게임이 결정한다. 짧은 탐색은 모델을 생략한 경우와 게임이 추론을 보류한 경우에만 동작한다. 거절이나 시간 초과 뒤에 두 경로를 연달아 실행하지 않는다.
+
+선택 사항이다. `Plan.Impasses`에 오른 목표에 대해서만 기본 행동의 순서를 비동기로 묻는다. **`TryRequest`는 제안만 받는다.** 틀린 순서일 수 있으므로 게임이 그대로 실행하면 안 된다. 따르게 하려면 [`NpcDriver.Follow`](#확인한-제안을-따르게-하기)를 쓴다. 아래에서 `npc`, `jobs`, `Valid`, `Facts`는 위 예제의 것이고 `offered`, `NameOf`, `frameHasRoom`은 게임이 준다.
+
+```csharp
+// 세계마다 하나. dialogue를 주면 대사를 준비하거나 생성하는 동안에는 묻지 않는다.
+await StrategyAdvisor.PrepareAsync(); // 선택 사항. 조작을 받기 전 로딩 단계에서 한 번 호출한다.
+using var model = new Npc.LocalLlm.LlamaCppStrategyModel(18083);
+using var advisor = new StrategyAdvisor(model, dialogue: dialogue);
+
+var plan = npc.Pursue(jobs, Valid, Facts()).Plan!;
+// offered: 지금 이 NPC에게 허용된 기본 행동. 예) new StrategyPrimitive("borrow", "shop:2", "옆 가게에서 우유 빌리기", step)
+var idea = advisor.TryRequest(npc, plan, "latte", offered, fact => NameOf(fact), spareTime: frameHasRoom);
+// 보냈을 때만 idea를 보관하고 이후 프레임에서 idea.Outcome을 읽는다. Proposed이면 idea.Steps가 순서다.
+```
+
+- `StrategyAdvisor`를 쓰지 않으면 평소 판단만 한다. 모델이 없어도 이미 [기억한 순서](#해낸-순서를-기억하게-하기)는 꺼낼 수 있다. 길을 찾았거나, 이룬 목표이거나, 명령을 다룬 판단이면 `TryRequest`는 `null`이다. 판단한 직후 그 NPC 객체와 함께 넘긴다. 다시 판단했거나 시각, 하던 일, 기억이 바뀐 뒤의 옛 판단은 받지 않고, 세이브를 불러왔으면 새 NPC가 다시 판단해야 한다.
+- 한 번에 하나만 보내고 줄을 세우지 않는다. 기본값은 제한 시간 20초, 같은 NPC의 같은 장면은 끝난 뒤 30초, 어떤 장면이든 끝난 뒤 5초를 쉰다. 시간을 넘기거나 `Cancel`해도 모델이 실제로 멈출 때까지 다음 요청을 보내지 않는다(`IsBusy`). 저사양에서는 `spareTime`을 false로 주어 건너뛰고 쉬는 시간을 늘린다. 게임 스레드는 기다리지 않는다.
+- 계속 바쁜 게임에서는 `new StrategyAdvisor(model, planWhenDeferred: true)`를 선택할 수 있다. 기억한 순서가 없고 모델이 없거나 `spareTime: false`이면 별도 스레드에서 현재 사물과 행동을 짧게 탐색한다. `Aim`의 한도 안에서 최대 64개 상태를 펼치며 12단계까지 찾는다. 기억에 남은 동일한 거절·금지 행동은 이 탐색에서 뺀다. 비용 중심의 탐색이어서 성격에 맞는 선택을 보장하지 않는다. `request.FromPlanner`로 구별하고 똑같이 `Follow`로 동의와 효과를 확인한다. 모델에 보낸 요청을 이 경로로 다시 시도하지 않는다. 두 경로는 같은 작업 한도와 휴식 시간을 공유한다.
+- NPC, 목표, 조건, 행동, 이름, 관련 사실의 값, 성격, 실어 보낼 지난번의 까닭 중 하나라도 달라지면 다른 장면으로 본다. NPC가 사라지거나 세이브를 불러오면 `Cancel`을, 세계를 닫으면 `Dispose`를 부른다. 요청과 제안은 저장하지 않는다.
+- 모델에는 이름, 관련 사실의 값, 조건과 결과를 보낸다. NPC에 `Persona`를 넣었으면 `Description`을 이은 80자 이내의 성격도, [기억](#해낸-순서를-기억하게-하기)을 넘겼으면 지난번에 통하지 않은 까닭도 정해 둔 짧은 말로 보낸다. 인물의 이름, 말투, 일지, 게임이 적은 사유는 보내지 않는다. ID, 대상, 비용과 관계없는 사실은 보내지 않는다. 값을 모르는 사실은 모른다고 적으므로, 이름조차 알리면 안 되는 사실이 나오는 행동은 `offered`에서 뺀다.
+- 한 요청에 행동 16개, 사실 24개, 행동마다 조건과 결과 각각 6개, 이름 32자까지 받고 넘으면 예외를 던진다. 같은 ID와 대상을 두 번 주거나 두 사실의 이름이 같아도 예외다. 제안은 12단계까지이며 `Aim.MaxSteps`와는 별개다.
+- `LlamaCppStrategyModel`은 한 단계씩 정한다. 선택지가 경쟁하면 각 행동을 한 뒤 남은 단계에서 목표의 조건을 만족할 수 있는 범위를 계산한다. 마지막 전지를 써 버리면 충전 방법이 없어 보존 목표에 실패하는 식의 경우를 제외한다. 되돌릴 수 있는 변화와 아직 가능성이 남은 선택은 유지한다. 이 검사는 여러 조건이 함께 가능한지까지 보장하지 않는다.
+- 쓸모 있는 보기가 하나뿐이면 서버 없이 정하고, 둘 이상이면 모델이 하나를 고르거나 사양한다. 한 제안에 모델을 4번까지 부른다. `StrategyProblem.Primitives`는 ID순이며 `Candidates`는 그중 사용할 수 있는 번호 목록이다. 이 목록은 같은 NPC와 목표에서 표시 이름이 같으면 행동 ID와 등록 순서를 바꾸어도 같은 순서로 보여 준다. 다른 NPC에는 다른 보기가 먼저 올 수 있다. 직접 만든 `IStrategyModel`도 `Candidates`에 있는 번호만 돌려줘야 한다. 하나라도 벗어나면 전체가 `Invalid`다.
+- 잘렸거나 보기와 글자까지 같지 않은 답이 하나라도 있으면 제안 전체를 버린다(`Invalid`). 모델이 사양했거나, 고를 행동이 떨어졌거나, 한도에 걸리면 `NoIdea`다. 프롬프트가 3,000자를 넘으면 성격과 지난번의 까닭을 빼고, 그래도 넘으면 보내지 않는다(`Unavailable`). 과정은 `model.LastTrace`에 남는다.
+- 대화와 서버 하나를 함께 쓰면 이미 보낸 요청이 끝날 때까지 대사가 늦어질 수 있고, 서버가 보관하던 대화 앞부분도 다시 읽어야 한다. 대사가 급한 게임은 서버를 따로 띄운다.
+
+#### 지금 있는 물건으로 행동 만들기
+
+선택 사항이다. 물건마다 `StrategyPrimitive`를 적는 대신 행동 틀을 한 번 적으면, `Affordances`가 쓰임새와 성질이 맞는 물건을 묶는다. 새 물건은 자료만 추가하면 된다. 아래의 `npc`, `advisor`는 앞 예제의 것이고 `goal`, `jobs`, `Valid`, `NameOf`는 게임이 준다.
+
+```csharp
+// 게임에서 한 번. 자리의 조건과 결과에는 그 자리에 온 물건의 성질 이름을 적는다.
+var verbs = new Affordances(new[] {
+    new Affordance("soak", "{tool} 적시기", new ObjectSlot("tool", "scrubs") { Effects = new[] { new FactChange("wet", 1, Set: true) } }),
+    new Affordance("scrub", "{tool} 들고 {target} 닦기",
+        new ObjectSlot("target", "washable") { Effects = new[] { new FactChange("clean", 1, Set: true) } },
+        new ObjectSlot("tool", "scrubs") { Fits = new[] { new FactRange("stiffness", 3) }, Requires = new[] { new FactRange("wet") } })
+});
+// 지금 이 NPC가 아는 물건. 솔이 없어도 뻣뻣한 수세미가 대신 묶인다.
+var things = new[] {
+    new WorldObject("machine:1", "커피 머신", new[] { "washable" }, new Dictionary<string, int> { ["clean"] = 0 }),
+    new WorldObject("loofah:1", "수세미", new[] { "scrubs" }, new Dictionary<string, int> { ["stiffness"] = 4, ["wet"] = 0 })
+};
+var facts = Facts();
+Affordances.AddFacts(facts, things);        // 판단하기 전에 물건의 성질을 사실로 넣는다. 물건이 너무 많으면 넣지 않고 false
+var plan = npc.Pursue(jobs, Valid, facts).Plan!;
+if (plan.Impasses.ContainsKey(goal.Id))     // 막혔을 때만 묶는다.
+{
+    var bound = verbs.Bind(npc.Id, things, (verb, objects) => true); // 거리, 권한 등 게임의 검사
+    var idea = advisor.TryRequest(npc, plan, goal.Id, bound.Primitives, f => bound.LabelOf(f, NameOf));
+}
+```
+
+- 목표나 게임이 직접 적는 `PlanStep`에서 물건 하나를 가리킬 때는 `WorldObject.Fact("machine:1", "clean")`을 쓴다. 사실이 물건마다 따로 있으므로 한 물건에 생긴 결과가 다른 물건의 조건을 채우지 않는다. 직접 적은 기본 행동은 `bound.Primitives` 뒤에 붙인다.
+- `Fits`는 길이처럼 다른 행동으로 바꿀 수 없는 성질, `Requires`는 앞 행동으로 채울 수 있는 성질이다. `Fits`는 묶을 때 확인하고 실행 조건에도 남긴다. 조건과 더하기에 나오는 성질을 모르는 물건은 묶지 않는다. 0인 것을 알면 0을 적는다.
+- 숨은 물건은 넘기지 않거나 `Available`을 false로 둔다. `Owner`가 다른 물건은 묶지 않으므로, 이 NPC가 써도 되는 물건은 `Owner`를 비워 넘긴다. 열쇠와 자물쇠처럼 물건 사이의 짝은 `allows`에서 확인한다. 행동 틀의 ID와 복사한 읽기 전용 물건만 받는다.
+- 만든 행동의 ID는 `scrub(machine:1,loofah:1)`, `TargetId`는 첫 자리의 물건이다. `Verb`와 `Objects`로 어느 물건을 쓰는지 읽는다. 이 넷이 서로 맞지 않게 고친 행동은 `TryRequest`가 예외로 거부한다. `new Opportunity(p.Id, p.TargetId, goal, ...) { Step = p.Step }`으로 바꾸면 모델 없이 기본 계획에도 쓸 수 있다.
+- 틀 32개, 자리 3개, 물건 256개, 살펴볼 조합 1,024개까지다. 행동 16개나 사실 24개를 넘어도 일부만 고르지 않고 `Overflow`로 비운다. 가까운 물건만 넘겨 다시 묶는다. 물건 하나에는 쓰임새와 성질을 각각 16개까지만 적으며 넘으면 예외다. 겹치는 물건 ID, 잘못된 틀, 묶은 행동과 이름이 같은 다른 행동도 예외다. 똑같은 의자가 여럿이면 "의자 1"처럼 이름을 나눈다.
+- 묶었다고 실행이 허락된 것은 아니다. 그 뒤에 물건이 사라지거나 주인이 바뀔 수 있으므로 시작과 완료 때 `valid`로 다시 확인한다.
+
+#### 확인한 제안을 따르게 하기
+
+선택 사항이다. [`NpcDriver`](#다섯-기능을-한-번에-연결하기)에 넘기는 세계가 `INpcWorld` 대신 `IStrategyWorld`를 구현하면, `Follow`가 제안 전체를 지금의 세계에 대 보고 이후의 `Step`이 한 단계씩 진행한다. 아래의 `verbs`, `advisor`는 앞 예제의 것이고 `Things`, `Rule`, `NameOf`는 게임이 준다. `duties`는 `Options`에 있는 이 목표의 평소 단계를 같은 ID, 대상, `Step`으로 적은 것이다. 빠뜨리면 그 단계를 거쳐야 하는 목표에 이르지 못한다.
+
+```csharp
+// IStrategyWorld에 더 적을 두 함수
+public IReadOnlyList<StrategyPrimitive> Primitives(NpcAgent npc, string goalId) =>
+    verbs.Bind(npc.Id, Things(npc)).Primitives.Concat(duties).ToArray();
+public Opportunity? Action(NpcAgent npc, StrategyPrimitive p) =>       // Options에 없는 행동만 묻는다. 허락하지 않으면 null
+    new Opportunity(p.Id, p.TargetId, goal, _ => Rule(npc, p), new ActionPolicy(2, Cooldown: 0));
+
+// 매 틱
+var plan = driver.Step(tick).Plan;
+if (idea == null && plan != null && plan.Impasses.ContainsKey(goal.Id))
+    idea = advisor.TryRequest(npc, plan, goal.Id, world.Primitives(npc, goal.Id), NameOf);
+if (idea != null && idea.Outcome != StrategyOutcome.Pending)
+{
+    var run = driver.Follow(idea);  // 받지 않았으면 run.State가 까닭이고 아무것도 바뀌지 않는다.
+    idea = null;                    // 이후의 Step이 진행한다. driver.Strategy에서 State와 Completed를 읽는다.
+}
+```
+
+- `Follow`는 요청을 보낸 바로 그 NPC 객체, 같은 목표와 `Aim`인지 확인한다. 이어 지금의 사실에서 순서대로 조건과 결과를 계산해 마지막 단계에서 처음 목표에 이르는지, 모든 행동이 지금의 `Primitives`에 같은 물건·조건·결과·비용으로 하나씩 있는지, 평가 함수가 허용하는지 본다. 틀린 순서를 고치거나 다른 길을 찾지 않는다. 시간이 지났거나 관계없는 사실이 달라진 것만으로는 거부하지 않는다.
+- 빼도 목표에 이르는 단계가 하나라도 섞인 제안은 첫 행동 전에 통째로 거부한다. 서로 기대는 군더더기도 찾는다. 여러 번 필요한 같은 행동은 받는다. 따르는 동안 누가 도와 남은 단계 일부가 필요 없어지면 되풀이하지 않고 `Superseded`로 끝난다. 이 확인은 관련된 사실이 바뀔 때만 다시 한다.
+- 모르는 사실에 더하는 단계, 아무것도 바꾸지 않는 단계, 정수 범위를 넘는 단계는 결과를 확인할 수 없어 받지 않는다. 모르는 사실이라도 `Set`은 된다.
+- 다음 단계만 후보로 내놓는다. 점수, 욕구, 예약, 쿨다운, 동의, 재시도, `Allows`와 `Apply`는 평소와 같다. 점수가 더 높은 일이 있으면 기다린다. 시작·승인·재시도·완료 직전에는 제안 전체를 다시 확인하고, 일을 유지하는 동안에는 `Primitives`를 부르지 않는다. 모델은 부르지 않는다.
+- 제안에서만 나온 행동은 `Allows`와 `Apply`에 `StrategyPrimitive.ActionId`(`npc.strategy:` + `Id`)로 온다. `Activity`와 `Deed`의 ID를 이 값과 비교해 어떤 행동인지 찾는다. 대사에 하는 일을 쓰는 게임은 이 ID의 이름도 준비한다.
+- 물을 때 이미 `Options`에 있던 행동은 원래 ID, 규칙, 정책으로만 한다. 게임이 그 후보를 거두면 `Action`으로 대신하지 않고 끝낸다. 같은 ID의 평소 후보가 새로 생기거나, 그 후보의 목표, `Aim`, `Step`이 사라지거나 달라져도 끝낸다. 처음부터 `Step`이 없던 평소 일은 계속 그런 동안만 받는다. 다른 목표의 단계인 평소 후보는 받지 않는다.
+- 같은 도구를 여러 사람과 쓸 때는 `Action`이 돌려주는 `Opportunity.Partner`에 현재 상대를 적는다. `Follow`가 단계별 상대를 확인한다. 이후 상대가 바뀌면 `StrategyMemory`를 쓰지 않아도 이전 동의나 늦게 도착한 실패 알림을 새 상대에게 적용하지 않고 `Unavailable`로 끝낸다.
+- 자리에 묶인 물건은 대상뿐 아니라 모두 `WorkBoard`에서 함께 예약하고 함께 반환한다. 플레이어도 물건 ID로 예약해야 서로 막힌다.
+- `Apply`가 돌아온 뒤 `Facts`를 다시 읽어 단계에 적은 결과가 정확히 보일 때만 `Completed`가 오른다. 효과는 `Apply` 안에서 끝내고 적은 값과 다르게 바꾸지 않는다. 마지막에 목표까지 보여야 `Confirmed`이며 이것만 성공이다. 단계 자체의 긍정적 평점도 그 효과가 확인된 뒤에만 배운다. 확인 전 `Apply` 안에서 `LearnFrom`을 직접 부르는 대신 평점을 반환한다.
+- 중간에 평소 계획이 다른 길을 찾으면 `Superseded`로 끝나고 그 길을 간다. 더 급한 일이 하던 단계를 중단하면 `Interrupted`로 끝나고 이어 하지 않는다. 그 밖의 상황도 하던 단계를 효과 없이 거두고 까닭을 `State`에 남긴 뒤 평소 판단으로 돌아간다. 스스로 다시 묻거나 되풀이하지 않는다.
+- 요청 하나는 한 번만 확인한다. 거부된 요청을 다시 넘기면 `Used`다. 다른 제안을 따르는 중(`Busy`)이거나 아직 답이 없으면(`NotProposed`) 쓴 것으로 치지 않는다. 따르는 동안 `TryRequest`는 `null`이다. 그만두게 하려면 `StrategyRun.Cancel()`을 부른다.
+- 제안은 저장하지 않으며 저장 형식도 그대로다. 단계 도중에 저장하고 불러오면 `IStrategyWorld`에 연결한 새 `NpcDriver`의 첫 `Step`이 제안에서만 나온 행동과, 평소 계획에 길이 없는데 제안만 믿고 시작한 평소 행동을 `strategy_lost`로 거둔다. 뒤의 것은 `Activity.Reason`이 `npc.strategy:`로 시작한다. 평소 계획이 스스로 고른 단계와 계획과 무관한 평소 일은 보통 저장처럼 이어진다.
+- `npc.strategy:`로 시작하는 행동 ID와 사유는 `IStrategyWorld`를 구현한 게임에서만 예약된 이름이다. `INpcWorld`만 구현한 게임에서는 그 게임의 평소 이름이다. 제안을 쓰던 게임이 `IStrategyWorld`를 빼면 저장된 단계도 평소 규칙을 따른다. `Options`에 없는 행동은 `not_offered`로 끝난다. 남아 있는 평소 행동은 이어질 수 있으므로 `Allows`에서 확인한다.
+- `NpcAgent` 하나는 한 세계에만 속한다. 세계를 바꾸거나 불러오면 NPC를 새로 만들고, 이전 세계에서 보낸 요청은 `Cancel`하고 버린다. 키트는 같은 객체를 다른 세계에 연결했는지 알 수 없다.
+- `NpcDriver` 없이 `NpcAgent`를 직접 쓰는 게임은 `valid`에서 모르는 `npc.strategy:` 행동을 거부해야 한다.
+
+#### 해낸 순서를 기억하게 하기
+
+선택 사항이다. NPC마다 `StrategyMemory`를 하나 만들어 `TryRequest`에 넘기면, 실제로 해낸 순서를 다음부터 모델 없이 다시 쓴다. 나머지 코드는 앞 예제와 같다.
+
+```csharp
+var memory = new StrategyMemory("my-game", npc.Id);              // 기본 16개까지
+idea = advisor.TryRequest(npc, plan, goal.Id, world.Primitives(npc, goal.Id), NameOf, spareTime, memory);
+// 이후 프레임에서 확인한다. 모델이 답할 때까지 기다리며 게임을 멈추지 않는다.
+if (idea is { Outcome: StrategyOutcome.Proposed })
+{
+    var run = driver.Follow(idea);   // FromMemory여도 새 제안과 똑같이 확인한다.
+    idea = null;
+}
+
+save.Strategies = memory.Capture();                              // NPC의 Capture와 같은 시점에 따로 저장한다.
+memory = StrategyMemory.Restore("my-game", npc.Id, save.Strategies);
+```
+
+- `Confirmed`로 끝난 순서만 배운다. 제안만 받았거나, 거부됐거나, 중간에 끝났거나, 남이 도와 끝난 순서는 배우지 않는다. 게임이 직접 가르치는 함수는 없다.
+- 같은 장면이면 `TryRequest`가 `Proposed`인 요청을 곧바로 돌려준다. 모델이 없거나, 다른 NPC의 요청이나 대사로 바쁘거나, `spareTime`이 false여도 된다. 기억은 행동을 시작하지 않는다. 단계는 저장한 값이 아니라 지금 넘긴 `offered`에서 고르고, `Follow`와 이후의 `Step`이 조건, 권한, 예약, 동의, 결과를 모두 다시 확인한다.
+- 같은 장면은 게임, NPC, 목표와 막힌 까닭, `Persona`의 내용, `Preferences`, 단계마다의 신원·물건·조건·결과·비용이 같고, 목표와 단계의 조건이 저마다 맞는지, 안 맞는지, 모르는지도 같은 것이다. 물이 5에서 4로 줄어도 "1 이상"이면 같다. 해낼 때마다 재료의 수가 달라지기 때문이다. 수가 모자라거나 단계가 남아돌게 되면 꺼내지 않는다. 순서에 나오지 않는 사실과 이름표는 보지 않는다.
+- 같은 도구로 여러 손님을 상대할 때는 `StrategyPrimitive.Partner`에 상대의 ID를 준다. 평소 행동은 `Opportunity.Partner`로도 구별한다. 상대가 알려져 있으면 그 상대의 경험만 꺼내며, 아직 모르면 특정 상대의 거절을 모델에 전하지 않는다. 상대 ID는 프롬프트에 넣지 않는다. 실행할 때 상대가 달라졌거나 기억을 쓰는 NPC의 성격이 답을 기다리던 중 바뀌었으면 `Follow`가 `Unavailable`로 거둔다.
+- 순서의 탓으로 끝나면(`Vetoed`, `Unavailable`, `Infeasible`, `Failed`, `Unconfirmed`) 그 순서를 바로 잊고, 문제가 된 행동과 까닭(`StrategyCause`)을 남긴다. 같은 목표에서 그 행동이 다시 나오면 다음 요청에 까닭을 싣는다. 동의를 기다리던 일을 `TryCancel`로 거두면 상대의 거절로 본다. 장면 전환은 `Stop`으로 거둔다.
+- 같은 `StrategyMemory`를 매번 넘겨야 한다. 동의 거절(`Refused`)과 게임의 금지(`Forbidden`)가 남아 있는 행동은 모델의 보기·문법, 짧은 탐색, 성공 기억 재사용에서 제외한다. 이미 받은 제안도 실행할 때 상대와 거절 기록을 확인한다. 상대를 실행 때에야 알면 제안 시점에는 구별할 수 없으므로 미리 `Partner`를 지정하는 편이 좋다. 다른 방법이 없으면 새 제안 없이 멈출 수 있다.
+- 동의 거절은 몇 번 물었다고 풀리지 않는다. 상대가 마음을 바꿨을 때만 게임이 `memory.AllowRetry(goalId, actionId, targetId, partner)`를 호출한다. `actionId`는 `StrategyPrimitive.Id`이고, 상대가 없으면 마지막 인자는 생략한다. 그 기록만 지우며 대기 시간과 실제 동의 절차는 그대로다. 금지와 나머지 실패 원인은 해당 행동이 있는 요청 3번까지 기억한다. 나머지 실패는 모델에 힌트로만 보낸다. 기록은 NPC마다 최대 8개이며 가득 차면 가장 오래된 것부터 잊는다. 계속 유효해야 하는 권한은 게임에서도 반드시 확인한다.
+- 중단, 취소, 예약처럼 순서의 탓이 아닌 일로 끝나면 잊지 않는다. 대신 꺼낸 때부터 `cooldownMilliseconds` 동안은 다시 꺼내지도, 그 장면을 모델에 묻지도 않는다. 해냈으면 쉬지 않는다.
+- 저장본에는 목표, 행동, 대상, 상대의 ID와 장면의 해시, 까닭만 있다. 이름, 사실의 값, 성격, 프롬프트는 없다. 다른 게임이나 NPC의 것, 모르는 번호나 까닭, 한도를 넘거나 잘못된 기록이 하나라도 있으면 `InvalidDataException`이다. `AgentSnapshot`은 그대로이므로 저장하지 않으면 새 기억으로 시작하면 된다. 불러올 때 이전 세계의 `StrategyMemory` 객체를 이어 쓰지 않는다.
 
 ### 동료에게 일을 부탁하기
 
@@ -351,15 +490,25 @@ sealed class Kitchen : INpcWorld
 - 플레이어의 명령은 기존 `Decide`와 `TryStart`로 시작하고 `Step`이 끝낸다. 시작하지 못했으면 `Agent.Invalidate()`로 명령을 비워야 스스로 하는 일을 다시 고른다.
 - 창구에는 저장할 상태가 없다. `Step` 사이에 `Agent.Capture`로 저장하고, 복원한 `NpcAgent`로 창구를 새로 만든다.
 
-[카페](../samples/Ports/Cafe/Program.cs)의 `WholeShift`, [생활](../samples/Ports/Life/Program.cs)의 `HarvestDay`, 애니메이션 콜백을 쓰는 [RPG](../samples/Ports/Rpg/Program.cs)의 `LastGate`, [리듬](../samples/Ports/Rhythm/Program.cs)의 `Encore`가 다섯 기능을 한 세계에서 함께 쓰는 실행 예제다.
+[카페](../samples/Ports/Cafe/Program.cs)의 `WholeShift`, [생활](../samples/Ports/Life/Program.cs)의 `HarvestDay`, 애니메이션 콜백을 쓰는 [RPG](../samples/Ports/Rpg/Program.cs)의 `LastGate`, [리듬](../samples/Ports/Rhythm/Program.cs)의 `Encore`가 다섯 기능을 한 세계에서 함께 쓰는 실행 예제다. 나머지 세 게임은 부탁과 학습 없이 욕구, 여러 단계 계획, 나서기, 재시도를 함께 쓴다.
+
+| 장면 | 계획과 복구 | 욕구 | 나설 일과 거부권 |
+| --- | --- | --- | --- |
+| [생존](../samples/Ports/Survival/Program.cs) `StormNight` | 폭풍 전에 지붕 고치기. 천을 잃으면 갈대를 엮고, 돌풍에 찢기면 다시 한다. | 추위 | 바깥의 낯선 사람. 플레이어가 막을 수 있다. |
+| [전략](../samples/Ports/Strategy/Program.cs) `SupplyLine` | 한 턴씩 보급 두 번. 다리가 무너지면 정찰하고 여울로 건넌다. | 사기 | 물에 잠긴 마을. 장군의 명령이 있어야 한다. |
+| [스포츠](../samples/Ports/Sports/Program.cs) `FinalQuarter` | 공격 두 번. 길이 막히면 스크린을 서고, 빗나가면 다시 쏜다. 애니메이션 콜백으로 끝낸다. | 호흡 | 다친 동료의 자리. 감독이 허락해야 한다. |
+
+세 장면 모두 거절당한 경우, 일을 보지 못한 경우, 덜 급해서 하던 계획부터 마치는 경우를 비교한다. 매 틱 저장하고 불러와도 결과와 효과의 횟수가 같고, 끝난 토큰과 불러오기 전의 승인은 거부된다.
 
 ## 3. 왜 그 행동을 골랐는지 읽기
 
 `Goal`의 유효 구간은 `StartsAt <= tick < Until`이다. 기한이 없으면 종료 시각을 생략한다. 한 번에 여러 틱이 지나도 승인 대기, 실행, 재시도, 일시정지 중인 일을 기한에 취소한다. 쿨다운도 그 시점부터 센다. 대상의 소멸이나 우선순위 변경은 게임이 `valid`, `Invalidate`, `TryCancel`로 알린다.
 
 ```text
-총점 = 규칙 점수 + 목표 우선순위 + 개인 선호 + 경험 보정 + 스스로 세운 목표의 욕구 + 나설 사건의 중요도 + 함께할 상대에 대한 신뢰 + 직접 겪은 결과의 경향
+총점 = 규칙 점수 + 목표 우선순위 + 개인 선호 + 경험 보정 + 스스로 세운 목표의 욕구 + 나설 사건의 중요도 + 함께할 상대에 대한 신뢰 + 직접 겪은 결과의 경향 + 성격
 ```
+
+성격은 [Persona](social.md#한-번-적은-성격으로-행동하고-말하게-할-때)를 넣은 NPC에게만 더한다. 저장본에 들어가지 않으므로 복원한 뒤 다시 넣는다.
 
 - `Allow`인 후보만 점수 비교에 들어간다. `Block`은 물리적 불가, `Refuse`는 거절이다. 허용된 명령이 먼저이고 나머지는 최고점, 동점이면 ID의 Ordinal 순이다. 대안이 있을 때 `Decision.Reason`은 요청 결과이고 `Selected`는 실제 대안이다.
 - 개인 선호는 `PreferenceKey` 또는 기본값인 목표 ID로 찾는다. 기본 점수는 0이다. 명령 수락 여부를 성향과 신뢰에 연결하는 기준은 [RPG 예제](../samples/Ports/Rpg/Program.cs)에서 정한다.
@@ -397,24 +546,45 @@ npc.TryMarkMentioned("neighbor:flowers", memory.Latest.Id);
 
 일지, 해결 근거, 장기 기억에 같은 순번이 있으면 같은 사건이어야 한다. 신뢰와 감정의 근거가 남아 있다면 주체도 일치해야 한다. 정상적으로 만료된 근거를 되살릴 필요는 없다. 수락한 고정 대상 명령은 실행 중에도 중단 중에도 그 대상을 유지한다. 거절 뒤 택한 대안은 다른 대상을 가질 수 있다. 낮은 수준의 `ActionRunner`로 자기 자신에게 하는 작업을 지시할 때는 지시 시점부터 본인을 지정한다. [카페의 이전 저장 변환](../samples/Cafe/Worker.cs)은 그 게임의 옛 주문 기록에만 적용된다.
 
-1.0은 0.5.0과 같은 `AgentSnapshot` 스키마 2로 저장한다. 비어 있어도 `Preferences`와 `Recollections`는 빈 사전으로 기록한다. `LastSpokeAt`은 마지막 언급 시각이며 처음에는 null이다. 대사를 만들던 요청과 캐시는 저장하지 않는다. 0.4.0의 스키마 1은 기존 데이터를 유지하고 장기 기록은 빈 상태로 불러온다. 다시 저장하면 0.4.0에서 열 수 없으므로 원본을 보관한다. 욕구가 있거나, 이미 나선 사건을 기억하거나, `ObserveDeed`로 상대와의 이력이 생겼거나, `LearnFrom`으로 배운 것이 있거나, 자기 동기로 한 말을 기억하거나, 진행 중이거나 중단한 일에 `Teaches`가 있는 NPC만 스키마 3으로 저장하며 `Needs`와 `CurrentGoal`, `HandledEvents`, `Bonds`, `Lessons`, `UsedMotives`가 값을 가진다. 욕구 설정과 현재 값이 함께 들어 있어 복원할 때 다시 넘기지 않는다. `HandledEvents`에는 일지에 남아 있는 사건만 있다. 나서는 중인 일에는 `CauseEventId`가 함께 저장되고, 원인이 일지에 열려 있지 않으면 복원을 거부한다. `Goal.Aim`으로 찾은 경로는 저장하지 않고 불러온 뒤 관찰한 사실에서 다시 찾는다. 1.0.0은 스키마 3을 거부한다. 모두 없으면 계속 스키마 2이고 이전 저장도 그대로 읽는다. 다만 JSON의 모양은 빌드마다 다르다. System.Text.Json의 기본 설정에서 개별 모듈은 이 여섯 필드를 생략하지만, 단일 DLL은 `"Needs":null`부터 `"UsedMotives":null`까지 모두 `null`로 적는다. 두 모양 모두 읽을 수 있다. 저장 파일을 글자 단위로 비교하거나 필드가 없는지 검사하지 않는다. 기존 0.3의 `Checkpoint<T>` 저장에는 그 API를 유지한다. 게임이 가진 기존 도메인 데이터를 통합 스냅샷으로 자동 변환하지 않는다.
+1.0은 0.5.0과 같은 `AgentSnapshot` 스키마 2로 저장한다. 비어 있어도 `Preferences`와 `Recollections`는 빈 사전으로 기록한다. `LastSpokeAt`은 마지막 언급 시각이며 처음에는 null이다. 대사를 만들던 요청과 캐시는 저장하지 않는다. 0.4.0의 스키마 1은 기존 데이터를 유지하고 장기 기록은 빈 상태로 불러온다. 다시 저장하면 0.4.0에서 열 수 없으므로 원본을 보관한다. 욕구가 있거나, 이미 나선 사건을 기억하거나, `ObserveDeed`로 상대와의 이력이 생겼거나, `LearnFrom`으로 배운 것이 있거나, 자기 동기로 한 말을 기억하거나, 진행 중이거나 중단한 일에 `Serves`나 `Teaches`가 있는 NPC만 스키마 3으로 저장하며 `Needs`와 `CurrentGoal`, `HandledEvents`, `Bonds`, `Lessons`, `UsedMotives`가 값을 가진다. 욕구 설정과 현재 값이 함께 들어 있어 복원할 때 다시 넘기지 않는다. `HandledEvents`에는 일지에 남아 있는 사건만 있다. 나서는 중인 일에는 `CauseEventId`가 함께 저장되고, 원인이 일지에 열려 있지 않으면 복원을 거부한다. `Goal.Aim`으로 찾은 경로는 저장하지 않고 불러온 뒤 관찰한 사실에서 다시 찾는다. 1.0.0은 스키마 3을 거부한다. 모두 없으면 계속 스키마 2이고 이전 저장도 그대로 읽는다. 다만 JSON의 모양은 빌드마다 다르다. System.Text.Json의 기본 설정에서 개별 모듈은 이 여섯 필드를 생략하지만, 단일 DLL은 `"Needs":null`부터 `"UsedMotives":null`까지 모두 `null`로 적는다. 두 모양 모두 읽을 수 있다. 저장 파일을 글자 단위로 비교하거나 필드가 없는지 검사하지 않는다. 기존 0.3의 `Checkpoint<T>` 저장에는 그 API를 유지한다. 게임이 가진 기존 도메인 데이터를 통합 스냅샷으로 자동 변환하지 않는다.
 
-이 빌드로 처음 저장하기 전에 `v1.0.0`의 원본을 따로 보관하고, 스키마 3을 만드는 기능은 별도 슬롯에서 쓴다. 스키마 번호를 낮추지 않는다. 모르는 필드를 거부하는 판독 설정과 공개판이 조용히 빼는 `Serves`는 [공개판과 주고받을 때](integration-1.0.md#공개판-v100과-주고받을-때)에 정리했다.
+이 빌드로 처음 저장하기 전에 `v1.0.0`의 원본을 따로 보관하고, 스키마 3을 만드는 기능은 별도 슬롯에서 쓴다. 스키마 번호를 낮추지 않는다. 공개판에서도 열 수 있는 저장인지는 `FindV100Losses()`로 확인한다. [되돌아가는 방법과 실제 공개 DLL로 확인한 결과](release-1.0.1.md#공개판으로-돌아갈-수-있게-해-두기)를 참고한다. 번호와 내용이 맞지 않는 저장은 거부한다. 1.0.1 전의 소스 빌드가 스키마 2에 `Serves`만 적은 저장은 예외로 읽고, 일이 남아 있을 때 다시 저장하면 3이 된다.
+
+### 한 슬롯에 함께 저장할 것
+
+`AgentSnapshot`은 NPC 한 명의 상태일 뿐이다. 쓰는 기능에 따라 아래 항목을 **같은 시점에 한 파일이나 한 묶음으로** 저장한다. 일부만 바꿔 끼우지 않는다. 슬롯마다 게임 ID나 슬롯 ID도 확인한다.
+
+| 저장할 것 | 불러온 뒤 게임이 할 일 |
+| --- | --- |
+| 세계 상태, 시각, 마지막 사건 순번, 이미 준 보상 | 먼저 복원한다. 사건 순번이 되돌아가면 새 사건을 이미 본 것으로 무시한다. |
+| 모든 NPC의 `Capture` | 새 `WorkBoard`에 모두 복원한다. 하나라도 거부되면 전체를 버리고 실행 중인 세계를 유지한다. |
+| `SharedAgenda.Capture()`의 일정, 초대, 합류 요청 | 답하지 않은 초대와 요청을 화면에 다시 띄운다. 답이 없으면 동의한 것이 아니다. |
+| `PromiseBook.Capture()`의 제안과 약속 | 일정과 NPC를 복원한 뒤 `Restore(saved, agenda, workers)`로 잇는다. 제안(`Countered`)은 아직 약속이 아니므로 다시 보여 준다. 예약이나 하는 일이 다르면 `InvalidDataException`이다. |
+| 상대별 `Conversation.Capture()`, `WakeSchedule.Capture()` | 같은 참여자와 시각으로 복원한다. |
+| 쓰고 있다면 NPC별 `StrategyMemory.Capture()` | 같은 게임과 NPC의 ID로 복원한다. 거부되거나 없으면 빈 기억으로 시작해도 된다. |
+| 게임이 낸 부탁 표처럼 답을 기다리는 화면 상태 | 표를 새로 만들어 이전 화면의 답을 거절한다. |
+
+저장되지 않아 게임이 다시 준비할 것도 있다.
+
+- **토큰.** 진행, 중단, 재시도, 동의 대기는 이어지지만 토큰은 새로 나온다. 애니메이션과 버튼을 `CurrentToken`, `SuspendedToken`에 다시 연결한다. 동의 대기 중이던 일은 다시 묻고, 받은 뒤에만 `TryApprove`를 부른다.
+- **결과의 증거.** `LastDeed`는 저장되지 않는다. 끝난 일을 `PromiseBook.Settle`, `ObserveDeed`, `LearnFrom`으로 모두 정산한 뒤 저장한다.
+- **성격과 규칙.** `Persona`, 후보와 평가 함수, 이름표는 게임 자료에서 다시 넣는다. `Persona`는 첫 판단 전에 넣는다.
+- **만들던 대사.** 요청, 예측, 캐시는 사라진다. 이전 `SpeechTurn`은 복원한 NPC가 표시하지 않는다.
 
 단일 DLL에서 `new MemoryJournal()`의 실제 용량은 64이고 `new TrustMap()`의 기본 신뢰도는 50이다. 1.0.0의 생성자 메타데이터에는 두 선택 인수의 생략 표식으로 `int.MinValue`가 보인다. 에디터 등에서 리플렉션으로 기본 설정을 채우는 경우 인스턴스의 `Capacity`와 `Initial`을 사용한다. 생략 표식을 저장하지 않는다. Unity에서 Newtonsoft.Json이 잘못된 용량을 가진 저장을 읽을 때 생성자 예외가 `TargetInvocationException`으로 감싸질 수 있다.
 
 ## 5. 이식 결과를 직접 확인하기
 
-[검증 기록](verification-1.0.md)에 실행 명령과 수치가 있다. 각 예제의 `Main`은 게임을 실행한다. `Duties`는 [공통 이식 검사](../verification/PortScenarios.cs)를 위해 게임의 업무 둘을 제공한다. 실제 게임은 이 검사 함수를 구현하지 않아도 된다. 예제의 [PortSave](../verification/PortSave.cs)는 호스트의 직렬화 코드다.
+[검증 기록](verification-1.0.md)에 실행 명령과 수치가 있다. 각 예제의 `Main`은 게임을 실행한다. `Duties`는 [공통 이식 검사](../verification/PortScenarios.cs)를 위해 게임의 업무 둘을 제공한다. 실제 게임은 이 검사 함수를 구현하지 않아도 된다. 예제의 [PortSave](../verification/PortSave.cs)는 호스트의 직렬화 코드다. [PartnerScenarios](../verification/PartnerScenarios.cs)는 같은 두 업무로 [부탁을 지나친 다음 날](social.md#부탁을-지나친-상대-대신-다른-사람을-찾게-할-때)을 검사한다. `SaveVersions`는 두 업무를 진행, 중단, 재시도, 동의 대기에서 저장하고 이전 번호의 저장, 맞지 않는 번호, 다른 주인을 검사한다. 장르 검사는 게임마다 `SAVE_VERSION_PASS` 1건, `PRIORITY_PASS` 1건, 성격이 다른 `PERSONA_PASS` 2건, `DRIVER_PASS` 6건 이상, `PARTNER_PASS` 1건, `STRATEGY_PASS` 1건, `AFFORD_PASS` 1건, `FOLLOW_PASS` 1건, `REUSE_PASS` 1건, `PLAN_PASS` 1건, `RETRY_PASS` 1건이 없으면 실패한다. `RETRY_PASS`는 두 도구의 ID와 등록 순서를 바꾸고도 같은 선택을 하는지, 거절을 저장·복원한 뒤에는 다른 도구로 새 동의를 받아 끝내는지 확인한다. `PLAN_PASS`는 모델 호출 없이 세 단계를 새로 찾아 실행했는지 확인한다. `FOLLOW_PASS`와 `REUSE_PASS`는 정해 둔 답으로 실행 경로와 기억을 확인한 것이며 모델의 성공이 아니다.
 
 | 시나리오 | 실제 상태와 판정 |
 | --- | --- |
 | [RPG](../samples/Ports/Rpg/Program.cs) | 부상자 우선 치료, 동료의 선점, 같은 명령에 수락과 동행 제안 |
-| [카페 경영](../samples/Ports/Cafe/Program.cs) | 주문 피크, 직원 선호, 플레이어 선점, 동료 도움과 감정 감쇠 |
+| [카페 경영](../samples/Ports/Cafe/Program.cs) | 주문 피크, 직원 선호, 플레이어 선점, 동료 도움과 감정 감쇠, [우유를 맡긴 한 달](social.md#같은-경험이-한-달-뒤의-행동을-바꾸게-할-때) |
 | [생존](../samples/Ports/Survival/Program.cs) | 오염된 물 거절, 펌프 양보, 지난 위험에 따른 우회 |
 | [전략](../samples/Ports/Strategy/Program.cs) | 방어와 보급 분담, 복원 후 중복 완료 방지 |
 | [생활](../samples/Ports/Life/Program.cs) | 빌린 사람과 목격자의 차이, 한 번만 보답 |
 | [스포츠](../samples/Ports/Sports/Program.cs) | 공 추격과 공간 수비 분담, 중단 중 기한 만료, 재개 후 늦은 콜백 차단 |
-| [리듬](../samples/Ports/Rhythm/Program.cs) | 같은 악보에서 실제 입력 오차에 따라 두 연주자가 다음 마디의 파트를 바꾼다. 마디 사이에서 저장하고 불러온다. |
+| [리듬](../samples/Ports/Rhythm/Program.cs) | 같은 악보에서 실제 입력 오차에 따라 두 연주자가 다음 마디의 파트를 바꾼다. 마디 사이에서 저장하고 불러온다. [후렴을 맡긴 한 달](social.md#같은-경험이-한-달-뒤의-행동을-바꾸게-할-때)도 있다. |
 
 리듬 예제는 `dotnet pack src/Npc.Autonomy -c Release`로 로컬 패키지를 만든 뒤 `dotnet run --project samples/Ports/Rhythm -c Release`로 실행한다. `melody`는 60ms, `pulse`는 120ms까지 허용한다. 첫 연주자가 90ms 늦는 경우와 20ms 늦는 경우를 비교한다. 키트는 판정 결과를 입력받아 `Learn`으로 점수를 바꾼다.

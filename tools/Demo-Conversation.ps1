@@ -11,9 +11,13 @@ param(
     [string]$Directory,
     [string]$GpuLayers = 'auto',
     [switch]$PreferGame,
-    [switch]$SingleSentence
+    [switch]$SingleSentence,
+    [switch]$Reasons, # With -Verify only: also run the reason scene on the same server after the default checks.
+    [switch]$Promises, # With -Verify only: likewise for the promise scene.
+    [switch]$Partner # With -Verify only: likewise for the "why not me?" scene.
 )
 $ErrorActionPreference = 'Stop'
+if (($Reasons -or $Promises -or $Partner) -and (!$Verify -or $Social -or $OwnPlan)) { throw 'Use -Reasons, -Promises and -Partner with the default -Verify checks.' }
 if ($Change -and !$Social) { throw 'Use -Change with -Social.' }
 if ($Social -and ($Pair -or $Compare -or $Genre -ne 'Inn')) { throw '-Social runs the inn scene on its own.' }
 if ($OwnPlan -and ($Social -or $Pair -or $Compare -or $Genre -ne 'Inn')) { throw '-OwnPlan runs the inn scene on its own.' }
@@ -59,7 +63,21 @@ try {
                     ForEach-Object { Write-Host "GPU_PROCESS dedicated_MiB=$([math]::Round($_.DedicatedUsage / 1MB, 1)) shared_MiB=$([math]::Round($_.SharedUsage / 1MB, 1))" }
             }
         }
+        # The replies here follow decisions the game already made, so they stay out of the free-reply timings above.
+        $extraScenes = @()
+        if ($Reasons) { $extraScenes += '--reasons' }
+        if ($Promises) { $extraScenes += '--promises' }
+        if ($Partner) { $extraScenes += '--partner' }
+        $failedScenes = @()
+        foreach ($extra in $extraScenes) {
+            Write-Host "GROUNDED_SCENE $extra"
+            dotnet samples/Conversation/bin/Release/net11.0/Conversation.dll $apiPort $extra --verify
+            $extraStatus = $LASTEXITCODE
+            Write-Host "GROUNDED_SCENE $extra exit=$extraStatus"
+            if ($extraStatus) { $failedScenes += $extra }
+        }
         if ($status) { throw 'Conversation sample failed.' }
+        if ($failedScenes) { throw "Grounded scenes failed: $($failedScenes -join ', ')" }
     }
 } finally {
     Pop-Location

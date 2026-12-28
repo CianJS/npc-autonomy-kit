@@ -1,7 +1,7 @@
 {
   "name": "com.cianjs.npc-autonomy",
   "displayName": "NPC Autonomy Kit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT",
   "description": "Engine-independent NPC decision, execution, cooperation and experience.",
   "unity": "6000.0"

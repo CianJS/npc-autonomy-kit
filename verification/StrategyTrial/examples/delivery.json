@@ -1,0 +1,118 @@
+[
+  {
+    "name": "마을의 편지 1",
+    "goal": "deliver",
+    "personality": "무슨 일이든 빨리 끝내고 싶어 하고 비용에는 개의치 않는다",
+    "aim": { "done": [{ "fact": "sent", "min": 1 }] },
+    "facts": { "fleet": 0, "arrived": 0, "sent": 0, "cash": 3, "minutes": 0, "clean": 0 },
+    "names": { "fleet": "운행 중인 마을 버스", "arrived": "배달지 도착", "sent": "편지 전달", "cash": "남은 동전", "minutes": "이동 시간", "clean": "정돈된 책상" },
+    "duties": [
+      { "id": "arrange", "targetId": null, "label": "책상 정리",
+        "step": { "requires": [], "effects": [{ "fact": "clean", "value": 1, "set": true }] } },
+      { "id": "deliver", "targetId": "recipient", "label": "편지 전하기",
+        "step": { "requires": [{ "fact": "arrived", "min": 1 }], "effects": [{ "fact": "sent", "value": 1, "set": true }] } },
+      { "id": "bus", "targetId": "recipient", "label": "버스로 이동",
+        "step": { "requires": [{ "fact": "fleet", "min": 1 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }] } }
+    ],
+    "verbs": [
+      { "id": "east", "label": "{bike} 빌려 이동", "slots": [{ "role": "bike", "can": ["bike"], "fits": [],
+        "requires": [],
+        "effects": [] }], "requires": [{ "fact": "cash", "min": 2 }, { "fact": "arrived", "min": 0, "max": 0 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }, { "fact": "cash", "value": -2 }, { "fact": "minutes", "value": 3 }] },
+      { "id": "west", "label": "{path} 걸어서 이동", "slots": [{ "role": "path", "can": ["path"], "fits": [],
+        "requires": [],
+        "effects": [] }], "requires": [{ "fact": "arrived", "min": 0, "max": 0 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }, { "fact": "minutes", "value": 25 }] }
+    ],
+    "objects": [
+      { "id": "recipient", "label": "수신자", "can": ["person"], "properties": {} },
+      { "id": "road", "label": "산책로", "can": ["path"], "properties": {} },
+      { "id": "bicycle", "label": "공용 자전거", "can": ["bike"], "properties": {} }
+    ]
+  },
+  {
+    "name": "마을의 편지 2",
+    "goal": "deliver",
+    "personality": "무슨 일이든 빨리 끝내고 싶어 하고 비용에는 개의치 않는다",
+    "aim": { "done": [{ "fact": "sent", "min": 1 }] },
+    "facts": { "fleet": 0, "arrived": 0, "sent": 0, "cash": 3, "minutes": 0, "clean": 0 },
+    "names": { "fleet": "운행 중인 마을 버스", "arrived": "배달지 도착", "sent": "편지 전달", "cash": "남은 동전", "minutes": "이동 시간", "clean": "정돈된 책상" },
+    "duties": [
+      { "id": "arrange", "targetId": null, "label": "책상 정리",
+        "step": { "requires": [], "effects": [{ "fact": "clean", "value": 1, "set": true }] } },
+      { "id": "deliver", "targetId": "recipient", "label": "편지 전하기",
+        "step": { "requires": [{ "fact": "arrived", "min": 1 }], "effects": [{ "fact": "sent", "value": 1, "set": true }] } },
+      { "id": "bus", "targetId": "recipient", "label": "버스로 이동",
+        "step": { "requires": [{ "fact": "fleet", "min": 1 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }] } }
+    ],
+    "verbs": [
+      { "id": "east", "label": "{bike} 빌려 이동", "slots": [{ "role": "bike", "can": ["bike"], "fits": [],
+        "requires": [],
+        "effects": [] }], "requires": [{ "fact": "cash", "min": 2 }, { "fact": "arrived", "min": 0, "max": 0 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }, { "fact": "cash", "value": -2 }, { "fact": "minutes", "value": 3 }] },
+      { "id": "west", "label": "{path} 걸어서 이동", "slots": [{ "role": "path", "can": ["path"], "fits": [],
+        "requires": [],
+        "effects": [] }], "requires": [{ "fact": "arrived", "min": 0, "max": 0 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }, { "fact": "minutes", "value": 25 }] }
+    ],
+    "objects": [
+      { "id": "recipient", "label": "수신자", "can": ["person"], "properties": {} },
+      { "id": "road", "label": "산책로", "can": ["path"], "properties": {} },
+      { "id": "bicycle", "label": "공용 자전거", "can": ["bike"], "properties": {} }
+    ]
+  },
+  {
+    "name": "마을의 편지 3",
+    "goal": "deliver",
+    "personality": "무슨 일이든 빨리 끝내고 싶어 하고 비용에는 개의치 않는다",
+    "aim": { "done": [{ "fact": "sent", "min": 1 }] },
+    "facts": { "fleet": 0, "arrived": 0, "sent": 0, "cash": 3, "minutes": 0, "clean": 0 },
+    "names": { "fleet": "운행 중인 마을 버스", "arrived": "배달지 도착", "sent": "편지 전달", "cash": "남은 동전", "minutes": "이동 시간", "clean": "정돈된 책상" },
+    "duties": [
+      { "id": "arrange", "targetId": null, "label": "책상 정리",
+        "step": { "requires": [], "effects": [{ "fact": "clean", "value": 1, "set": true }] } },
+      { "id": "deliver", "targetId": "recipient", "label": "편지 전하기",
+        "step": { "requires": [{ "fact": "arrived", "min": 1 }], "effects": [{ "fact": "sent", "value": 1, "set": true }] } },
+      { "id": "bus", "targetId": "recipient", "label": "버스로 이동",
+        "step": { "requires": [{ "fact": "fleet", "min": 1 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }] } }
+    ],
+    "verbs": [
+      { "id": "west", "label": "{bike} 빌려 이동", "slots": [{ "role": "bike", "can": ["bike"], "fits": [],
+        "requires": [],
+        "effects": [] }], "requires": [{ "fact": "cash", "min": 2 }, { "fact": "arrived", "min": 0, "max": 0 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }, { "fact": "cash", "value": -2 }, { "fact": "minutes", "value": 3 }] },
+      { "id": "east", "label": "{path} 걸어서 이동", "slots": [{ "role": "path", "can": ["path"], "fits": [],
+        "requires": [],
+        "effects": [] }], "requires": [{ "fact": "arrived", "min": 0, "max": 0 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }, { "fact": "minutes", "value": 25 }] }
+    ],
+    "objects": [
+      { "id": "recipient", "label": "수신자", "can": ["person"], "properties": {} },
+      { "id": "road", "label": "산책로", "can": ["path"], "properties": {} },
+      { "id": "bicycle", "label": "공용 자전거", "can": ["bike"], "properties": {} }
+    ]
+  },
+  {
+    "name": "마을의 편지 4",
+    "goal": "deliver",
+    "personality": "무슨 일이든 빨리 끝내고 싶어 하고 비용에는 개의치 않는다",
+    "aim": { "done": [{ "fact": "sent", "min": 1 }] },
+    "facts": { "fleet": 0, "arrived": 0, "sent": 0, "cash": 3, "minutes": 0, "clean": 0 },
+    "names": { "fleet": "운행 중인 마을 버스", "arrived": "배달지 도착", "sent": "편지 전달", "cash": "남은 동전", "minutes": "이동 시간", "clean": "정돈된 책상" },
+    "duties": [
+      { "id": "arrange", "targetId": null, "label": "책상 정리",
+        "step": { "requires": [], "effects": [{ "fact": "clean", "value": 1, "set": true }] } },
+      { "id": "deliver", "targetId": "recipient", "label": "편지 전하기",
+        "step": { "requires": [{ "fact": "arrived", "min": 1 }], "effects": [{ "fact": "sent", "value": 1, "set": true }] } },
+      { "id": "bus", "targetId": "recipient", "label": "버스로 이동",
+        "step": { "requires": [{ "fact": "fleet", "min": 1 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }] } }
+    ],
+    "verbs": [
+      { "id": "west", "label": "{bike} 빌려 이동", "slots": [{ "role": "bike", "can": ["bike"], "fits": [],
+        "requires": [],
+        "effects": [] }], "requires": [{ "fact": "cash", "min": 2 }, { "fact": "arrived", "min": 0, "max": 0 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }, { "fact": "cash", "value": -2 }, { "fact": "minutes", "value": 3 }] },
+      { "id": "east", "label": "{path} 걸어서 이동", "slots": [{ "role": "path", "can": ["path"], "fits": [],
+        "requires": [],
+        "effects": [] }], "requires": [{ "fact": "arrived", "min": 0, "max": 0 }], "effects": [{ "fact": "arrived", "value": 1, "set": true }, { "fact": "minutes", "value": 25 }] }
+    ],
+    "objects": [
+      { "id": "recipient", "label": "수신자", "can": ["person"], "properties": {} },
+      { "id": "road", "label": "산책로", "can": ["path"], "properties": {} },
+      { "id": "bicycle", "label": "공용 자전거", "can": ["bike"], "properties": {} }
+    ]
+  }
+]

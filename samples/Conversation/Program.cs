@@ -20,7 +20,7 @@ try
         throw new ArgumentException("--gpu-layers와 --threads는 --paced와 함께 지정하세요.");
     if (workerPath != null && (offline || args.Contains("--single-sentence") || int.TryParse(args[0], out _)))
         throw new ArgumentException("--paced는 포트 번호, --offline, --single-sentence와 함께 쓸 수 없습니다.");
-    if (schedule && (offline || new[] { "--social", "--own-plan", "--change", "--pair", "--compare" }.Any(f => args.Contains(f))))
+    if (schedule && (offline || new[] { "--social", "--own-plan", "--reasons", "--promises", "--partner", "--change", "--pair", "--compare" }.Any(f => args.Contains(f))))
         throw new ArgumentException("--schedule은 --offline이나 다른 장면과 함께 쓸 수 없습니다.");
 }
 catch (ArgumentException ex)
@@ -53,6 +53,27 @@ if (args.Contains("--social"))
 if (args.Contains("--own-plan"))
 {
     await OwnPlanScene.Run(service, offline, verify);
+    return;
+}
+if (args.Contains("--reasons"))
+{
+    var said = await ReasonScene.Run(service, offline);
+    if (verify && said.Count != (offline ? 0 : 5)) throw new Exception("Unexpected speech results.");
+    return;
+}
+if (args.Contains("--promises"))
+{
+    int said = await PromiseScene.Run(service, offline);
+    if (verify && said != (offline ? 0 : 4)) throw new Exception("Unexpected speech results.");
+    return;
+}
+if (args.Contains("--partner"))
+{
+    // 하나만 고른다. 없으면 다미가 일을 맡은 뒤에 돕는다.
+    var help = args.Contains("--early-help") ? PlayerHelp.EnRoute : args.Contains("--words-only") ? PlayerHelp.WordsOnly
+        : args.Contains("--no-help") ? PlayerHelp.None : PlayerHelp.AfterHandoff;
+    int said = await PartnerScene.Run(service, offline, help);
+    if (verify && said != (offline ? 0 : 2)) throw new Exception("Unexpected speech results.");
     return;
 }
 var lines = new List<(string Stage, string Text)>();

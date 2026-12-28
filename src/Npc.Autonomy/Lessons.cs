@@ -12,6 +12,8 @@ public sealed partial class NpcAgent
     private Deed? _spent;
     // TryFail로 끝난 마지막 일. 나머지 Failed는 valid가 거부한 것이다. 사유는 게임이 자유롭게 적으므로 구별에 쓰지 않는다.
     private Deed? _failed;
+    // 전략 단계는 Apply의 평점과 별개로 적어 둔 효과를 세계에서 확인한 뒤에만 성공으로 배운다.
+    internal Deed? UnverifiedStep { get; set; }
 
     /// <summary>직접 해 본 일의 결과에서 배운 것. 일지와 따로 보관하므로 사건을 잊은 뒤에도 남는다.</summary>
     public IReadOnlyList<Lesson> Lessons { get; private set; } = Array.Empty<Lesson>();
@@ -27,7 +29,8 @@ public sealed partial class NpcAgent
         ArgumentNullException.ThrowIfNull(deed);
         if (result is 0 or < -100 or > 100) throw new ArgumentOutOfRangeException(nameof(result));
         // LastDeed는 저장하지 않으므로 같은 객체인지만 보면 복원 전의 결과와 남의 결과가 함께 걸러진다.
-        if (!ReferenceEquals(deed, LastDeed) || ReferenceEquals(deed, _spent) || deed.Teaches is not { } key)
+        if (!ReferenceEquals(deed, LastDeed) || ReferenceEquals(deed, _spent) || deed.Teaches is not { } key ||
+            result > 0 && ReferenceEquals(deed, UnverifiedStep))
             return false;
         // valid의 거부로 끝난 일은 솜씨나 상황의 결과가 아니다.
         bool failed = deed.Status == EndStatus.Failed;

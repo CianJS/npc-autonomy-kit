@@ -155,7 +155,8 @@ public sealed class SpeechScheduler : IDisposable
             foreach (var job in _jobs)
                 if (job.Draft == null && (spareTime || job.Turn != null && job.Priority == SpeechPriority.Player) &&
                     (next == null || job.Rank > next.Rank)) next = job;
-            if (next == null) return;
+            // 쓰일지 모르는 예측이 플레이어를 위한 준비를 밀어내지 않는다.
+            if (next == null || next.Turn == null && _service.IsPreparing) return;
             if (!_service.IsBusy) Start(next);
             else if (next.Turn != null)
             {

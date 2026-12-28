@@ -64,6 +64,154 @@ public static class LifePort
         HardClay.Verify();
         HarvestDay.Verify();
         FenceTalk.Verify();
+        FreeAfternoon.Verify();
+        GoatOnTheCliff.Verify();
+    }
+}
+
+#nullable enable
+// Cleo's goat is stuck on a cliff while a villager has a fence to mend. Every villager gets the same offers.
+// Each one is defined once. That definition decides whether they climb and is also what the dialogue model is told about them.
+public static class GoatOnTheCliff
+{
+    private static readonly Trait Grateful = new Trait("은혜를 잊지 않음", feelings: new Dictionary<string, int> { ["고마움"] = 100 }, manner: "고마운 마음에 살갑게 대함"),
+        Honest = new Trait("거짓말을 싫어함", memories: new Dictionary<string, int> { ["lied"] = -100 }, manner: "속은 일이 남아 말이 짧음");
+    private static readonly Persona Ada = new Persona("에이다", "존댓말", new Trait("겁이 많은 정원사", new Dictionary<string, int> { ["danger"] = -60 }), Grateful, Honest),
+        Bo = new Persona("보", "존댓말", new Trait("모험을 즐기는 나무꾼", new Dictionary<string, int> { ["danger"] = 40 }), Grateful, Honest);
+
+    // A SIMULATED model: it only shows what reached the prompt.
+    private sealed class Listener : IDialogueModel
+    {
+        public string Heard = "";
+        public Task<string?> GenerateAsync(DialoguePrompt prompt, CancellationToken token)
+        {
+            Heard = prompt.Messages![0].Content;
+            return Task.FromResult<string?>("네, 듣고 있어요.");
+        }
+    }
+
+    private static string Day(Persona who, string past, string asker, bool reload)
+    {
+        var npc = new NpcAgent("villager") { Persona = who };
+        var agenda = new SharedAgenda();
+        var mend = new Opportunity("mend", "fence", new Goal("day", 0), _ => Evaluation.Allow(30, "loose board"), new Npc.Execution.ActionPolicy(Duration: 2));
+        var climb = new Opportunity("climb", "goat", new Goal("day", 0), _ => Evaluation.Allow(50, "goat is stuck"), new Npc.Execution.ActionPolicy(Duration: 2))
+            { Qualities = new Dictionary<string, int> { ["danger"] = 80 } };
+        if (past == "helped") npc.Observe(new Experience(1, 0, "cleo", "helped", 40, TargetId: "villager"), feeling: new EmotionChange("고마움", 80, 1));
+        if (past == "lied" || past == "confessed") npc.Observe(new Experience(1, 0, "cleo", "lied", 90, TargetId: "villager"));
+        if (past == "confessed") npc.Observe(new Experience(2, 0, "cleo", "confessed", 50, TargetId: "villager"), resolves: 1);
+        agenda.TryPlan(1, "mend", npc.Id, 0, 4);
+        if (reload)
+        {
+            var saved = PortSave.RoundTrip(npc.Capture("village"));
+            npc.Dispose();
+            npc = NpcAgent.Restore("village", "villager", saved);
+            npc.Persona = who;
+        }
+        var model = new Listener();
+        var chat = new Conversation(npc.Id, asker);
+        chat.Hear(asker, "염소를 구하러 가 줄래요?");
+        var scene = new SpeechScene(npc.Persona!.Profile, asker, "이웃", "울타리 옆에 있다");
+        var turn = npc.TryBeginSpeech(chat, scene, new DialogueService(model)) ?? throw new Exception("Life goat: could not talk");
+        turn.Ready.GetAwaiter().GetResult();
+        if (!npc.TryPresentSpeech(turn, chat, scene, out _) || !model.Heard.Contains(who.Traits[0].Description)) throw new Exception("Life goat: someone else spoke");
+        var tone = model.Heard.Contains(Grateful.Manner!) ? "warm" : model.Heard.Contains(Honest.Manner!) ? "curt" : "plain";
+        bool climbs = npc.TryAnswer(agenda, new AgendaRequest(climb, asker), new[] { mend }, _ => true, out var answer);
+        if (climbs != (npc.Execution.Current?.ActionId == "climb") || climbs != (agenda.Find(1) == null)) throw new Exception("Life goat: said one thing and did another");
+        npc.Dispose();
+        return answer.Answer + ":" + answer.Total + "/" + tone;
+    }
+
+    public static void Verify()
+    {
+        foreach (var (what, who, past, asker, expected) in new[] {
+            ("ada", Ada, "", "cleo", "Defer:2/plain"), ("bo", Bo, "", "cleo", "Accept:82/plain"),
+            ("ada_was_helped_by_cleo", Ada, "helped", "cleo", "Accept:82/warm"), ("ada_was_helped_but_dan_asks", Ada, "helped", "dan", "Defer:2/plain"),
+            ("bo_was_lied_to_by_cleo", Bo, "lied", "cleo", "Decline:-8/curt"), ("bo_was_lied_to_but_dan_asks", Bo, "lied", "dan", "Accept:82/plain"),
+            ("bo_heard_cleo_confess", Bo, "confessed", "cleo", "Accept:82/plain") })
+        {
+            foreach (bool reload in new[] { false, true })
+            {
+                var run = Day(who, past, asker, reload);
+                if (run != expected) throw new Exception($"Life goat: {what} (reload={reload}): {run}");
+            }
+            Console.WriteLine($"CHARACTER_PASS Life {what} [{expected}] restored=continuous model=simulated");
+        }
+    }
+}
+#nullable restore
+
+// Ada books her own afternoon, then Bo asks for help with a cart. The game only lists what is possible and when, and carries out what she decides.
+// How lonely she is, the weather, how much Bo's cart matters and what she thinks of him settle the rest.
+public static class FreeAfternoon
+{
+    private static string Day(int lonely, bool storm, int trustsBo, int urgency, bool reload)
+    {
+        var ada = new NpcAgent("ada", new[] { new Need("company", Level: lonely) });
+        var agenda = new SharedAgenda();
+        Opportunity Job(string id, int score, Npc.Execution.ActionPolicy policy) =>
+            new Opportunity(id, null, new Goal("day", 0), _ => Evaluation.Allow(score, "could do"), policy);
+        // The bakery is across the field. A storm is a risk she weighs, not a locked door.
+        var tea = Job("tea", storm ? -60 : 20, new Npc.Execution.ActionPolicy(Duration: 2) { Serves = new Npc.Execution.Relief("company", 80) });
+        var mend = Job("mend", 30, new Npc.Execution.ActionPolicy(Duration: 2));
+        var known = new[] { tea, mend };
+        var cart = new AgendaRequest(Job("cart", 40, new Npc.Execution.ActionPolicy(Duration: 4)), "bo", urgency);
+        var log = new List<string>();
+        long askAt = 2;
+        for (int tick = 0; tick <= 12; tick++)
+        {
+            ada.AdvanceTo(tick);
+            agenda.AdvanceTo(tick);
+            if (ada.Execution.Current is { Remaining: 0 } job && ada.TryComplete(ada.CurrentToken, _ => true))
+            {
+                log.Add(job.ActionId + "@" + tick);
+                if (job.ActionId != "cart") agenda.TryComplete(1, a => a.ActionId == job.ActionId);
+            }
+            if (tick == 0)
+            {
+                var slot = ada.ChoosePlan(agenda, new[] { new PlanSlot(tea, 8, 11), new PlanSlot(tea, 4, 7), new PlanSlot(mend, 4, 7) }).Selected!.Slot;
+                if (!agenda.TryPlan(1, slot.Activity.Id, ada.Id, slot.StartsAt, slot.Until)) throw new Exception("Life afternoon: could not book");
+                log.Add("plan:" + slot.Activity.Id + "@" + slot.StartsAt);
+            }
+            if (tick == 1) ada.Observe(new Experience(1, tick, "bo", "last-harvest", 10), trustsBo);
+            if (tick == askAt)
+            {
+                ada.TryAnswer(agenda, cart, known, _ => true, out var answer);
+                log.Add(answer.Answer + ":" + answer.Reason);
+                // Bo only comes back when she said when. Asking every tick would not change her mind.
+                if (answer.RetryAt is { } later) askAt = later;
+            }
+            if (ada.Execution.Current == null && agenda.FindConflict(ada.Id, tick, tick + 1) is { } plan)
+                ada.Pursue(new[] { plan.ActionId == "tea" ? tea : mend }, _ => true);
+            if (!reload) continue;
+            var saved = PortSave.RoundTrip(ada.Capture("village"));
+            ada.Dispose();
+            ada = NpcAgent.Restore("village", "ada", saved);
+            agenda = SharedAgenda.Restore(PortSave.RoundTrip(agenda.Capture()));
+        }
+        ada.Dispose();
+        return string.Join(" ", log);
+    }
+
+    public static void Verify()
+    {
+        void Check(string what, string expected, int lonely = 70, bool storm = false, int trustsBo = 0, int urgency = 0)
+        {
+            foreach (bool reload in new[] { false, true })
+            {
+                var run = Day(lonely, storm, trustsBo, urgency, reload);
+                if (run != expected) throw new Exception($"Life afternoon: {what} (reload={reload}): {run}");
+            }
+            Console.WriteLine($"AFTERNOON_PASS Life {what} [{expected}] restored=continuous");
+        }
+        const string visit = "plan:tea@4 Defer:own_plan tea@6 Accept:free cart@11", helps = " Accept:outweighs cart@6";
+        Check("lonely", visit);
+        Check("lonely_cart_blocks_the_road", "plan:tea@4" + helps, urgency: 60);
+        Check("lonely_trusts_bo", "plan:tea@4" + helps, trustsBo: 40, urgency: 20);
+        Check("lonely_distrusts_bo", visit, trustsBo: -10, urgency: 60);
+        Check("content", "plan:mend@4" + helps, lonely: 0);
+        Check("lonely_in_a_storm", "plan:mend@4" + helps, storm: true);
+        Check("hurt_by_bo", "plan:mend@4 Decline:unwilling mend@6", lonely: 0, trustsBo: -45);
     }
 }
 

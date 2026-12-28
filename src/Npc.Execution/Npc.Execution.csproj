@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Npc.Decision/Npc.Decision.csproj" />
+    <InternalsVisibleTo Include="Npc.Autonomy" />
   </ItemGroup>
 </Project>

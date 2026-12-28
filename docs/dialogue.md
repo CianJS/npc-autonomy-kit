@@ -46,7 +46,7 @@ dotnet build samples/Inn -c Release -p:WithDialogue=true
 | --- | --- |
 | Unity | `artifacts/com.cianjs.npc-local-llm` 폴더 전체를 기본 패키지 옆 `Packages`에 복사한다. 참조를 직접 지정하는 asmdef에는 `Npc.LocalLlm.dll`도 추가한다. |
 | Godot .NET, C# 호스트 | 같은 폴더의 `Npc.LocalLlm.dll`을 참조한다. |
-| NuGet | 두 nupkg가 있는 `artifacts/packages`에서 `CianJS.Npc.LocalLlm` 1.0.0을 설치하면 기본 패키지도 복원된다. |
+| NuGet | 두 nupkg가 있는 `artifacts/packages`에서 `CianJS.Npc.LocalLlm` 1.0.1을 설치하면 기본 패키지도 복원된다. |
 | .NET 모듈판 | 기본 모듈 6개와 `Npc.LocalLlm.dll`을 참조한다. 단일판의 `Npc.Autonomy.dll`을 중복 복사하지 않는다. |
 
 게임용 서버를 별도로 실행하는 명령이다. 기본 포트는 18083이고 종료는 Ctrl+C다. 데모 명령은 자체 서버를 사용한다.

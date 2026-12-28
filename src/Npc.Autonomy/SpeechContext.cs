@@ -16,8 +16,13 @@ public sealed record SpeechContext(SpeechProfile Profile, int Trust, string? Emo
     /// <summary>이번 말의 동기로 고른 단서와 게임이 붙인 문장. SpeechScene.Motive가 없으면 비어 있다.</summary>
     public SpeechCue? Cue { get; init; }
     public string? Motive { get; init; }
+    /// <summary>이 상대에게 지금 드러나는 성격의 태도. Trait.Manner에서 온다.</summary>
+    public string? Manner { get; init; }
     // 목표가 동기일 때 몇 번째로 세운 목표인지. 같은 틱에 같은 목표가 다시 생겨도 구별한다.
     internal long GoalRun { get; init; }
+    // SpeechFacts.Answer에서 온 답. 있으면 동기 대신 이것만 말한다.
+    internal SpeechFact? Fact { get; init; }
+    internal bool MoodHidden { get; init; }
 }
 
 public sealed partial class NpcAgent
@@ -38,6 +43,8 @@ public sealed partial class NpcAgent
         ArgumentException.ThrowIfNullOrWhiteSpace(profile.Name);
         ArgumentException.ThrowIfNullOrWhiteSpace(profile.Personality);
         ArgumentException.ThrowIfNullOrWhiteSpace(profile.Voice);
+        // 행동을 정한 성격과 다른 설명으로 말하지 않게 한다. 이름과 말투는 상대마다 다를 수 있어 장면을 따른다.
+        if (_persona != null) profile = profile with { Personality = _persona.Profile.Personality };
 
         Feeling? mood = null;
         foreach (var f in Emotions.Active)
@@ -60,7 +67,8 @@ public sealed partial class NpcAgent
                     (best, bestMatch, memory) = (e, match, text);
             }
         }
-        return new SpeechContext(profile, Trust.Get(listener), mood?.Kind, mood?.Intensity ?? 0, memory, best?.Id);
+        return new SpeechContext(profile, Trust.Get(listener), mood?.Kind, mood?.Intensity ?? 0, memory, best?.Id)
+            { Manner = MannerToward(listener) };
     }
 
     private static bool Precedes(Experience a, Experience b) =>

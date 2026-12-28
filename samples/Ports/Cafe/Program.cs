@@ -86,10 +86,130 @@ public static class CafePort
         WholeShift.Verify();
         BackDoorTalk.Verify();
         SecondThoughts.Verify();
+        MonthOfMilk.Verify();
     }
 }
 
 #nullable enable
+// Thirty mornings at the same counter. Every evening Mina decides who gets tomorrow's milk: Jun as a favour, or the shop for 3 coins.
+// The runs differ only in whether Jun really arrives with the crate. Market days (12 and 24) need two crates, which only Jun can carry.
+public static class MonthOfMilk
+{
+    private const int Days = 30, Hours = 24;
+    private const string Spilt = "준이 우유를 가져다주기로 해 놓고 쏟아 버려서 서운하다";
+
+    // A SIMULATED model: it can only say what the prompt tells it. It says nothing about real generation.
+    private sealed class Voice : IDialogueModel
+    {
+        public Task<string?> GenerateAsync(DialoguePrompt prompt, CancellationToken token)
+        {
+            var lines = prompt.Messages![0].Content.Split('\n');
+            var motive = lines.FirstOrDefault(l => l.StartsWith("[내 속마음] "));
+            return Task.FromResult<string?>(motive != null ? motive.Substring(8) + "." : lines.Any(l => l.EndsWith("준 (신뢰)")) ? "내일 우유도 부탁해요." : "네, 수고했어요.");
+        }
+    }
+
+    private static readonly Opportunity Fetch = new Opportunity("fetch-milk", "crate", new Goal("favour", 0), _ => Evaluation.Allow(50, "sure"),
+        new Npc.Execution.ActionPolicy(Duration: 2));
+
+    // One letter per morning: o fetched, x spilt, $ bought.
+    private static (string Mornings, int Coins, string Words, string State) Live(Func<int, bool> spills, bool learns, bool reload)
+    {
+        var mina = new NpcAgent("mina");
+        var jun = new NpcAgent("jun");
+        var agenda = new SharedAgenda();
+        var book = new PromiseBook(agenda);
+        int coins = 0;
+        string mornings = "";
+        var words = new List<string>();
+        void Must(bool ok, string what) { if (!ok) throw new Exception("Cafe month: " + what + " after " + mornings); }
+        void At(long hour) { mina.AdvanceTo(hour); jun.AdvanceTo(hour); agenda.AdvanceTo(hour); }
+        void Night()
+        {
+            if (!reload) return;
+            var (a, b, plans, deals) = (PortSave.RoundTrip(mina.Capture("cafe")), PortSave.RoundTrip(jun.Capture("cafe")), PortSave.RoundTrip(agenda.Capture()), PortSave.RoundTrip(book.Capture()));
+            mina.Dispose();
+            jun.Dispose();
+            mina = NpcAgent.Restore("cafe", "mina", a);
+            jun = NpcAgent.Restore("cafe", "jun", b);
+            agenda = SharedAgenda.Restore(plans);
+            book = PromiseBook.Restore(deals, agenda, mina, jun);
+        }
+        void Work(Opportunity[] jobs)
+        {
+            Must(mina.TryStart(mina.Decide(jobs), _ => true), "Mina did not start");
+            At(mina.Tick + 1);
+            Must(mina.TryComplete(mina.CurrentToken, _ => true), "Mina did not finish");
+        }
+        string Say()
+        {
+            var chat = new Conversation("mina", "jun");
+            chat.Hear("jun", "우유 이야기 좀 해요.");
+            var scene = new SpeechScene(new SpeechProfile("미나", "일을 꼼꼼히 하는 바리스타", "존댓말"), "jun", "준", "영업을 마치고 의자를 올리고 있다")
+                { Motive = cue => cue.Kind == SpeechCueKind.Conflict && cue.Id == Fetch.Id ? Spilt : null };
+            var turn = mina.TryBeginSpeech(chat, scene, new DialogueService(new Voice())) ?? throw new Exception("Cafe month: Mina said nothing");
+            turn.Ready.GetAwaiter().GetResult();
+            Must(mina.TryPresentSpeech(turn, chat, scene, out var line), "the line was dropped");
+            return line!.Text;
+        }
+
+        for (int day = 1; day <= Days; day++)
+        {
+            bool market = day == 12 || day == 24;
+            At(day * Hours - 4);
+            string? relies = learns ? "milk:jun" : null;
+            Work(new[] {
+                new Opportunity("ask-jun", "jun", new Goal("milk", 0), _ => Evaluation.Allow(market ? 90 : 50, "free of charge"), new Npc.Execution.ActionPolicy(1) { Teaches = relies }) { Partner = "jun" },
+                new Opportunity("buy-milk", "shop", new Goal("milk", 0), _ => Evaluation.Allow(25, "3 coins"), new Npc.Execution.ActionPolicy(1)) });
+            bool asked = mina.LastDeed!.ActionId == "ask-jun";
+            if (asked) Must(book.Offer(jun, new JobOffer(book.LastId + 1, "mina", "jun", Fetch.Id, Fetch.TargetId) { StartsAt = day * Hours + 6 }, new[] { Fetch }, _ => true).Status == OfferStatus.Booked, "Jun did not promise");
+            Night();
+
+            At(day * Hours + 6);
+            int crates = 0;
+            if (asked)
+            {
+                Must(book.Begin(book.Due("jun")!.Offer.Id, jun, new[] { Fetch }, _ => true).Status == OfferStatus.Started, "Jun did not go");
+                At(day * Hours + 8);
+                if (spills(day)) Must(jun.TryFail(jun.CurrentToken, "spilt"), "the crate held");
+                else if (jun.TryComplete(jun.CurrentToken, _ => true)) crates = market ? 2 : 1;
+                foreach (var end in book.Settle(jun))
+                    if (end.Deed != null) mina.ObserveDeed(mina.Journal.LastId + 1, end.Deed, 20);
+            }
+            else (crates, coins) = (1, coins - 3);
+            mornings += !asked ? "$" : crates > 0 ? "o" : "x";
+
+            At(day * Hours + 8);
+            Work(new[] { new Opportunity("open", "counter", new Goal("shift", 0), _ => Evaluation.Allow(50, "morning"), new Npc.Execution.ActionPolicy(1) { Teaches = asked ? relies : null }) });
+            coins += crates * 10;
+            mina.LearnFrom(mina.LastDeed!, crates > 0 ? 60 : -60);
+            var said = Say();
+            if (day == 2 || day == 13 || day == Days) words.Add("day" + day + "=" + said);
+            Night();
+        }
+        var state = mina.Trust.Get("jun") + "/" + jun.Trust.Get("mina") + " " + string.Join(",", mina.Lessons) + " open=" + mina.Bonds.Sum(b => b.Open.Count) + " " + mina.Execution.Version + "/" + jun.Execution.Version;
+        mina.Dispose();
+        jun.Dispose();
+        return (mornings, coins, string.Join(" ", words), state);
+    }
+
+    public static void Verify()
+    {
+        const string thanks = "내일 우유도 부탁해요.", hurt = Spilt + ".";
+        foreach (var (name, spills, learns, mornings, coins, first, middle, last) in new (string, Func<int, bool>, bool, string, int, string, string, string)[] {
+            ("kept", _ => false, true, new string('o', 30), 320, thanks, thanks, thanks),
+            ("spilt", _ => true, true, "x$$$$$$$$$$x" + new string('$', 18), 196, hurt, hurt, hurt),
+            ("made_up", day => day == 1, true, "x$$$$$$$$$$o" + new string('o', 18), 280, hurt, thanks, thanks),
+            ("spilt_without_learning", _ => true, false, "xx$$$$$$$$$x$$$$$$$$$$$x$$$$$$", 182, hurt, hurt, hurt) })
+        {
+            var live = Live(spills, learns, false);
+            if ((live.Mornings, live.Coins, live.Words) != (mornings, coins, "day2=" + first + " day13=" + middle + " day30=" + last)) throw new Exception("Cafe month: " + name + " was " + live);
+            if (Live(spills, learns, true) != live) throw new Exception("Cafe month: loading changed " + name);
+            Console.WriteLine($"MONTH_SCENE Cafe {name} [{live.Mornings}] coins={live.Coins} {live.Words} restored=continuous model=simulated");
+        }
+    }
+}
+
 // Mina speaks first only when she has a reason of her own for this person. The game decides which reasons are public and how they read.
 public static class BackDoorTalk
 {
@@ -373,6 +493,9 @@ public static class WholeShift
         private readonly HashSet<Guid> over = new HashSet<Guid>();
         private readonly Dictionary<string, Guid> running = new Dictionary<string, Guid>();
         public int Finished, Refused;
+        // What the first delivery was worth to her, and the scores she really compared when the second cake was due. Only the diagnostic reads them.
+        public int? FirstSupply;
+        public (int Lesson, int Supplier, int Oven)? SecondCake;
 
         private void Track()
         {
@@ -426,7 +549,9 @@ public static class WholeShift
                 if (Mina.TryFail(Mina.Agent.CurrentToken, "jammed") != stands || Mina.Agent.Lessons.Sum(l => l.Level) != (stands ? -20 : 0) ||
                     Mina.Agent.CurrentToken != Guid.Empty || Board.OwnerOf("cake") != null) throw new Exception("Cafe shift: wrong end of the jammed oven");
             }
-            Mina.Step(tick);
+            var choice = Mina.Step(tick).Plan;
+            if (tick == 14 && choice != null && choice.Scores.TryGetValue("supplier", out var supplier) && choice.Scores.TryGetValue("oven", out var oven))
+                SecondCake = (supplier.Lesson, supplier.Rule + supplier.Lesson, oven.Rule + oven.Lesson);
             Jun.Step(tick);
             Track();
             TryOldTokens();
@@ -487,7 +612,12 @@ public static class WholeShift
                 case "mop": dirty = false; break;
                 case "lunch": Lunches++; break;
                 case "fetch": beansDue = 0; break;
-                case "supplier": cakesDue--; Cakes++; return SupplierTeaches ? 60 : 0;
+                case "supplier":
+                    cakesDue--;
+                    Cakes++;
+                    int worth = SupplierTeaches ? 60 : 0;
+                    FirstSupply ??= worth;
+                    return worth;
                 case "oven":
                     cakesDue--;
                     if (Burns) return -80;
@@ -534,17 +664,18 @@ public static class WholeShift
 
     public static void Verify()
     {
-        void Check(string what, Action<Shop> change, string ledger, int coins = 5, int cakes = 2, string label = "DRIVER_PASS Cafe ", string note = "")
+        Shop Check(string what, Action<Shop> change, string ledger, int coins = 5, int cakes = 2, string label = "DRIVER_PASS Cafe ", Func<Shop, string>? note = null)
         {
             var run = Run(change, false);
             if (run.Ledger != ledger || run.Shop.Coins != coins || run.Shop.Cakes != cakes)
                 throw new Exception("Cafe shift: " + what + ": " + run.Ledger + " | " + run.State);
             var again = Run(change, false);
             var loaded = Run(change, true);
-            if (again.Ledger != run.Ledger || again.State != run.State || loaded.Ledger != run.Ledger || loaded.State != run.State)
+            if (again.Ledger != run.Ledger || again.State != run.State || loaded.Ledger != run.Ledger || loaded.State != run.State || loaded.Shop.SecondCake != run.Shop.SecondCake)
                 throw new Exception("Cafe shift: loading or repeating changed " + what + ": " + run.State + " / " + loaded.State);
             Console.WriteLine(label + what + " [" + run.Ledger + "] coins=" + run.Shop.Coins + " cakes=" + run.Shop.Cakes +
-                " finished=" + run.Shop.Finished + " old_tokens_refused=" + run.Shop.Refused + " restored=continuous" + note);
+                " finished=" + run.Shop.Finished + " old_tokens_refused=" + run.Shop.Refused + " restored=continuous" + note?.Invoke(run.Shop));
+            return run.Shop;
         }
         const string start = "1:take-milk 2:mop 3:steam 4:serve", dry = "1:take-milk 2:steam 3:serve";
         const string noon = " 7:oven 9:ask-jun 11:lunch 11:jun.fetch", evening = " 16:oven 18:ask-jun 20:jun.fetch";
@@ -554,7 +685,7 @@ public static class WholeShift
         Check("unseen", s => s.SeesSpill = false, dry + noon + evening);
         Check("mop_forbidden", s => s.MayMop = false, dry + noon + evening);
         Check("no_milk", s => s.Fridge = 0, "2:mop 3:buy-milk 4:steam 5:serve" + noon + evening, coins: 2);
-        Check("oven_banned_at_the_end", s => s.OvenBannedAt = 7, start + " 8:supplier 9:ask-jun 11:lunch 11:jun.fetch" + evening);
+        var untaught = Check("oven_banned_at_the_end", s => s.OvenBannedAt = 7, start + " 8:supplier 9:ask-jun 11:lunch 11:jun.fetch" + evening);
         Check("never_hungry", s => s.Hunger = 0, start + " 7:oven 9:ask-jun 11:jun.fetch" + evening);
 
         // The oven jams as she finishes. Still allowed: a real failure, and she avoids the oven next time. Withdrawn: nothing happened.
@@ -565,9 +696,19 @@ public static class WholeShift
 
         // Diagnostic, not the frozen shift: the first version of this scene also let the supplier teach. She then really prefers him,
         // so this input cannot give the frozen "16:oven". The frozen case above keeps its own input and expectation.
+        // Everything below is read from the checked runs. "oven_banned_at_the_end" is the same input without the lesson.
         const string frozen = start + relieved + evening, actual = start + relieved + " 15:supplier 18:ask-jun 20:jun.fetch";
-        Check("supplier_teaches", s => (s.SupplierTeaches, s.OvenBannedAt) = (true, 7), actual,
-            label: "DRIVER_DIAGNOSTIC Cafe ", note: " meets_frozen=false frozen=[" + frozen + "]");
+        string Compare(Shop shop, int result, int lesson, string second)
+        {
+            var cake = shop.SecondCake ?? throw new Exception("Cafe shift: nobody chose how to get the second cake");
+            var made = shop.Ledger.Last(e => e.EndsWith(":oven") || e.EndsWith(":supplier"));
+            if (shop.FirstSupply != result || cake.Lesson != lesson || made != second)
+                throw new Exception("Cafe shift: supplier result " + shop.FirstSupply + " taught " + cake + " and led to " + made);
+            return "result=" + shop.FirstSupply + " supplier_lesson=" + cake.Lesson + " supplier=" + cake.Supplier + " oven=" + cake.Oven +
+                " second_cake=" + made + " meets_frozen=" + (string.Join(" ", shop.Ledger) == frozen ? "true" : "false");
+        }
+        Check("supplier_teaches", s => (s.SupplierTeaches, s.OvenBannedAt) = (true, 7), actual, label: "DRIVER_DIAGNOSTIC Cafe ",
+            note: shop => " " + Compare(shop, 60, 15, "15:supplier") + " | learning_off " + Compare(untaught, 0, 0, "16:oven") + " frozen=[" + frozen + "]");
     }
 }
 

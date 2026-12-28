@@ -2,9 +2,22 @@
 
 [한국어](README.md) · [Report a bug](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml) · [Suggest a change](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
-> **The public release and this source are different builds.** The release to download is [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0). The source on this branch is for review only and has not been approved for release. It keeps package version 1.0.0 only so the checks can run, so do not overwrite the public files with it. To try it, use a separate NuGet feed and cache, and tell the DLLs apart by SHA-256. Saves that use the new features are schema 3, which the public release rejects. Back up existing saves and use a separate slot. See the [verified scope and remaining failures (in Korean)](docs/integration-1.0.md).
+> **[Download v1.0.0](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0).** The 1.0 improvements on `main` build as package version `1.0.1` from source. Use a separate NuGet feed and cache. Back up existing saves first. The public release cannot read schema 3 saves. See [save compatibility](#saves-and-going-back-to-100), [candidate notes](docs/release-1.0.1.md) and [remaining checks](docs/integration-1.0.md).
 
 Give a C# game character a set of possible actions, and let them choose based on experience, trust, and emotion. In the inn sample, Nuri greets guests when you carry a tray. Greet them yourself and she clears the table. Turn down her requests for help twice and she proposes another way to share the work.
+
+## Will it work in my game?
+
+**The core is a .NET Standard 2.1 DLL for C# games.** You can use the prebuilt release without compiling the kit. Building this repository and its samples requires the .NET 11 SDK.
+
+| Environment | Integration | Tested configuration |
+| --- | --- | --- |
+| Unity 6 with C# | Copy the core package into `Packages`. | Unity 6000.7.0f1 on Windows x64, hidden player with behavior, save and dialogue checks. |
+| Godot .NET with C# | Reference `Npc.Autonomy.dll`. | Godot 4.8 .NET on Windows x64, headless tests across seven genres with dialogue. |
+| Other C# hosts | Choose the portable DLL or the separate .NET 10 modules. | Windows build and package tests, plus seven genres on Ubuntu with both formats on .NET 10 and 11. |
+| Optional local LLM | Add `Npc.LocalLlm` alongside the core. | CPU and Vulkan GPU inference on Windows x64 with PowerShell 7. |
+
+Engine results apply to the [builds tested](docs/release-1.0.1.md#엔진과-실제-모델). IL2CPP, macOS, mobile devices, consoles and Steam Deck remain unverified. Minimum hardware requirements for low-end devices are still unknown. [Installation](#add-it-to-a-game) · [CI results](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)
 
 ## Do I need an LLM?
 
@@ -16,11 +29,19 @@ The game defines what NPCs can see and do, checks success and applies results. T
 | Finish an order by another route when supplies run out | Give the [planner](docs/ports.md#여러-단계를-스스로-이어-가기) action requirements and effects. It can combine them without a scripted sequence. |
 | Recall yesterday’s gift and reply in their own voice | Connect [local dialogue generation](#optional-local-dialogue) and provide memories and context. Authored lines also work. |
 
-Incident responses and multi-step planning require a source build.
+Incident responses, multi-step planning and the strategy features below require a source build.
 
-**Does a model solve more problems?** In [PR #6](https://github.com/CianJS/npc-autonomy-kit/pull/6), both approaches solved all 14 test scenarios across seven genres. In a separate test we changed each courier's personality description from hurried to frugal. Without a model, all four kept their original modes of travel. With the model, three switched from a paid rental bike to walking.
+### Choosing between solutions
 
-Build the source in PR #6 to try this strategy feature. [Choices, latency, failure cases and reproducible examples in Korean](https://github.com/CianJS/npc-autonomy-kit/blob/500c6c7f26d6952285e2547bd6353c11d8e1a1aa/docs/llm-comparison.md)
+**Start with the model-free planner.** If everyday jobs leave a goal blocked, the game can supply extra actions and nearby objects. Enable `new StrategyAdvisor(planWhenDeferred: true)` for a bounded search by action cost. With a local model connected, the kit works backwards from the goal. Only when multiple candidates remain does the model choose one or decline. The game still checks consent and applies each effect.
+
+| Scene tested | Bounded search without a model | Local LLM enabled |
+| --- | --- | --- |
+| A canal closes before food can reach a village | Make three mule trips, then distribute food | Same sequence, zero inference calls |
+| Change four couriers from hurried to frugal | All four keep their original routes | Three switch from paid bike rental to walking |
+| Ask Nuri to tidy the storeroom when she has evening plans | She declines once and keeps sweeping | Same decision, with a freshly worded explanation |
+
+Both configurations completed 14/14 scenarios across seven genres. They followed identical steps in 13. In separate tests, a busy café exhausted the short search and a five-beat count-in exceeded the four-call model limit. The regular planner solved both when given all actions up front. [Results, timings and reproduction steps in Korean](docs/llm-comparison.md) · [Strategy API](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기) · [Try the JSON scenes](verification/StrategyTrial/README.md).
 
 ## Try the inn
 
@@ -37,7 +58,7 @@ Look for both `INN_PASS first=greet` and `INN_PASS first=tidy`. To play in Korea
 
 ## Try a shared activity
 
-One guest applauds, another wants to sleep, and a server keeps working. A friend remembers a plan after a save and asks once when the player changes course. The player can still leave. The [sample](samples/Conversation/SocialScene.cs) and [integration notes in Korean](docs/social.md) cover invitations, limited speaking turns, and scheduled updates for offscreen characters. These additions require the 1.0 source build. The original `v1.0.0` downloads predate them.
+One guest applauds, another wants to sleep, and a server keeps working. A friend remembers a plan after a save and asks once when the player changes course. The player can still leave. The [sample](samples/Conversation/SocialScene.cs) and [integration notes in Korean](docs/social.md) cover invitations, limited speaking turns, and scheduled updates for offscreen characters. These additions require this source build. The original `v1.0.0` downloads predate them.
 
 ```sh
 dotnet build src/Npc.LocalLlm -c Release
@@ -54,7 +75,7 @@ dotnet run --project samples/Conversation -c Release -- --own-plan --offline --v
 
 ## Add it to a game
 
-For prebuilt binaries, download [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip) and follow the [installation guide](docs/install.md). The [release page](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) also provides two NuGet packages and SHA-256 checksums.
+For prebuilt binaries, download [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip) and follow the [1.0.0 installation guide](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/install.md). The [release page](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) also provides two NuGet packages and SHA-256 checksums.
 
 To build from source, run `dotnet pack src/Npc.Autonomy -c Release` from the repository root. Choose one integration.
 
@@ -62,7 +83,8 @@ To build from source, run `dotnet pack src/Npc.Autonomy -c Release` from the rep
 | --- | --- |
 | Unity | Copy `artifacts/com.cianjs.npc-autonomy` into your project's `Packages` directory. |
 | Godot .NET or another C# host | Reference `Npc.Autonomy.dll` from that folder. It targets .NET Standard 2.1. |
-| Local NuGet | Add `artifacts/packages` as a source and install `CianJS.Npc.Autonomy` 1.0.0. |
+| Local NuGet | Add `artifacts/packages` as a source and install the `CianJS.Npc.Autonomy` 1.0.1 package you built. |
+| Separate .NET 10 modules | Use the project references or DLLs described in the [development guide](docs/development.md). |
 
 Start with a shared work board. Each NPC offers its own evaluation of the available work. Apply a world change only when completion succeeds.
 
@@ -95,6 +117,28 @@ They can also learn from what they did themselves. Name the situation in `Action
 To use all of this in a new game, implement `INpcWorld` (`Options`, `Facts`, `Allows`, `Apply`) and call `NpcDriver.Step(tick)` for each NPC. The driver runs every confirmed effect and lesson once, refuses late or repeated callbacks, retries, and delivers requests between NPCs. It uses the same `NpcAgent` calls and adds nothing to the save. The Cafe, Life, RPG and [Rhythm](samples/Ports/Rhythm/Program.cs) ports each combine all five features this way.
 
 Generated dialogue can use the same state. `SpeechScene.Motive` turns the NPC's goal, a promise the listener broke, or its current job into a sentence you allow the model to see. Used motives are saved per listener, and a line whose motive ended while it was generated is dropped. When what may be disclosed changes, pass the current scene to `TryPresentSpeech` and `Prefetch` again: a line whose motive that scene hides or words differently is not shown, and an unsent prediction is withdrawn. See [the Korean guide](docs/conversation.md#자기-동기로-말하기).
+
+Three more optional parts of the source build work without a model, and their guides are in Korean.
+
+- [`Persona`](docs/social.md#한-번-적은-성격으로-행동하고-말하게-할-때) describes a character once, for both its choices and its generated lines.
+- [`PromiseBook`](docs/social.md#부탁을-약속으로-만들고-실제로-지키게-할-때) turns a request into an agreed time. A counteroffer is not a promise until the other side agrees, and trust changes only with the real outcome.
+- [`WhyNot`](docs/social.md#부탁을-지나친-상대-대신-다른-사람을-찾게-할-때) gives the remembered reason a character went to someone else instead of you.
+
+```sh
+dotnet run --project samples/Conversation -c Release -- --promises --offline --verify
+dotnet run --project samples/Conversation -c Release -- --partner --offline --verify
+```
+
+## Saves and going back to 1.0.0
+
+The 1.0.1 candidate accepts valid schema 1 and 2 saves. In the .NET tests it resumed the saves written by the published 1.0.0 DLLs, but those tests cannot cover every game, so try a copy of your own saves first. It keeps writing the same schema 2 until a character uses something 1.0.0 does not know: needs, incidents, history with a partner, lessons, used motives, or current or paused work with `Serves` or `Teaches`. Those saves are schema 3, and 1.0.0 refuses them.
+
+- **Before the first save,** copy the whole 1.0.0 slot and leave that copy alone. Write 1.0.1 saves to a separate slot.
+- **To go back,** reinstall the 1.0.0 files and open the copy. Later progress is not carried over. There is no converter, and changing the schema number to 2 can make 1.0.0 drop data without an error.
+- **To check a save,** call `npc.Capture("my-game").FindV100Losses()`. An empty list means that character's snapshot holds no value that 1.0.0 lacks. If your 1.0.0 reader rejects unknown fields and you save with the single .NET Standard 2.1 DLL, also leave out `null` values when writing. The separate .NET 10 modules already omit them. The check covers one character and not the rest of your slot.
+- **Save together** the world, its clock and event numbers, every character, and any `SharedAgenda`, `PromiseBook`, `Conversation` and `WakeSchedule` you use. Tokens are new after a load, so reconnect animations and ask again where consent was pending. Assign `Persona` again before the first decision. The [save guide in Korean](docs/ports.md#한-슬롯에-함께-저장할-것) has the full list.
+
+Before 1.0.1, source builds wrote work with only `Serves` as schema 2, and 1.0.0 dropped the value silently. The candidate reads those saves and writes schema 3 while such work remains. This was checked on .NET with the DLLs from the published 1.0.0 archive. Exchanging saves with 1.0.0 inside Unity or Godot has not been tested.
 
 ## Optional local dialogue
 

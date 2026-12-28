@@ -67,7 +67,7 @@ public sealed partial class NpcAgent
                 TryPause(CurrentToken);
                 var next = StartBest(urgent, valid, facts, null, choices);
                 if (next.Step == PursuitStep.Started) return next with { Step = PursuitStep.Interrupted };
-                if (TryResume(SuspendedToken, valid)) return new(PursuitStep.Resumed, plan);
+                if (TryResume(SuspendedToken, valid)) return Resumed(plan);
             }
             else TryCancel(CurrentToken, held.Reason);
             paused = Execution.Suspended;
@@ -79,11 +79,18 @@ public sealed partial class NpcAgent
             if (held.Status == Eligibility.Allowed)
             {
                 if (urgent.Count > 0 && StartBest(urgent, valid, facts, null, choices) is { Step: PursuitStep.Started } next) return next;
-                if (TryResume(SuspendedToken, valid)) return new(PursuitStep.Resumed, plan);
+                if (TryResume(SuspendedToken, valid)) return Resumed(plan);
             }
             else TryCancel(SuspendedToken, held.Reason);
         }
         return StartBest(choices, valid, facts, margin, choices);
+    }
+
+    // 급한 후보만 다시 본 판단은 버려졌다. 전체 후보로 견준 이 판단이 결과의 근거다.
+    private Pursuit Resumed(Plan plan)
+    {
+        KeepStuck(plan);
+        return new(PursuitStep.Resumed, plan);
     }
 
     private static Opportunity? Find(IReadOnlyList<Opportunity> choices, Activity job)

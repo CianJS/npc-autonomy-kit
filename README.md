@@ -4,9 +4,22 @@
 
 [1.0.0 다운로드](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) · [English quick start](README.en.md) · [게임에 연결하기](docs/ports.md) · [생성 대화](docs/conversation.md) · [이슈 등록](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose) · [기여하기](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
-> **공개판과 검토용 코드는 다릅니다.** 내려받아 쓸 수 있는 공개판은 [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)입니다. 이 브랜치의 소스는 검토용이며 배포 승인을 받지 않았습니다. 패키지 버전 1.0.0은 검사를 위해 그대로 둔 것이므로 공개판 파일에 덮어쓰지 마세요. 시험할 때는 별도 NuGet 피드와 캐시를 쓰고 DLL의 SHA-256으로 구분하세요. 새 기능을 쓴 저장은 스키마 3이라 공개판에서 열리지 않습니다. 기존 저장을 백업하고 별도 슬롯을 쓰세요. [검증 범위와 남은 실패](docs/integration-1.0.md)
+> **[공개판은 v1.0.0](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)입니다.** `main`의 1.0 개선판은 직접 빌드하는 패키지 버전 `1.0.1`입니다. 별도 NuGet 피드와 캐시를 사용하고 기존 저장을 백업하세요. 새 기능을 쓴 스키마 3 저장은 공개판에서 열리지 않습니다. [빌드와 저장 호환성](docs/release-1.0.1.md) · [남은 검증 항목](docs/integration-1.0.md)
 
 여관 주인이 쟁반을 들고 나오면 직원 누리가 손님을 맞습니다. 주인이 먼저 손님을 맞으면 누리는 빈 그릇을 치웁니다. 혼자 몇 번 더 상을 나른 누리가 도와 달라고 했을 때 계속 거절하면, 이번엔 **“그럼 계산대에서 장부 보면서 셈만 받아 주실래요?”** 하고 제안합니다.
+
+## 내 개발 환경에서 쓸 수 있나요?
+
+**C#에서 .NET Standard 2.1 DLL을 참조할 수 있으면 기본 판단 기능을 연결할 수 있습니다.** 공개판 DLL을 쓰면 키트를 다시 빌드할 필요가 없습니다. 이 저장소의 소스와 샘플을 빌드할 때는 .NET 11 SDK를 설치하세요.
+
+| 개발 환경 | 연결 방법 | 실제 확인한 범위 |
+| --- | --- | --- |
+| Unity 6 · C# | 프로젝트의 `Packages`에 기본 패키지 복사 | Unity 6000.7.0f1, Windows x64 플레이어에서 창을 숨기고 행동·저장·대화 검사 |
+| Godot .NET · C# | `Npc.Autonomy.dll` 참조 | Godot 4.8 .NET, Windows x64에서 화면 없이 7개 장르와 대화 검사 |
+| 그 밖의 C# 게임 | 단일 DLL 또는 .NET 10용 개별 모듈 중 하나 선택 | Windows에서 빌드·패키지 검사, Ubuntu에서 .NET 10·11로 두 방식 모두 7개 장르 검사 |
+| 로컬 LLM 선택 기능 | 기본 패키지에 `Npc.LocalLlm` 추가 | Windows x64와 PowerShell 7에서 CPU 및 Vulkan GPU로 실행 |
+
+엔진별 결과는 [검증 당시 빌드](docs/release-1.0.1.md#엔진과-실제-모델) 기준입니다. IL2CPP, macOS, 모바일, 콘솔과 Steam Deck은 아직 검증하지 않았습니다. 실제 저사양 기기의 최소 사양도 미정입니다. [설치 방법](#내-게임에-넣기) · [자동 검사](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)
 
 ## 내 게임에 LLM이 필요한가요?
 
@@ -18,11 +31,19 @@
 | 재료가 떨어지면 다른 경로로 주문을 완성한다 | [계획기](docs/ports.md#여러-단계를-스스로-이어-가기)에 각 행동의 조건과 효과를 알려 줍니다. 가능한 순서를 모두 쓸 필요는 없습니다. |
 | NPC가 어제 받은 선물을 기억하고 자기 말투로 답한다 | [로컬 LLM 대화](docs/conversation.md)를 연결합니다. 게임이 기억과 상황을 전달하면 모델이 새 문장을 만듭니다. |
 
-핵심 판단은 게임 엔진, GPU, 네트워크 없이 실행됩니다. 대사를 미리 작성해도 됩니다. 표의 사건 대응과 여러 단계 계획은 소스에서 빌드해야 합니다.
+핵심 판단은 게임 엔진, GPU, 네트워크 없이 실행됩니다. 대사를 미리 작성해도 됩니다. 사건 대응, 여러 단계 계획과 아래 전략 기능을 쓰려면 소스에서 빌드하세요.
 
-**모델을 연결하면 더 많은 문제를 풀까요?** [PR #6](https://github.com/CianJS/npc-autonomy-kit/pull/6)에서 시험한 7개 장르의 14개 상황은 두 방식 모두 해결했습니다. 차이는 여러 방법 중 하나를 고를 때 나타났습니다. 편지 배달원의 성격을 ‘서두름’에서 ‘절약’으로 바꾸자, 짧은 탐색에서는 4명 모두 같은 수단을 유지했고 LLM을 켜면 3명이 유료 자전거에서 무료 도보로 바꿨습니다.
+### 여러 해결책 중 하나를 고를 때
 
-이 전략 기능을 직접 시험하려면 PR #6의 소스를 빌드하세요. [선택과 응답 시간 비교, 실패 사례와 재현 예제](https://github.com/CianJS/npc-autonomy-kit/blob/500c6c7f26d6952285e2547bd6353c11d8e1a1aa/docs/llm-comparison.md)
+**먼저 모델 없이 시작하세요.** 평소 임무로 길을 찾지 못하면 게임이 주변 물건과 추가 행동을 알려 줍니다. `new StrategyAdvisor(planWhenDeferred: true)`를 쓰면 키트가 비용을 따져 새로운 순서를 찾습니다. 로컬 LLM을 연결하면 키트가 후보를 좁힌 뒤 여러 선택지가 남을 때만 모델이 하나를 고르거나 거절합니다. 실제 실행과 동의 확인은 게임이 맡습니다.
+
+| 이 소스에서 확인한 장면 | 모델 없이 짧게 탐색 | 로컬 LLM 연결 |
+| --- | --- | --- |
+| 수로가 막힌 마을에 식량 보내기 | 노새로 세 번 운반한 뒤 배급 | 같은 순서로 완료, 추론 0회 |
+| 편지 배달을 서두르던 4명의 성격을 절약형으로 바꾸기 | 4명 모두 기존 이동 수단 유지 | 3명이 유료 자전거에서 무료 도보로 변경 |
+| 온천 약속이 있는 누리에게 창고 정리 부탁하기 | 한 번 거절하고 마당을 계속 씀 | 똑같이 행동하며 거절 이유를 새 대사로 표현 |
+
+7개 장르의 14개 상황에서 양쪽 모두 목표를 달성했고 13개는 순서도 같았습니다. 별도 실험에서 바쁜 카페는 짧은 탐색이 한도에 걸렸고, 다섯 박 합주는 모델 요청 한도를 넘었습니다. 모든 행동을 미리 받은 일반 계획기는 두 문제 모두 해결했습니다. [비교 결과와 CPU·GPU 응답 시간](docs/llm-comparison.md) · [연동 방법](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기) · [장면 직접 바꿔 보기](verification/StrategyTrial/README.md)
 
 ## 여관에서 첫 선택 해 보기
 
@@ -49,7 +70,7 @@ dotnet run --project samples/Inn -c Release -- --verify
 
 연우는 박수를 치고, 내일 일찍 떠날 소담은 눈을 비비며 연주자를 돌아봅니다. 직원은 서빙을 계속하고, 자리에 없던 사람은 반응하지 않습니다. 이어서 야시장에 함께 가기로 한 약속을 저장하고 불러옵니다. 다른 일을 하려는 플레이어에게 동료가 한 번만 의사를 다시 묻고, 마지막 선택은 플레이어가 합니다.
 
-[이 장면과 새 API](docs/social.md)는 **1.0 소스 빌드**에서 사용할 수 있습니다. 기존 `v1.0.0` 다운로드 파일에는 포함되지 않습니다. 모델 없이 실행하려면 다음 명령을 사용하세요. `--change`를 빼면 약속을 지킵니다.
+[이 장면과 새 API](docs/social.md)는 **이 소스 빌드**에서 사용할 수 있습니다. 기존 `v1.0.0` 다운로드 파일에는 포함되지 않습니다. 모델 없이 실행하려면 다음 명령을 사용하세요. `--change`를 빼면 약속을 지킵니다.
 
 ```sh
 dotnet build src/Npc.LocalLlm -c Release
@@ -58,7 +79,7 @@ dotnet run --project samples/Conversation -c Release -- --social --offline --cha
 
 ## 누리에게 먼저 세운 일정이 있다면?
 
-누리는 저녁에 온천에 가려고 합니다. 플레이어가 창고 일을 부탁하면 한 번은 거절하고, 다시 부탁하면 온천을 포기하고 따라옵니다. 화가 난 날에는 몇 번을 불러도 거절하고, 따라붙어도 혼자 다녀옵니다. 저장하고 불러와도 몇 번 거절했는지 잊지 않습니다. 무엇을 거절할지는 게임의 규칙으로 정합니다. 이 기능도 **1.0 소스 빌드**에서 사용할 수 있으며, [호출 순서](docs/social.md#자기-일정을-지키게-할-때)에 연결 방법이 있습니다.
+누리는 저녁에 온천에 가려고 합니다. 플레이어가 창고 일을 부탁하면 한 번은 거절하고, 다시 부탁하면 온천을 포기하고 따라옵니다. 화가 난 날에는 몇 번을 불러도 거절하고, 따라붙어도 혼자 다녀옵니다. 저장하고 불러와도 몇 번 거절했는지 잊지 않습니다. 무엇을 거절할지는 게임의 규칙으로 정합니다. 이 기능도 **이 소스 빌드**에서 사용할 수 있으며, [호출 순서](docs/social.md#자기-일정을-지키게-할-때)에 연결 방법이 있습니다.
 
 ```sh
 dotnet build src/Npc.LocalLlm -c Release
@@ -119,7 +140,7 @@ RTX 3070 Ti에서 기존 23건의 대화 검사 결과 중앙값은 **134ms**, �
 
 ## 내 게임에 넣기
 
-**빌드 없이 설치하려면** [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip)을 풀고 [설치 안내](docs/install.md)에 따라 `Packages`나 `Modules`에서 필요한 파일을 가져가세요. NuGet 패키지와 SHA-256 목록은 [릴리스 페이지](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에 있습니다.
+**빌드 없이 설치하려면** [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip)을 풀고 [공개판 설치 안내](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/install.md)에 따라 `Packages`나 `Modules`에서 필요한 파일을 가져가세요. NuGet 패키지와 SHA-256 목록은 [릴리스 페이지](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에 있습니다.
 
 소스에서 직접 빌드하면 아래 경로에 파일이 만들어집니다. 두 번째 명령은 로컬 모델을 연결할 때만 필요합니다.
 
@@ -132,7 +153,7 @@ dotnet pack src/Npc.LocalLlm -c Release
 | --- | --- |
 | Unity | `artifacts/com.cianjs.npc-autonomy` 폴더를 프로젝트의 `Packages`로 복사 |
 | Godot .NET, C# 게임 | 위 폴더의 `Npc.Autonomy.dll`을 참조 · .NET Standard 2.1 |
-| 로컬 NuGet | `artifacts/packages`를 패키지 원본으로 지정하고 `CianJS.Npc.Autonomy` 1.0.0 설치 |
+| 로컬 NuGet | `artifacts/packages`를 패키지 원본으로 지정하고 직접 빌드한 `CianJS.Npc.Autonomy` 1.0.1 설치 |
 | 개별 모듈을 쓰는 .NET 프로젝트 | [모듈별 안내](docs/development.md)에 따라 `net10.0` 프로젝트 참조 또는 DLL 사용 |
 
 [첫 행동을 만드는 C# 코드](src/Npc.Autonomy/README.md) · [업무 전환과 협력, 저장과 복원](docs/ports.md) · [판단 근거와 설계](docs/design.md)

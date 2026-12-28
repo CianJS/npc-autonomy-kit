@@ -34,12 +34,17 @@ param(
     [Parameter(ParameterSetName='Run')][ValidateRange(1,64)][int]$PacedThreads = 2,
     [Parameter(ParameterSetName='Run')][ValidateRange(0,64)][int]$PacedCpuThreads = 0, # Above 0: also starts a CPU-only worker with that many threads and routes each speech by load.
     [Parameter(ParameterSetName='Run')][switch]$NoPacing, # Same worker, but frame times and load are never reported to it.
+    # Its own server, already running. Asks once for a blocked goal at -StrategyFrame. Without it no strategy code runs in the player.
+    [Parameter(ParameterSetName='Run')][ValidateRange(0,65535)][int]$StrategyPort = 0,
+    [Parameter(ParameterSetName='Run')][ValidateSet('always','guarded','adaptive')][string]$StrategyMode = 'guarded', # guarded waits until StrategyBudget sees headroom.
+    [Parameter(ParameterSetName='Run')][ValidateRange(0,100000)][int]$StrategyFrame = 450,
+    [Parameter(ParameterSetName='Run')][switch]$WarmUpStrategy,
     [Parameter(ParameterSetName='Run')][ValidateRange(10,3600)][int]$TimeoutSeconds = 300
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot -Parent
 $packages = @{'Npc.Autonomy'='com.cianjs.npc-autonomy'; 'Npc.LocalLlm'='com.cianjs.npc-local-llm'}
-$sources = 'BuildRender.cs','Cafe.cs','RenderProbe.cs'
+$sources = 'BuildRender.cs','Cafe.cs','RenderProbe.cs','StrategyProbe.cs'
 
 # Every built file plus the probe sources and package DLLs it came from.
 function Get-Stamp([string]$build) {
@@ -84,7 +89,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Build') {
         Copy-Item -LiteralPath "$kit/artifacts/$package" -Destination "$project/Packages" -Recurse
     }
     Copy-Item -LiteralPath "$PSScriptRoot/UnityRender/BuildRender.cs" -Destination "$project/Assets/Editor"
-    Copy-Item -LiteralPath "$PSScriptRoot/UnityRender/Cafe.cs","$PSScriptRoot/UnityRender/RenderProbe.cs" -Destination "$project/Assets"
+    Copy-Item -LiteralPath "$PSScriptRoot/UnityRender/Cafe.cs","$PSScriptRoot/UnityRender/RenderProbe.cs","$PSScriptRoot/UnityRender/StrategyProbe.cs" -Destination "$project/Assets"
 
     $code = Invoke-Hidden $Unity $work @('-batchmode','-nographics','-quit','-projectPath',('"' + $project + '"'),
         '-buildTarget','Win64','-executeMethod','BuildRender.Run','-logFile',('"' + $buildlog + '"')) 1800
@@ -121,6 +126,11 @@ if ($Turns -eq 48 -and ($Frames -ne 7200 -or $Warmup -ne 120 -or $SpeechEvery -n
     throw 'Use -Turns 48 with -Frames 7200 -Warmup 120 -SpeechEvery 150.'
 }
 if (($Port -or $PacedWorker) -and 10 +($Turns - 1) * $SpeechEvery -ge $Frames) { throw 'The last speech turn starts after the measured frames. Raise -Frames.' }
+if ($StrategyPort -and $StrategyPort -in $Port,$ReliefPort) { throw 'Use a -StrategyPort of its own.' }
+if ($StrategyPort -and $StrategyFrame -ge $Frames) { throw 'Use a -StrategyFrame below -Frames.' }
+if (!$StrategyPort -and ($WarmUpStrategy -or $PSBoundParameters.ContainsKey('StrategyMode') -or $PSBoundParameters.ContainsKey('StrategyFrame'))) {
+    throw 'Use -StrategyMode, -StrategyFrame and -WarmUpStrategy with a -StrategyPort.'
+}
 $Built = (Resolve-Path -LiteralPath $Built).ProviderPath
 $build = Join-Path $Built 'Build'
 if ((Get-Stamp $build) -join "`n" -cne ((Get-Content -LiteralPath "$Built/build.sha256") -join "`n")) {
@@ -134,6 +144,8 @@ $pacedFlags = @(if ($PacedWorker) {
     '-pacedWorker',('"' + [IO.Path]::GetFullPath($PacedWorker) + '"'),'-pacedGpuLayers',$PacedGpuLayers,
     '-pacedThreads',$PacedThreads,'-pacedCpuThreads',$PacedCpuThreads,'-noPacing',([int]$NoPacing.IsPresent)
 })
+$strategyFlags = @(if ($StrategyPort) { '-strategyPort',$StrategyPort,'-strategyMode',$StrategyMode,'-strategyFrame',$StrategyFrame })
+if ($WarmUpStrategy) { $strategyFlags += '-warmUpStrategy' }
 # No -nographics here: batch mode shows no window but still creates the D3D11 device.
 $code = Invoke-Hidden "$build/NpcRenderCheck.exe" $build (@('-batchmode','-force-d3d11','-logFile',('"' + $log + '"'),
     '-renderResults',('"' + $results + '"'),'-renderWidth',$Width,'-renderPasses',$Passes,'-renderFrames',$Frames,
@@ -141,7 +153,7 @@ $code = Invoke-Hidden "$build/NpcRenderCheck.exe" $build (@('-batchmode','-force
     '-warmUpSpeech',([int]$WarmUpSpeech.IsPresent),'-singleSentence',([int]$SingleSentence.IsPresent),
     '-reliefPort',$ReliefPort,'-loadStep',([int]$LoadStep.IsPresent),'-renderPipeline',([int]$Pipeline.IsPresent),
     '-renderBuffered',([int]$Buffered.IsPresent),'-renderResolveOnce',([int]$ResolveOnce.IsPresent),
-    '-preciseClock',([int]$PreciseClock.IsPresent)) + $pacedFlags) $TimeoutSeconds
+    '-preciseClock',([int]$PreciseClock.IsPresent)) + $pacedFlags + $strategyFlags) $TimeoutSeconds
 $messages = @(Select-String -LiteralPath $log -Pattern '^RENDER_' | ForEach-Object { $_.Line })
 $messages
 if ($code -ne 0 -or @($messages -match '^RENDER_PASS ').Count -ne 1 -or $messages -match '^RENDER_ERROR') {
@@ -266,6 +278,25 @@ if ($Buffered) {
         throw "Inconsistent buffered results in $results"
     }
 }
+if ($StrategyPort) {
+    $strategy = Get-Content -LiteralPath "$results/strategy.json" -Raw | ConvertFrom-Json
+    $gate = @(Import-Csv -LiteralPath "$results/strategy.csv")
+    $asked = $strategy.sentFrame -ge 0
+    # Checks only that the evidence is complete and the gate was obeyed. A deferred, failed or slow answer is a result, not an error.
+    if (@($messages -match '^RENDER_STRATEGY ').Count -ne 1 -or $strategy.mode -cne $StrategyMode -or $strategy.port -ne $StrategyPort -or
+        $strategy.eventFrame -ne $StrategyFrame -or $gate.Count -ne $Frames -or $strategy.loadSamples -lt 1 -or
+        $strategy.warmUpStrategy -ne $WarmUpStrategy.IsPresent -or $strategy.decisionMs -lt 0 -or
+        ($asked -and $strategy.enqueueMs -lt 0) -or ($strategy.preparedAtEvent -and $strategy.preparationMs -lt 0) -or
+        $strategy.deferredFrames -ne @($gate | Where-Object state -eq 'deferred').Count -or
+        $strategy.pendingFrames -ne @($gate | Where-Object state -eq 'pending').Count -or
+        $strategy.modelCalls -gt [int]$asked -or $asked -eq ($strategy.outcome -ceq 'NotAsked') -or
+        ($StrategyMode -in 'always','adaptive' -and $strategy.sentFrame -ne $StrategyFrame) -or
+        ($strategy.fromPlanner -and ($StrategyMode -ne 'adaptive' -or $strategy.modelCalls -ne 0)) -or
+        ($StrategyMode -eq 'adaptive' -and $strategy.fromPlanner -ne ($gate[$StrategyFrame].spare -eq '0')) -or
+        ($StrategyMode -eq 'guarded' -and $asked -and $gate[$strategy.sentFrame].spare -ne '1')) {
+        throw "Inconsistent strategy results in $results"
+    }
+}
 foreach ($proof in 'proof-early.png','proof-final.png') {
     if (!(Test-Path -LiteralPath "$results/$proof")) { throw "Missing $proof" }
 }
@@ -290,4 +321,17 @@ if ($LoadStep) {
 }
 if ($expected) { $summary.turns | Format-Table index,beginFrame,pendingFrames,durationMs,text }
 if ($ReliefPort -or $dual) { $summary.turns | Format-Table index,beginPasses,decisionNumber,route,cpuLoad,gpuLoad,sampleAgeMs,avoidedFailure }
-Write-Output "Reproduce: ./verification/measure-render.ps1 -Built '$Built' -Port $Port -Width $Width -Passes $Passes -Frames $Frames -Warmup $Warmup -Turns $Turns -SpeechEvery $SpeechEvery$(if ($WarmUpSpeech) { ' -WarmUpSpeech' })$(if ($SingleSentence) { ' -SingleSentence' })$(if ($ReliefPort) { " -ReliefPort $ReliefPort" })$(if ($LoadStep) { ' -LoadStep' })$(if ($Pipeline) { ' -Pipeline' })$(if ($Buffered) { ' -Buffered' })$(if ($ResolveOnce) { ' -ResolveOnce' })$(if ($PreciseClock) { ' -PreciseClock' })$(if ($PacedWorker) { " -PacedWorker '$($PacedWorker.Replace("'", "''"))' -PacedGpuLayers $PacedGpuLayers -PacedThreads $PacedThreads" })$(if ($dual) { " -PacedCpuThreads $PacedCpuThreads" })$(if ($NoPacing) { ' -NoPacing' })"
+if ($StrategyPort) {
+    Write-Output 'Strategy run. Below: the request, then wall times from frames.csv. heavy is every frame drawn with -Passes.'
+    $strategy | Format-List
+    @(foreach ($part in 'all','heavy','deferred','pending') {
+        $ms = @(for ($i = 0; $i -lt $Frames; $i++) {
+            if ($part -eq 'all' -or ($part -eq 'heavy' -and [int]$rows[$i].passes -eq $Passes) -or $gate[$i].state -eq $part) { [double]$rows[$i].wall_ms }
+        }) | Sort-Object
+        $ms = @($ms)
+        $rank = { param($p) $ms.Count ? $ms[[int][Math]::Ceiling($p * $ms.Count) - 1] : 0 }
+        [pscustomobject]@{ part=$part; frames=$ms.Count; p50Ms=(& $rank 0.5); p95Ms=(& $rank 0.95); p99Ms=(& $rank 0.99); maxMs=(& $rank 1)
+            over20Ms=@($ms | Where-Object { $_ -gt 20 }).Count; over33Ms=@($ms | Where-Object { $_ -gt 33.333 }).Count }
+    }) | Format-Table
+}
+Write-Output "Reproduce: ./verification/measure-render.ps1 -Built '$Built' -Port $Port -Width $Width -Passes $Passes -Frames $Frames -Warmup $Warmup -Turns $Turns -SpeechEvery $SpeechEvery$(if ($WarmUpSpeech) { ' -WarmUpSpeech' })$(if ($SingleSentence) { ' -SingleSentence' })$(if ($ReliefPort) { " -ReliefPort $ReliefPort" })$(if ($LoadStep) { ' -LoadStep' })$(if ($Pipeline) { ' -Pipeline' })$(if ($Buffered) { ' -Buffered' })$(if ($ResolveOnce) { ' -ResolveOnce' })$(if ($PreciseClock) { ' -PreciseClock' })$(if ($PacedWorker) { " -PacedWorker '$($PacedWorker.Replace("'", "''"))' -PacedGpuLayers $PacedGpuLayers -PacedThreads $PacedThreads" })$(if ($dual) { " -PacedCpuThreads $PacedCpuThreads" })$(if ($NoPacing) { ' -NoPacing' })$(if ($StrategyPort) { " -StrategyPort $StrategyPort -StrategyMode $StrategyMode -StrategyFrame $StrategyFrame" })$(if ($WarmUpStrategy) { ' -WarmUpStrategy' })"

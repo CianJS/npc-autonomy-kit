@@ -1852,6 +1852,104 @@ public sealed class PlanningTests
     }
 
     [Theory]
+    [InlineData("no match", PlanImpasse.NoRoute)]
+    [InlineData("unknown match", PlanImpasse.NoRoute)]
+    [InlineData("shortcut forbidden", PlanImpasse.NoRoute)]
+    [InlineData("endless", PlanImpasse.BudgetExhausted)]
+    [InlineData("too few steps", PlanImpasse.BudgetExhausted)]
+    [InlineData("too few states", PlanImpasse.BudgetExhausted)]
+    public void ASearchedGoalTellsWhyItIsStuck(string how, PlanImpasse expected)
+    {
+        var world = World(coin: how is "no match" or "unknown match" ? 5 : 0, match: how is "no match" or "endless" ? 0 : 1);
+        if (how == "unknown match") world.Remove("match");
+        Opportunity[] options = how switch
+        {
+            "endless" => All,
+            "too few steps" => Toward(new([new("warm")], MaxSteps: 3), All),
+            "too few states" => Toward(new([new("warm")], MaxStates: 2), All),
+            "shortcut forbidden" => [TakeAxe with { Evaluate = _ => Evaluation.Block("locked") }, Chop, BuyWood, Light],
+            _ => [BuyWood, Light]
+        };
+        // 막힌 목표가 있어도 다른 일은 그대로 고르고, 다른 목표까지 막혔다고 하지 않는다.
+        var tea = new Goal("tea", 0) { Aim = new([new("tea")]) };
+        world["tea"] = 0;
+        var brew = Do("brew", [], [new("tea", 1)]) with { Goal = tea };
+        using var npc = new NpcAgent("a");
+        var plan = npc.Decide([.. options, Work, brew], world);
+        Assert.Equal(("work", "camp", expected), (plan.Selected!.Id, Assert.Single(plan.Impasses).Key, plan.Impasses["camp"]));
+        Assert.Equal("tea", Assert.Single(plan.Routes).Key);
+        Assert.True(npc.TryStart(plan, _ => true));
+        npc.AdvanceTo(1);
+        var kept = npc.Pursue([.. options, Work, brew], _ => true, world);
+        Assert.Equal((PursuitStep.Kept, expected), (kept.Step, Assert.Single(kept.Plan!.Impasses).Value));
+    }
+
+    [Theory]
+    [InlineData("ordinary")]
+    [InlineData("reachable")]
+    [InlineData("achieved")]
+    [InlineData("quiet need")]
+    [InlineData("forbidden")]
+    [InlineData("refused by host")]
+    [InlineData("expired")]
+    [InlineData("ordered")]
+    [InlineData("busy")]
+    public void OnlyASearchedGoalCanBeStuck(string how)
+    {
+        // 찾아보면 길이 없는 세계에서 까닭만 바꾼다.
+        var world = how == "reachable" ? World() : World(coin: 5, match: 0);
+        if (how == "achieved") world["warm"] = 1;
+        Opportunity[] options = how switch
+        {
+            "ordinary" => [Work],
+            "quiet need" => ForNeed(),
+            "forbidden" => [.. All.Select(o => o with { Evaluate = _ => Evaluation.Block("closed") })],
+            "expired" => [.. All.Select(o => o with { Goal = Camp with { Until = 1 } })],
+            "refused by host" => [BuyWood],
+            _ => [BuyWood, Light]
+        };
+        using var npc = new NpcAgent("a");
+        npc.AdvanceTo(1);
+        if (how == "busy") Assert.True(npc.TryStart(npc.Decide([Work]), _ => true));
+        var plan = how == "refused by host" ? npc.Pursue(options, _ => false, world).Plan!
+            : npc.Decide(options, world, how == "ordered" ? "light" : null, how == "ordered" ? "player" : null);
+        Assert.Empty(plan.Impasses);
+        if (how == "ordered") Assert.Equal((CommandResult.Unavailable, "no_route"), (plan.Decision.Command, Why(plan, "buy-wood")));
+        // 막힌 목표가 없으면 같은 빈 결과를 돌려 쓴다.
+        using var other = new NpcAgent("b");
+        Assert.Same(other.Decide([Work]).Impasses, plan.Impasses);
+    }
+
+    [Theory]
+    [InlineData("suspended")]
+    [InlineData("cooldown")]
+    [InlineData("reserved")]
+    [InlineData("pending")]
+    public void AStepThatOnlyHasToWaitIsNotAnImpasse(string how)
+    {
+        var board = new WorkBoard();
+        var buy = Lasting(BuyWood, 5, how == "cooldown" ? 3 : 0);
+        if (how == "pending") buy = buy with { Goal = Camp with { StartsAt = 3 } };
+        Opportunity[] options = [buy, Light];
+        using var npc = new NpcAgent("a", board: board);
+        if (how is "suspended" or "cooldown")
+        {
+            npc.Pursue(options, _ => true, World());
+            Assert.True(how == "suspended" ? npc.TryPause(npc.CurrentToken) : npc.TryCancel(npc.CurrentToken));
+        }
+        var claim = how == "reserved" ? board.TryReserve(buy.TargetId!, "player") : null;
+        var plan = npc.Decide(options, World());
+        Assert.Equal("no_route", Why(plan, "light"));
+        Assert.Empty(plan.Impasses);
+
+        claim?.Dispose();
+        npc.AdvanceTo(3);
+        var next = npc.Pursue(options, _ => true, World());
+        Assert.Equal(("buy-wood", "buy-wood light"), (npc.Execution.Current!.ActionId, Route(next.Plan)));
+        Assert.Empty(next.Plan!.Impasses);
+    }
+
+    [Theory]
     [InlineData(4, "walk-1 walk-2 walk-3 enter")]
     [InlineData(3, "jump enter")]
     public void ADearShortWayIsKeptWhenTheCheapOneIsTooLong(int steps, string route)

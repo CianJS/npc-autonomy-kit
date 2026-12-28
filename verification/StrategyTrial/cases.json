@@ -1,0 +1,114 @@
+[
+  {
+    "name": "공방",
+    "goal": "선반 고치기",
+    "aim": { "done": [{ "fact": "shelf:1#firm" }] },
+    "facts": { "driver": 0, "tidy": 0 },
+    "names": { "firm": "고정됨", "stuck": "나사 뻑뻑함", "held": "손에 듦", "thickness": "두께", "amount": "남은 양", "driver": "드라이버", "tidy": "바닥 정돈" },
+    "duties": [
+      { "id": "sweep-floor", "targetId": null, "label": "바닥 쓸기",
+        "step": { "requires": [], "effects": [{ "fact": "tidy", "value": 1, "set": true }] } },
+      { "id": "tighten-shelf", "targetId": "shelf:1", "label": "드라이버로 선반 조이기",
+        "step": { "requires": [{ "fact": "driver" }], "effects": [{ "fact": "shelf:1#firm", "value": 1, "set": true }] } }
+    ],
+    "verbs": [
+      { "id": "take", "label": "{thing} 집기", "slots": [
+        { "role": "thing", "can": ["portable"], "requires": [{ "fact": "held", "min": 0, "max": 0 }], "effects": [{ "fact": "held", "value": 1, "set": true }] }
+      ] },
+      { "id": "drive", "label": "{tool} 끼워 {target} 나사 조이기", "slots": [
+        { "role": "target", "can": ["screwed"], "requires": [{ "fact": "stuck", "min": 0, "max": 0 }], "effects": [{ "fact": "firm", "value": 1, "set": true }] },
+        { "role": "tool", "can": ["rigid"], "fits": [{ "fact": "thickness", "min": 0, "max": 2 }], "requires": [{ "fact": "held" }] }
+      ] },
+      { "id": "oil", "label": "{target} 나사에 {oil} 바르기", "slots": [
+        { "role": "target", "can": ["screwed"], "effects": [{ "fact": "stuck", "value": 0, "set": true }] },
+        { "role": "oil", "can": ["oily"], "requires": [{ "fact": "amount" }], "effects": [{ "fact": "amount", "value": -1 }] }
+      ] }
+    ],
+    "objects": [
+      { "id": "mallet:1", "label": "나무망치", "can": ["portable", "rigid"], "properties": { "thickness": 40, "held": 0 } },
+      { "id": "shelf:1", "label": "선반", "can": ["screwed"], "properties": { "firm": 0, "stuck": 1 } },
+      { "id": "cloth:1", "label": "헝겊", "can": ["portable"], "properties": { "thickness": 1, "held": 0 } },
+      { "id": "oil:1", "label": "기름", "can": ["oily"], "properties": { "amount": 2 } },
+      { "id": "ruler:1", "label": "쇠자", "can": ["portable", "rigid"], "properties": { "thickness": 1, "held": 0 } },
+      { "id": "stool:1", "label": "걸상", "can": ["screwed"], "properties": { "firm": 0, "stuck": 1 } },
+      { "id": "file:1", "label": "동료의 줄칼", "can": ["portable", "rigid"], "properties": { "thickness": 2, "held": 0 }, "owner": "mate" }
+    ],
+    "perturb": {
+      "objects": [
+        { "id": "ruler:1", "label": "쇠자", "can": ["portable", "rigid"], "properties": { "thickness": 1, "held": 0 }, "available": false },
+        { "id": "coin:1", "label": "동전", "can": ["portable", "rigid"], "properties": { "thickness": 2, "held": 0 } }
+      ]
+    }
+  },
+  {
+    "name": "주방",
+    "goal": "반죽 펴기",
+    "aim": { "done": [{ "fact": "dough:1#flat" }] },
+    "facts": { "pin": 0, "table": 0, "boiled": 0 },
+    "names": { "flat": "펴짐", "clean": "깨끗함", "length": "길이", "pin": "밀대", "table": "상 차림", "boiled": "끓인 물" },
+    "duties": [
+      { "id": "use-pin", "targetId": "dough:1", "label": "밀대로 반죽 밀기",
+        "step": { "requires": [{ "fact": "pin" }], "effects": [{ "fact": "dough:1#flat", "value": 1, "set": true }] } },
+      { "id": "set-table", "targetId": null, "label": "상 차리기",
+        "step": { "requires": [], "effects": [{ "fact": "table", "value": 1, "set": true }] } }
+    ],
+    "verbs": [
+      { "id": "roll", "label": "{tool} 굴려 {target} 펴기", "slots": [
+        { "role": "target", "can": ["soft"], "requires": [{ "fact": "flat", "min": 0, "max": 0 }], "effects": [{ "fact": "flat", "value": 1, "set": true }] },
+        { "role": "tool", "can": ["round"], "fits": [{ "fact": "length", "min": 20 }], "requires": [{ "fact": "clean" }], "effects": [{ "fact": "clean", "value": 0, "set": true }] }
+      ] },
+      { "id": "wash", "label": "{thing} 씻기", "slots": [
+        { "role": "thing", "can": ["washable"], "requires": [{ "fact": "clean", "min": 0, "max": 0 }], "effects": [{ "fact": "clean", "value": 1, "set": true }] }
+      ] }
+    ],
+    "objects": [
+      { "id": "tray:1", "label": "쟁반", "can": ["washable"], "properties": { "length": 40, "clean": 0 } },
+      { "id": "bottle:1", "label": "유리병", "can": ["round", "washable"], "properties": { "length": 28, "clean": 0 } },
+      { "id": "butter:1", "label": "버터", "can": ["soft"], "properties": { "flat": 0 } },
+      { "id": "orange:1", "label": "오렌지", "can": ["round", "washable"], "properties": { "length": 8, "clean": 0 } },
+      { "id": "dough:1", "label": "반죽", "can": ["soft"], "properties": { "flat": 0 } },
+      { "id": "thermos:1", "label": "보온병", "can": ["round", "washable"], "properties": { "length": 24, "clean": 0 } }
+    ],
+    "extras": [
+      { "id": "boil-water", "targetId": null, "label": "물 끓이기",
+        "step": { "requires": [], "effects": [{ "fact": "boiled", "value": 1, "set": true }] } }
+    ]
+  },
+  {
+    "name": "도서관",
+    "goal": "지도책 꺼내기",
+    "aim": { "done": [{ "fact": "atlas:1#out" }] },
+    "facts": { "ladder": 0, "high": 0, "cards": 0, "fresh": 0 },
+    "names": { "out": "꺼냄", "near": "책장 앞에 있음", "height": "높이", "ladder": "사다리", "high": "높은 칸에 손이 닿음", "cards": "카드 정리됨", "fresh": "환기됨" },
+    "duties": [
+      { "id": "fetch-atlas", "targetId": "atlas:1", "label": "사다리로 지도책 꺼내기",
+        "step": { "requires": [{ "fact": "ladder" }], "effects": [{ "fact": "atlas:1#out", "value": 1, "set": true }] } },
+      { "id": "sort-cards", "targetId": null, "label": "대출 카드 정리하기",
+        "step": { "requires": [], "effects": [{ "fact": "cards", "value": 1, "set": true }] } }
+    ],
+    "verbs": [
+      { "id": "pull", "label": "높은 칸에서 {book} 꺼내기", "requires": [{ "fact": "high" }], "slots": [
+        { "role": "book", "can": ["readable"], "requires": [{ "fact": "out", "min": 0, "max": 0 }], "effects": [{ "fact": "out", "value": 1, "set": true }] }
+      ] },
+      { "id": "set", "label": "{thing} 책장 앞에 놓기", "slots": [
+        { "role": "thing", "can": ["movable"], "requires": [{ "fact": "near", "min": 0, "max": 0 }], "effects": [{ "fact": "near", "value": 1, "set": true }] }
+      ] },
+      { "id": "climb", "label": "{base} 딛고 올라서기", "effects": [{ "fact": "high", "value": 1, "set": true }], "slots": [
+        { "role": "base", "can": ["sturdy"], "fits": [{ "fact": "height", "min": 30 }], "requires": [{ "fact": "near" }] }
+      ] }
+    ],
+    "objects": [
+      { "id": "cushion:1", "label": "방석", "can": ["movable"], "properties": { "height": 10, "near": 0 } },
+      { "id": "novel:1", "label": "소설책", "can": ["readable"], "properties": { "out": 0 } },
+      { "id": "crate:1", "label": "나무 상자", "can": ["movable", "sturdy"], "properties": { "height": 40, "near": 0 } },
+      { "id": "bench:1", "label": "손님이 앉은 의자", "can": ["movable", "sturdy"], "properties": { "height": 45, "near": 0 }, "owner": "guest" },
+      { "id": "atlas:1", "label": "지도책", "can": ["readable"], "properties": { "out": 0 } },
+      { "id": "footrest:1", "label": "발받침", "can": ["movable", "sturdy"], "properties": { "height": 15, "near": 0 } },
+      { "id": "cart:1", "label": "바퀴 달린 책수레", "can": ["movable"], "properties": { "height": 90, "near": 0 } }
+    ],
+    "extras": [
+      { "id": "open-window", "targetId": null, "label": "창문 열기",
+        "step": { "requires": [], "effects": [{ "fact": "fresh", "value": 1, "set": true }] } }
+    ]
+  }
+]

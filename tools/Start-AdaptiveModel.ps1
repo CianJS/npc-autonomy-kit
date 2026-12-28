@@ -1,5 +1,6 @@
 # PowerShell 7, Windows x64. Run once per game session to keep both AdaptiveLlamaCppModel workers warm.
 # Needs memory for two model copies. For one server with CPU fallback, use Start-LocalModel.ps1.
+# -ReliefOnly starts just the relief worker, for LlamaCppModel in games that keep the GPU busy all session.
 param(
     [string]$Directory,
     [ValidateRange(0,65535)][int]$GpuPort = 18083,
@@ -9,10 +10,17 @@ param(
     [ValidatePattern('^(0|[1-9]|[12][0-9]|3[0-2])\z')][string]$ReliefLayers = '8',
     # Used for both prompt processing and generation.
     [ValidateRange(1,64)][int]$ReliefThreads = [Math]::Min(6, [Environment]::ProcessorCount),
-    [scriptblock]$Run
+    # Receives GPU port, relief port, GPU process, relief process. With -ReliefOnly: relief port, relief process.
+    [scriptblock]$Run,
+    [switch]$ReliefOnly
 )
 $ErrorActionPreference = 'Stop'
-if ($GpuPort -and $GpuPort -eq $ReliefPort) { throw 'GpuPort and ReliefPort must differ.' }
+if ($ReliefOnly) {
+    if ($PSBoundParameters.ContainsKey('GpuPort') -or $PSBoundParameters.ContainsKey('GpuThreads')) {
+        throw '-GpuPort and -GpuThreads do not apply to -ReliefOnly.'
+    }
+}
+elseif ($GpuPort -and $GpuPort -eq $ReliefPort) { throw 'GpuPort and ReliefPort must differ.' }
 
 # Blocks below run inside Start-LocalModel, whose own $Run, $Port and $Directory hide ours.
 $modelLauncher = "$PSScriptRoot/Start-LocalModel.ps1"
@@ -83,9 +91,8 @@ public static class NpcReliefPlacement {
     } catch { Write-Host "Relief CPU placement=OS scheduling. $($_.Exception.Message)" }
 }
 
-Write-Host 'Starting fast worker: all layers on GPU.'
-& $modelLauncher -Conversation -Directory $modelDirectory -Port $GpuPort -Threads $GpuThreads -GpuLayers all -Run {
-    param($gpuApi,$gpuWorker)
+# Both modes share this launch. $gpuApi and $gpuWorker exist only inside the fast worker's callback.
+$startRelief = {
     Write-Host "Starting relief worker: $(if ($ReliefLayers -eq '0') { 'CPU only' } else { "$ReliefLayers layers on GPU" })."
     & $modelLauncher -Conversation -Directory $modelDirectory -Port $ReliefPort -Threads $ReliefThreads -NoPoll -GpuLayers $ReliefLayers -PreferGame -NoOpOffload:($ReliefLayers -ne '0') -Run {
         param($reliefApi,$reliefWorker)
@@ -99,8 +106,15 @@ Write-Host 'Starting fast worker: all layers on GPU.'
         }
         if ($placeRelief) { Set-ReliefPlacement $reliefWorker $ReliefThreads }
         # The fast worker may have died while the relief worker was loading.
-        if ($gpuWorker.HasExited) { throw 'Fast worker exited during startup.' }
+        if (!$ReliefOnly -and $gpuWorker.HasExited) { throw 'Fast worker exited during startup.' }
         if ($reliefWorker.HasExited) { throw 'Relief worker exited during startup.' }
+        if ($ReliefOnly) {
+            Write-Host "Relief dialogue ready. relief=127.0.0.1:$reliefApi"
+            if ($sessionRun) { & $sessionRun $reliefApi $reliefWorker; return }
+            Write-Host 'Press Ctrl+C to stop the worker.'
+            while (!$reliefWorker.HasExited) { Start-Sleep -Milliseconds 500 }
+            throw 'Relief worker exited.'
+        }
         Write-Host "Adaptive dialogue ready. fast=127.0.0.1:$gpuApi relief=127.0.0.1:$reliefApi"
 
         if ($sessionRun) { & $sessionRun $gpuApi $reliefApi $gpuWorker $reliefWorker }
@@ -110,4 +124,11 @@ Write-Host 'Starting fast worker: all layers on GPU.'
             throw "$(if ($gpuWorker.HasExited) { 'Fast' } else { 'Relief' }) worker exited. Stopping both."
         }
     }
+}
+
+if ($ReliefOnly) { & $startRelief; return }
+Write-Host 'Starting fast worker: all layers on GPU.'
+& $modelLauncher -Conversation -Directory $modelDirectory -Port $GpuPort -Threads $GpuThreads -GpuLayers all -Run {
+    param($gpuApi,$gpuWorker)
+    & $startRelief
 }

@@ -11,8 +11,9 @@ public sealed record AgentSnapshot(int Version, string Game, ExecutionState Exec
     MemoryJournal Journal, TrustMap Trust, EmotionState Emotions, IReadOnlyDictionary<string, int>? Preferences = null)
 {
     internal const int Schema = 2;
-    // 이전 버전이 욕구, 이미 나선 사건, 상대별 이력, 배운 것을 조용히 버리지 않도록 그 값이 있는 저장만 번호를 올린다.
+    // 공개판 v1.0.0이 모르는 값을 조용히 버리지 않도록 그 값이 있는 저장만 번호를 올린다.
     internal const int AutonomySchema = 3;
+    private const string CurrentServes = "Execution.Current.Policy.Serves", SuspendedServes = "Execution.Suspended.Policy.Serves";
     public IReadOnlyDictionary<string, Recollection>? Recollections { get; init; }
     public long? LastSpokeAt { get; init; }
 #if !NETSTANDARD2_1
@@ -40,17 +41,45 @@ public sealed record AgentSnapshot(int Version, string Game, ExecutionState Exec
 #endif
     public IReadOnlyList<UsedMotive>? UsedMotives { get; init; }
 
-    internal bool HasAutonomy => Needs is { Count: > 0 } || HandledEvents is { Count: > 0 } || Bonds is { Count: > 0 } || Lessons is { Count: > 0 } ||
-        UsedMotives is { Count: > 0 } ||
-        Execution?.Current?.Policy?.Teaches != null || Execution?.Suspended?.Policy?.Teaches != null;
+    /// <summary>
+    /// 공개판 v1.0.0의 형식에 없어 그 판에서 이어 갈 수 없는 값의 위치. 비어 있으면 그 판도 잃는 값 없이 읽는다.
+    /// 모르는 필드를 거부하는 판독 설정이라면 null을 뺀 JSON으로 저장해야 한다. 이 NPC의 저장만 보며 게임이 따로 저장하는 값은 알지 못한다.
+    /// </summary>
+    public IReadOnlyList<string> FindV100Losses() => Newer().ToArray();
+
+    internal bool HasAutonomy => Newer().Any();
+
+    private IEnumerable<string> Newer()
+    {
+        if (Needs is { Count: > 0 }) yield return nameof(Needs);
+        if (CurrentGoal != null) yield return nameof(CurrentGoal);
+        if (HandledEvents is { Count: > 0 }) yield return nameof(HandledEvents);
+        if (Bonds is { Count: > 0 }) yield return nameof(Bonds);
+        if (Lessons is { Count: > 0 }) yield return nameof(Lessons);
+        if (UsedMotives is { Count: > 0 }) yield return nameof(UsedMotives);
+        var (current, suspended) = (Execution?.Current, Execution?.Suspended);
+        if (current?.Policy?.Serves != null) yield return CurrentServes;
+        if (current?.Policy?.Teaches != null) yield return "Execution.Current.Policy.Teaches";
+        if (current?.CauseEventId != null) yield return "Execution.Current.CauseEventId";
+        if (suspended?.Policy?.Serves != null) yield return SuspendedServes;
+        if (suspended?.Policy?.Teaches != null) yield return "Execution.Suspended.Policy.Teaches";
+        if (suspended?.CauseEventId != null) yield return "Execution.Suspended.CauseEventId";
+    }
+
+    // 1.0.1 전의 소스 빌드는 다른 새 값 없이 Serves만 있는 일을 스키마 2로 저장했다. 그 저장은 읽고, 다시 저장할 때 3으로 올린다.
+    private bool WrongVersion() => Version switch
+    {
+        AutonomySchema => !HasAutonomy,
+        Schema => Newer().Any(path => path is not (CurrentServes or SuspendedServes)),
+        1 => HasAutonomy,
+        _ => true
+    };
 
     public void Validate(string game, string npcId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(game);
         ArgumentException.ThrowIfNullOrWhiteSpace(npcId);
-        if (Version is not (1 or Schema or AutonomySchema) ||
-            (Version == AutonomySchema) != HasAutonomy ||
-            Game != game || Execution == null || Execution.NpcId != npcId ||
+        if (WrongVersion() || Game != game || Execution == null || Execution.NpcId != npcId ||
             (Version == 1 ? Recollections != null || LastSpokeAt != null : Recollections == null || Preferences == null) ||
             LastSpokeAt < 0 || LastSpokeAt > Execution.Tick ||
             Journal == null || Emotions == null || Trust == null ||

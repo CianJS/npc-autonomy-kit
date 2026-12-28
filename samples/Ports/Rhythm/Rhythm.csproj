@@ -9,7 +9,7 @@
     <RestorePackagesPath>$(MSBuildProjectDirectory)/obj/packages</RestorePackagesPath>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="CianJS.Npc.Autonomy" Version="1.0.0" />
+    <PackageReference Include="CianJS.Npc.Autonomy" Version="1.0.1" />
     <Compile Include="../../../verification/PortSave.cs" Link="PortSave.cs" />
   </ItemGroup>
 </Project>

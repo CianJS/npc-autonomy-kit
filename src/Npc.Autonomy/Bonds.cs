@@ -70,8 +70,8 @@ public sealed partial class NpcAgent
     private bool IsConflict(long eventId) => Bonds.Any(b => b.Open.Any(c => c.EventId == eventId));
 
     // 부탁받은 일은 부탁한 상대와의 다툼만 따진다. 그 밖의 명령에는 사적인 감정을 섞지 않는다.
-    private string? PartnerOf(Opportunity option, bool ordered) => !ordered ? option.Partner
-        : Execution.Pending?.RequesterId is { } requester && ConflictWith(requester) != null ? requester : null;
+    private string? PartnerOf(Opportunity option, bool ordered, string? asked = null) => !ordered ? option.Partner
+        : (asked ?? Execution.Pending?.RequesterId) is { } requester && ConflictWith(requester) != null ? requester : null;
 
     private static IReadOnlyList<Bond> CopyBonds(IEnumerable<Bond> source) => Array.AsReadOnly(source
         .Select(b => b with { Open = Array.AsReadOnly(b.Open.ToArray()) }).OrderBy(b => b.PartnerId, StringComparer.Ordinal).ToArray());

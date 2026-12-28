@@ -14,6 +14,18 @@ public sealed record SharedActivity(long Id, string ActionId, string Organizer, 
     /// <summary>주인이 다른 일을 마다하고 이 일정을 이미 한 번 지켰다.</summary>
     public bool Insisted { get; init; }
 
+    /// <summary>주인이 이 사람의 부탁을 들어주려고 비운 시간이다. PromiseBook이 적는다. 스스로 세운 일정이면 없다.</summary>
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public string? PromisedTo { get; init; }
+
+    /// <summary>부탁받은 일의 대상. 같은 행동을 다른 대상에 해 주기로 한 약속과 구별한다.</summary>
+#if !NETSTANDARD2_1
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    public string? TargetId { get; init; }
+
     public bool Includes(string actor) => Organizer == actor || Guests.TryGetValue(actor, out var status)
         && status is InvitationStatus.Accepted or InvitationStatus.Reconsidering or InvitationStatus.Reconfirmed;
 }
@@ -55,7 +67,12 @@ public sealed class SharedAgenda
     public bool TryInvite(long id, string actionId, string organizer, long startsAt, long until, params string[] guests) =>
         Create(id, actionId, organizer, startsAt, until, guests, guestsOptional: false);
 
-    private bool Create(long id, string actionId, string organizer, long startsAt, long until, string[] guests, bool guestsOptional)
+    // 두 사람이 모두 동의한 약속만 PromiseBook이 적는다. 부탁한 사람의 시간은 묶지 않는다.
+    internal bool TryPromise(long id, JobOffer offer, long startsAt, long until) =>
+        Create(id, offer.ActionId, offer.Worker, startsAt, until, [], guestsOptional: true, offer.Requester, offer.TargetId);
+
+    private bool Create(long id, string actionId, string organizer, long startsAt, long until, string[] guests, bool guestsOptional,
+        string? promisedTo = null, string? targetId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(actionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(organizer);
@@ -69,7 +86,7 @@ public sealed class SharedAgenda
             if (guest == organizer || !replies.TryAdd(guest, InvitationStatus.Invited)) return false;
         }
         var item = new SharedActivity(id, actionId, organizer, startsAt, until,
-            new ReadOnlyDictionary<string, InvitationStatus>(replies)) { GuestsOptional = guestsOptional };
+            new ReadOnlyDictionary<string, InvitationStatus>(replies)) { GuestsOptional = guestsOptional, PromisedTo = promisedTo, TargetId = targetId };
         Add(item);
         LastId = id;
         return true;
@@ -127,7 +144,8 @@ public sealed class SharedAgenda
     public bool TryComplete(long id, Func<SharedActivity, bool> valid)
     {
         ArgumentNullException.ThrowIfNull(valid);
-        if (Find(id) is not { } item || Tick < item.StartsAt || !item.GuestsOptional &&
+        // 부탁을 위해 비운 시간은 일을 했다는 증거가 아니다. PromiseBook이 실제로 시작할 때 거둔다.
+        if (Find(id) is not { PromisedTo: null } item || Tick < item.StartsAt || !item.GuestsOptional &&
             (item.Guests.Values.Contains(InvitationStatus.Reconsidering) ||
             !item.Guests.Values.Any(s => s is InvitationStatus.Accepted or InvitationStatus.Reconfirmed))) return false;
         return valid(item) && ReferenceEquals(Find(id), item) && _active.Remove(id);
@@ -160,6 +178,8 @@ public sealed class SharedAgenda
                 string.IsNullOrWhiteSpace(item.ActionId) || string.IsNullOrWhiteSpace(item.Organizer) ||
                 item.StartsAt < 0 || item.Until <= item.StartsAt || item.Until <= saved.Tick ||
                 item.Guests == null || item.Guests.Count == 0 && !item.GuestsOptional ||
+                item.PromisedTo != null && (string.IsNullOrWhiteSpace(item.PromisedTo) || item.PromisedTo == item.Organizer || !item.GuestsOptional || item.Guests.Count != 0) ||
+                item.TargetId != null && (string.IsNullOrWhiteSpace(item.TargetId) || item.PromisedTo == null) ||
                 agenda.FindConflict(item.Organizer, item.StartsAt, item.Until) != null)
                 throw new InvalidDataException("Invalid shared activity.");
             var replies = new Dictionary<string, InvitationStatus>(StringComparer.Ordinal);
@@ -184,7 +204,7 @@ public sealed class SharedAgenda
     // 명단에 없는 사람은 Declined와 같다. 새로 초대하거나 청할 수 있다.
     private bool Change(long id, string guest, InvitationStatus from, InvitationStatus to)
     {
-        if (Find(id) is not { } item || item.Organizer == guest ||
+        if (Find(id) is not { PromisedTo: null } item || item.Organizer == guest ||
             item.Guests.GetValueOrDefault(guest, InvitationStatus.Declined) != from ||
             to == InvitationStatus.Accepted && FindConflict(guest, item.StartsAt, item.Until) != null) return false;
         var replies = new Dictionary<string, InvitationStatus>(item.Guests, StringComparer.Ordinal) { [guest] = to };

@@ -12,6 +12,101 @@ public sealed class DialogueService
     private readonly Dictionary<string, string> _cache = new(StringComparer.Ordinal);
     private readonly Queue<string> _order = new();
     private bool _busy;
+    // 가장 최근 맥락 하나만 기억한다. 모델이 이전 준비를 멈추는 동안 온 맥락은 이 자리를 덮어쓰므로 줄이 길어지지 않는다.
+    // 대사 요청이 오면 비운다.
+    private Preparation? _latest;
+    // 지금 모델이 읽는 준비와 그 작업. 준비는 한 번에 하나만 모델에 보낸다.
+    private Preparation? _active;
+    private Task _preparing = Task.CompletedTask;
+
+    private sealed class Preparation(IReadOnlyList<SpeechMessage> messages, int timeout, CancellationToken token)
+    {
+        public IReadOnlyList<SpeechMessage> Messages { get; } = messages;
+        public int Timeout { get; } = timeout;
+        public CancellationToken Token { get; } = token;
+        public CancellationTokenSource Stop { get; } = new(); // 타이머가 없어 해제하지 않아도 된다.
+        public bool Replaced { get; set; }
+        public bool Failed { get; set; }
+
+        /// <summary>모델의 취소 콜백이 돌 수 있으므로 스레드 풀에서만 부른다.</summary>
+        public void Cancel()
+        {
+            try { Stop.Cancel(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        }
+    }
+
+    internal bool CanPrepare
+    {
+        get { lock (_cache) return _model is IPreparableDialogueModel && !_busy; }
+    }
+
+    internal bool IsPreparing
+    {
+        get { lock (_cache) return _active != null; }
+    }
+
+    /// <summary>기다리지 않는다. 맥락이 바뀌었으면 이전 준비가 멈춘 뒤에 가장 최근 것만 시작하므로 모델 호출은 겹치지 않는다.</summary>
+    internal bool TryPrepare(IReadOnlyList<SpeechMessage> messages, int timeout, CancellationToken token)
+    {
+        if (_model is not IPreparableDialogueModel model || token.IsCancellationRequested) return false;
+        lock (_cache)
+        {
+            if (_busy) return false;
+            var old = _latest;
+            if (old != null && !old.Token.IsCancellationRequested && old.Messages.SequenceEqual(messages)) return !old.Failed;
+            var next = _latest = new Preparation(messages, timeout, token);
+            if (_active == null)
+            {
+                _active = next;
+                _preparing = Task.Run(() => PrepareLatestAsync(model, next));
+            }
+            else if (!_active.Replaced)
+            {
+                var running = _active;
+                running.Replaced = true;
+                _ = Task.Run(running.Cancel);
+            }
+            return true;
+        }
+    }
+
+    private async Task PrepareLatestAsync(IPreparableDialogueModel model, Preparation next)
+    {
+        while (true)
+        {
+            await PrepareAsync(model, next).ConfigureAwait(false);
+            lock (_cache)
+            {
+                if (_latest == null || _latest == next)
+                {
+                    _active = null;
+                    return;
+                }
+                _active = next = _latest;
+            }
+        }
+    }
+
+    private async Task PrepareAsync(IPreparableDialogueModel model, Preparation next)
+    {
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(next.Token);
+            deadline.CancelAfter(next.Timeout);
+            deadline.Token.ThrowIfCancellationRequested();
+            next.Stop.Token.ThrowIfCancellationRequested();
+            var work = model.PrepareAsync(next.Messages, next.Stop.Token);
+            await Task.WhenAny(work, Task.Delay(Timeout.Infinite, deadline.Token)).ConfigureAwait(false);
+            // 모델의 취소 콜백은 여기, 스레드 풀에서 돈다. 기한이 지나도 모델이 멈출 때까지는 준비 중으로 둔다.
+            if (!work.IsCompleted) next.Cancel();
+            await work.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            lock (_cache) next.Failed = true;
+        }
+    }
 
     internal bool CanGenerate
     {
@@ -53,11 +148,15 @@ public sealed class DialogueService
         // 프롬프트에는 제어 문자가 없어 장면·말투·후보 경계가 서로 섞이지 않는다.
         var cache = _capacity > 0 && prompt.Messages == null;
         var key = !cache ? "" : prompt.Scene + "\0" + prompt.Voice + "\0" + string.Join("\0", prompt.Choices);
+        Preparation? active;
+        Task preparing;
         lock (_cache)
         {
             if (cache && _cache.TryGetValue(key, out var hit)) return new(hit, DialogueSource.Cache);
             if (_busy) return new(fallback, DialogueSource.Busy);
             _busy = true;
+            // 아직 시작하지 않은 준비는 여기서 버려진다.
+            (active, preparing, _latest) = (_active, _preparing, null);
         }
 
         var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -65,11 +164,20 @@ public sealed class DialogueService
         var stop = new CancellationTokenSource();
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
+        var expired = deadline.Token; // deadline을 해제한 뒤에도 취소 여부를 읽을 수 있다.
         var pending = Task.Run(async () =>
         {
             try
             {
-                stop.Token.ThrowIfCancellationRequested();
+                // 읽던 준비 하나만 멈추고 이어서 보낸다. 기다린 시간도 이 요청의 제한 시간에 든다.
+                if (active != null)
+                {
+                    active.Cancel();
+                    await Task.WhenAny(preparing).ConfigureAwait(false);
+                }
+                // stop은 스레드 풀에서 나중에 취소되므로 준비가 먼저 끝날 수 있다. 호출자가 이미 떠난 요청은 원래 조건으로 직접 걸러 낸다.
+                if (cancellationToken.IsCancellationRequested || expired.IsCancellationRequested || timer.ElapsedMilliseconds >= timeout)
+                    return new DialogueResult(fallback, DialogueSource.Timeout);
                 var line = await _model.GenerateAsync(prompt, stop.Token).ConfigureAwait(false);
                 return prompt.Accepts(line) ? new DialogueResult(line!, DialogueSource.Model)
                     : new DialogueResult(fallback, DialogueSource.Invalid);
