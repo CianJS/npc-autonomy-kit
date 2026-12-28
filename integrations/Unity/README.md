@@ -6,4 +6,6 @@ Set **Seconds Per Tick** to 0 when the game owns the clock. Wire Consent Request
 
 CaptureJson stores the NPC alongside your own world save. LoadJson into a fresh component before using it. Restore scene state and availability before Step. The first Step delivers the resumed action with a fresh ticket. Disabling a component cancels its live action and releases its target.
 
+If LoadJson throws on a fresh component, Step returns false until you retry with a valid save. Use a new component to start over.
+
 This package bundles the portable core and requires Unity's Newtonsoft JSON package. Remove any manually copied duplicate DLLs before installing it. Full examples and platform limits are in the repository's docs/engine-adapters.md.

@@ -111,12 +111,15 @@ void UNpcAutonomyComponent::BeginPlay()
 void UNpcAutonomyComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
 {
     Super::TickComponent(DeltaTime, TickType, TickFunction);
+    if (bInitializationFailed) return;
     if (SecondsPerTick <= 0.0f || !Step(SimTick + 1)) SetComponentTickEnabled(false);
 }
 
 bool UNpcAutonomyComponent::InitializeNpc(const FString& SaveJson)
 {
-    if (Handle || !IsRegistered()) return false;
+    if (Handle) return false;
+    bInitializationFailed = true;
+    if (!IsRegistered()) return false;
     if (!Library().Ready())
     {
         UE_LOG(LogTemp, Error, TEXT("NPC Autonomy native library or ABI v1 unavailable."));
@@ -131,6 +134,7 @@ bool UNpcAutonomyComponent::InitializeNpc(const FString& SaveJson)
         UE_LOG(LogTemp, Error, TEXT("NPC Autonomy rejected profile, saved state or conflicting target."));
         return false;
     }
+    bInitializationFailed = false;
     BoundIds.Reset();
     for (const auto& Action : Actions) BoundIds.Add(Action.Id);
     ReadState(Result);
@@ -144,7 +148,7 @@ void UNpcAutonomyComponent::ReadState(const NakState& State)
     LastEventId = State.LastEvent;
     NeedLevel = State.Need;
     Phase = static_cast<ENpcAutonomyPhase>(State.Phase);
-    if (BoundIds.IsValidIndex(State.Index)) ActionId = BoundIds[State.Index];
+    if (Ticket && BoundIds.IsValidIndex(State.Index)) ActionId = BoundIds[State.Index];
     else ActionId.Reset();
 }
 
@@ -177,7 +181,7 @@ bool UNpcAutonomyComponent::Apply(NakCommand Command, int64 Number, int32 Value,
 
 bool UNpcAutonomyComponent::Step(int64 AbsoluteTick)
 {
-    return IsActive() && (Handle || InitializeNpc(FString())) && Apply(NakCommand::Step, AbsoluteTick);
+    return IsActive() && !bInitializationFailed && (Handle || InitializeNpc(FString())) && Apply(NakCommand::Step, AbsoluteTick);
 }
 
 bool UNpcAutonomyComponent::Consent(int64 RequestTicket, bool bGranted)

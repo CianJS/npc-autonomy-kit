@@ -26,12 +26,17 @@ const Bridge = preload("res://addons/npc_autonomy/NpcBridge.cs")
 @export_range(0.0, 60.0, 0.01, "or_greater") var seconds_per_tick: float = 1.0
 
 var _actor: RefCounted
+var _initialization_failed := false
+var _in_tree := false
 var _elapsed: float
 var _notified: int
 
 
 func initialize(save: String = "") -> bool:
-	if _actor != null or actions.has(null) or memories.has(null):
+	if _actor != null:
+		return false
+	_initialization_failed = true
+	if actions.has(null) or memories.has(null):
 		return false
 	var profile := {
 		"Game": game, "Id": actor_id, "Personality": personality,
@@ -43,11 +48,16 @@ func initialize(save: String = "") -> bool:
 	if not candidate.Open(JSON.stringify(profile), save, board):
 		return false
 	_actor = candidate
+	_initialization_failed = false
 	return true
 
 
+func _enter_tree() -> void:
+	_in_tree = true
+
+
 func _process(delta: float) -> void:
-	if seconds_per_tick <= 0:
+	if seconds_per_tick <= 0 or _initialization_failed:
 		return
 	_elapsed += delta
 	if _elapsed >= seconds_per_tick:
@@ -58,13 +68,15 @@ func _process(delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	# is_inside_tree() is still true inside synchronous cancellation callbacks.
+	_in_tree = false
 	_elapsed = 0.0
 	if ticket() != 0:
 		cancel(ticket())
 
 
 func step(tick: int) -> bool:
-	if not is_inside_tree() or (_actor == null and not initialize()) or not _actor.Step(tick):
+	if not _in_tree or _initialization_failed or (_actor == null and not initialize()) or not _actor.Step(tick):
 		return false
 	_notify()
 	return true

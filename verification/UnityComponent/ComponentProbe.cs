@@ -66,11 +66,19 @@ public sealed class ComponentProbe : MonoBehaviour
         Check(a.AllowRetry(preferred) && a.Step(2) && count == 2 && a.Consent(request, true), "retry");
         Check(a.Phase == ActorPhase.Running && started != request && !a.Finish(request, true), "stale consent");
         var save = a.CaptureJson();
+        bool restarted = false;
+        a.ActionCancelled.AddListener((_, __) => restarted = a.Step(2));
         a.enabled = false;
-        Check(cancelled == started && !a.Finish(started, true), "release on disable");
+        Check(cancelled == started && !restarted && !a.Finish(started, true), "release on disable");
         var loaded = Create("민호");
         long resumed = 0;
         loaded.ActionStarted.AddListener((id, t) => resumed = t);
+        loaded.Profile.Game = "other";
+        bool rejected = false;
+        try { loaded.LoadJson(save); }
+        catch (System.IO.InvalidDataException) { rejected = true; }
+        loaded.Profile.Game = game;
+        Check(rejected && !loaded.Step(2) && loaded.Ticket == 0, "rejected save started a new actor");
         loaded.LoadJson(save);
         Check(loaded.Step(2) && resumed != 0 && resumed != started && !loaded.Finish(started, true), "load");
         Check(loaded.Finish(resumed, true, 80) && !loaded.Finish(resumed, true), "double finish");

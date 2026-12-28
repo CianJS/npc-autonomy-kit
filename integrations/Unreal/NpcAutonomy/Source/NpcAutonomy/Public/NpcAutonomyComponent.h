@@ -94,6 +94,7 @@ protected:
 
 private:
     int64 Handle = 0;
+    bool bInitializationFailed = false;
     int64 Notified = 0;
     TArray<FString> BoundIds;
     bool Apply(NakCommand Command, int64 Number = 0, int32 Value = 0, int32 Rating = 0, const FString& Key = FString());

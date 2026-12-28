@@ -77,7 +77,31 @@ func verify_change(fields: PackedStringArray) -> bool:
 	return ok
 
 
+func verify_lifecycle() -> void:
+	var npc := make_npc("Cafe", "owner", "brew", "wash")
+	assert(npc.step(0) and npc.consent(npc.ticket(), true))
+	var save := npc.capture_json()
+	var reentry := []
+	npc.action_cancelled.connect(func(_id, _token): reentry.append(npc.step(1)))
+	remove_child(npc)
+	assert(reentry == [false] and npc.ticket() == 0)
+	var back := make_npc("Cafe", "owner", "brew", "wash")
+	back.actions.append(null)
+	assert(not back.initialize(save))
+	back.actions.pop_back()
+	back.seconds_per_tick = 1
+	back._process(1.0)
+	assert(not back.step(1) and back.ticket() == 0)
+	assert(back.initialize(save) and back.step(1) and back.action_id() == "brew")
+	back.free()
+	add_child(npc)
+	assert(npc.step(2) and npc.ticket() != 0)
+	npc.free()
+	assert(reentry == [false, false])
+
+
 func verify() -> void:
+	verify_lifecycle()
 	var cases := FileAccess.get_file_as_string("res://Games.txt").strip_edges().split("\n")
 	assert(cases.size() == 7)
 	for line in cases:

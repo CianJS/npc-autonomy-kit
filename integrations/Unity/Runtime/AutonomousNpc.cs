@@ -23,6 +23,7 @@ namespace Npc.Unity
         public ActionEvent ActionCancelled = new ActionEvent();
 
         private EngineAgent actor;
+        private bool restoreFailed;
         private long notified;
         private float elapsed;
 
@@ -32,24 +33,29 @@ namespace Npc.Unity
         public int NeedLevel => Actor.NeedLevel;
         public ActorPhase Phase => actor?.Phase ?? ActorPhase.Idle;
         public string ActionId => actor?.ActionId ?? "";
-        private EngineAgent Actor => actor ??= new EngineAgent(Profile, Board?.Reservations);
+        private EngineAgent Actor => actor ??= restoreFailed
+            ? throw new InvalidOperationException("Retry LoadJson before using this component.")
+            : new EngineAgent(Profile, Board?.Reservations);
 
         // Restore before starting the clock. Recheck world availability before the first Step.
         public void LoadJson(string json)
         {
             if (actor != null) throw new InvalidOperationException("Restore into a new component before use.");
+            // A rejected save must never turn into a fresh game on the next tick.
+            restoreFailed = true;
             var save = JsonConvert.DeserializeObject<ActorSave>(json, new JsonSerializerSettings
             {
                 TypeNameHandling = TypeNameHandling.None, CheckAdditionalContent = true, MaxDepth = 64
             });
             actor = new EngineAgent(Profile, Board?.Reservations, save ?? throw new InvalidDataException("Missing NPC data."));
+            restoreFailed = false;
         }
 
         public string CaptureJson() => JsonConvert.SerializeObject(Actor.Capture());
 
         private void Update()
         {
-            if (SecondsPerTick <= 0) return;
+            if (restoreFailed || SecondsPerTick <= 0) return;
             elapsed += Time.deltaTime;
             if (elapsed < SecondsPerTick) return;
             elapsed = 0; // One decision at most per frame, even after a stall.
@@ -59,7 +65,7 @@ namespace Npc.Unity
 
         public bool Step(long tick)
         {
-            if (!isActiveAndEnabled || !Actor.Step(tick)) return false;
+            if (!isActiveAndEnabled || restoreFailed || !Actor.Step(tick)) return false;
             Notify();
             return true;
         }
