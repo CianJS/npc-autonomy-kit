@@ -1,4 +1,4 @@
-# NPC Autonomy Kit 1.0.0
+# NPC Autonomy Kit
 
 [한국어](README.md) · [Report a bug](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml) · [Suggest a change](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
@@ -6,7 +6,21 @@
 
 Give a C# game character a set of possible actions, and let them choose based on experience, trust, and emotion. In the inn sample, Nuri greets guests when you carry a tray. Greet them yourself and she clears the table. Turn down her requests for help twice and she proposes another way to share the work.
 
-The game defines goals and valid actions, advances time, and applies the result. The kit handles choice, reservations, interruptions, cooperation, memory, and restoring an agent. The core runs without a game engine, model, GPU, or network connection.
+## Do I need an LLM?
+
+The game defines what NPCs can see and do, checks success and applies results. The kit handles decisions, reservations, interruptions, cooperation, memory and restoring an agent. The C# core runs without a game engine, GPU, model or network. It also works in games without combat.
+
+| What should the NPC do? | Where to start |
+| --- | --- |
+| Notice a rush and step in to help | Use [incident responses](docs/ports.md#본-일에-스스로-나서기) without a model. |
+| Finish an order by another route when supplies run out | Give the [planner](docs/ports.md#여러-단계를-스스로-이어-가기) action requirements and effects. It can combine them without a scripted sequence. |
+| Recall yesterday’s gift and reply in their own voice | Connect [local dialogue generation](#optional-local-dialogue) and provide memories and context. Authored lines also work. |
+
+Incident responses and multi-step planning require a source build.
+
+**Does a model solve more problems?** In [PR #6](https://github.com/CianJS/npc-autonomy-kit/pull/6), both approaches solved all 14 test scenarios across seven genres. In a separate test we changed each courier's personality description from hurried to frugal. Without a model, all four kept their original modes of travel. With the model, three switched from a paid rental bike to walking.
+
+Build the source in PR #6 to try this strategy feature. [Choices, latency, failure cases and reproducible examples in Korean](https://github.com/CianJS/npc-autonomy-kit/blob/500c6c7f26d6952285e2547bd6353c11d8e1a1aa/docs/llm-comparison.md)
 
 ## Try the inn
 
