@@ -1,0 +1,91 @@
+[
+  {
+    "name": "바쁜 카페",
+    "goal": "coffee",
+    "personality": "마감까지 남은 비상 전력은 함부로 쓰지 않는 바리스타",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "power", "min": 1 }] },
+    "facts": { "done": 0, "power": 1, "ground": 0, "beans": 1, "pouch": 1, "cup": 0, "task1": 0, "task2": 0, "task3": 0, "task4": 0, "task5": 0, "task6": 0, "task7": 0, "task8": 0, "task9": 0, "task10": 0 },
+    "names": { "done": "커피 제공", "power": "비상 전력", "ground": "분쇄 원두", "beans": "통원두", "pouch": "원두 가루 봉지", "cup": "준비된 커피", "task1": "바닥 쓸기 완료", "task2": "메뉴판 닦기 완료", "task3": "의자 정렬 완료", "task4": "테이블보 교체 완료", "task5": "화분에 물 주기 완료", "task6": "쓰레기통 비우기 완료", "task7": "냅킨 채우기 완료", "task8": "우편물 정리 완료", "task9": "영수증 용지 교체 완료", "task10": "창문 닫기 완료" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "손님에게 커피 내기",
+        "step": { "requires": [{ "fact": "cup", "min": 1 }], "effects": [{ "fact": "cup", "value": -1 }, { "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "주문대", "can": ["destination"] },
+      { "id": "grinder", "label": "수동 분쇄기", "can": ["grind"] },
+      { "id": "pack", "label": "밀봉 원두", "can": ["unseal"] },
+      { "id": "filter", "label": "핸드 드리퍼", "can": ["brew"] },
+      { "id": "machine", "label": "자동 추출기", "can": ["motor"] }
+    ],
+    "verbs": [
+      { "id": "grind", "label": "{tool}로 통원두 갈기", "slots": [{ "role": "tool", "can": ["grind"] }],
+        "requires": [{ "fact": "beans", "min": 1 }, { "fact": "ground", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "beans", "value": -1 }, { "fact": "ground", "value": 1, "set": true }] },
+      { "id": "unseal", "label": "{tool} 가루 봉지 열기", "slots": [{ "role": "tool", "can": ["unseal"] }],
+        "requires": [{ "fact": "pouch", "min": 1 }, { "fact": "ground", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "pouch", "value": -1 }, { "fact": "ground", "value": 1, "set": true }] },
+      { "id": "brew", "label": "{tool}로 커피 내리기", "slots": [{ "role": "tool", "can": ["brew"] }],
+        "requires": [{ "fact": "ground", "min": 1 }, { "fact": "cup", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "ground", "value": -1 }, { "fact": "cup", "value": 1, "set": true }] },
+      { "id": "motor", "label": "{tool}로 바로 추출하기", "slots": [{ "role": "tool", "can": ["motor"] }],
+        "requires": [{ "fact": "power", "min": 1 }, { "fact": "beans", "min": 1 }, { "fact": "cup", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "beans", "value": -1 }, { "fact": "power", "value": -1 }, { "fact": "cup", "value": 1, "set": true }] }
+    ],
+    "extras": [
+      { "id": "task1", "targetId": null, "label": "바닥 쓸기",
+        "step": { "requires": [{ "fact": "task1", "min": 0, "max": 0 }], "effects": [{ "fact": "task1", "value": 1, "set": true }] } },
+      { "id": "task2", "targetId": null, "label": "메뉴판 닦기",
+        "step": { "requires": [{ "fact": "task2", "min": 0, "max": 0 }], "effects": [{ "fact": "task2", "value": 1, "set": true }] } },
+      { "id": "task3", "targetId": null, "label": "의자 정렬",
+        "step": { "requires": [{ "fact": "task3", "min": 0, "max": 0 }], "effects": [{ "fact": "task3", "value": 1, "set": true }] } },
+      { "id": "task4", "targetId": null, "label": "테이블보 교체",
+        "step": { "requires": [{ "fact": "task4", "min": 0, "max": 0 }], "effects": [{ "fact": "task4", "value": 1, "set": true }] } },
+      { "id": "task5", "targetId": null, "label": "화분에 물 주기",
+        "step": { "requires": [{ "fact": "task5", "min": 0, "max": 0 }], "effects": [{ "fact": "task5", "value": 1, "set": true }] } },
+      { "id": "task6", "targetId": null, "label": "쓰레기통 비우기",
+        "step": { "requires": [{ "fact": "task6", "min": 0, "max": 0 }], "effects": [{ "fact": "task6", "value": 1, "set": true }] } },
+      { "id": "task7", "targetId": null, "label": "냅킨 채우기",
+        "step": { "requires": [{ "fact": "task7", "min": 0, "max": 0 }], "effects": [{ "fact": "task7", "value": 1, "set": true }] } },
+      { "id": "task8", "targetId": null, "label": "우편물 정리",
+        "step": { "requires": [{ "fact": "task8", "min": 0, "max": 0 }], "effects": [{ "fact": "task8", "value": 1, "set": true }] } },
+      { "id": "task9", "targetId": null, "label": "영수증 용지 교체",
+        "step": { "requires": [{ "fact": "task9", "min": 0, "max": 0 }], "effects": [{ "fact": "task9", "value": 1, "set": true }] } },
+      { "id": "task10", "targetId": null, "label": "창문 닫기",
+        "step": { "requires": [{ "fact": "task10", "min": 0, "max": 0 }], "effects": [{ "fact": "task10", "value": 1, "set": true }] } }
+    ]
+  },
+  {
+    "name": "재료 소진",
+    "goal": "coffee",
+    "personality": "마감까지 남은 비상 전력은 함부로 쓰지 않는 바리스타",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "power", "min": 1 }] },
+    "facts": { "done": 0, "power": 1, "ground": 0, "beans": 0, "pouch": 0, "cup": 0 },
+    "names": { "done": "커피 제공", "power": "비상 전력", "ground": "분쇄 원두", "beans": "통원두", "pouch": "원두 가루 봉지", "cup": "준비된 커피" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "손님에게 커피 내기",
+        "step": { "requires": [{ "fact": "cup", "min": 1 }], "effects": [{ "fact": "cup", "value": -1 }, { "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "주문대", "can": ["destination"] },
+      { "id": "grinder", "label": "수동 분쇄기", "can": ["grind"] },
+      { "id": "pack", "label": "밀봉 원두", "can": ["unseal"] },
+      { "id": "filter", "label": "핸드 드리퍼", "can": ["brew"] },
+      { "id": "machine", "label": "자동 추출기", "can": ["motor"] }
+    ],
+    "verbs": [
+      { "id": "grind", "label": "{tool}로 통원두 갈기", "slots": [{ "role": "tool", "can": ["grind"] }],
+        "requires": [{ "fact": "beans", "min": 1 }, { "fact": "ground", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "beans", "value": -1 }, { "fact": "ground", "value": 1, "set": true }] },
+      { "id": "unseal", "label": "{tool} 가루 봉지 열기", "slots": [{ "role": "tool", "can": ["unseal"] }],
+        "requires": [{ "fact": "pouch", "min": 1 }, { "fact": "ground", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "pouch", "value": -1 }, { "fact": "ground", "value": 1, "set": true }] },
+      { "id": "brew", "label": "{tool}로 커피 내리기", "slots": [{ "role": "tool", "can": ["brew"] }],
+        "requires": [{ "fact": "ground", "min": 1 }, { "fact": "cup", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "ground", "value": -1 }, { "fact": "cup", "value": 1, "set": true }] },
+      { "id": "motor", "label": "{tool}로 바로 추출하기", "slots": [{ "role": "tool", "can": ["motor"] }],
+        "requires": [{ "fact": "power", "min": 1 }, { "fact": "beans", "min": 1 }, { "fact": "cup", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "beans", "value": -1 }, { "fact": "power", "value": -1 }, { "fact": "cup", "value": 1, "set": true }] }
+    ],
+    "noSolutionExpected": true
+  }
+]

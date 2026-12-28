@@ -2,20 +2,30 @@
 
 [한국어](README.md) · [Report a bug](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=bug_report.yml) · [Suggest a change](https://github.com/CianJS/npc-autonomy-kit/issues/new?template=feature_request.yml) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
-> **The public release and this source are different builds.** The release to download is [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0). This source is an unpublished **1.0.1 local candidate** that has not been approved for release. You have to build it yourself, and there are no 1.0.1 files to download. To try it, use a separate NuGet feed and cache. See [saves and going back to 1.0.0](#saves-and-going-back-to-100), the [candidate notes](docs/release-1.0.1.md) and the [verified scope and remaining failures](docs/integration-1.0.md) (both in Korean).
+> **[Download v1.0.0](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0).** This branch contains the 1.0 improvements under review in [PR #6](https://github.com/CianJS/npc-autonomy-kit/pull/6). Its `1.0.1` package version is for source builds. Use a separate NuGet feed and cache. Back up existing saves first. The public release cannot read schema 3 saves. See [save compatibility](#saves-and-going-back-to-100), [candidate notes](docs/release-1.0.1.md) and [remaining checks](docs/integration-1.0.md).
 
 Give a C# game character a set of possible actions, and let them choose based on experience, trust, and emotion. In the inn sample, Nuri greets guests when you carry a tray. Greet them yourself and she clears the table. Turn down her requests for help twice and she proposes another way to share the work.
 
 The game defines goals and valid actions, advances time, and applies the result. The kit handles choice, reservations, interruptions, cooperation, memory, and restoring an agent. The core runs without a game engine, model, GPU, or network connection.
 
-This source candidate adds optional [strategy requests](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기). When the usual plan fails, describe what nearby objects can do. The kit links necessary steps and asks a local model to choose or decline when several actions fit. The game checks each action and its effects. A confirmed strategy can be recalled offline. Games can enable a [bounded search](verification/UnityRender/strategy-load.md) to find a new plan when inference would be too costly. Call `await StrategyAdvisor.PrepareAsync()` during loading to prepare the decision and request code before gameplay. [Try a new scene from JSON](verification/StrategyTrial/README.md).
+## When does a local LLM help?
+
+**Start with the model-free planner.** If everyday jobs leave a goal blocked, the game can supply extra actions and nearby objects. Enable `new StrategyAdvisor(planWhenDeferred: true)` for a bounded search by action cost. With a local model connected, the kit works backwards from the goal. Only when multiple candidates remain does the model choose one or decline. The game still checks consent and applies each effect.
+
+| Scene tested in this branch | Bounded search without a model | Local LLM enabled |
+| --- | --- | --- |
+| A canal closes before food can reach a village | Make three mule trips, then distribute food | Same sequence, zero inference calls |
+| Change four couriers from hurried to frugal | All four keep their original routes | Three switch from paid bike rental to walking |
+| Ask Nuri to tidy the storeroom when she has evening plans | She declines once and keeps sweeping | Same decision, with a freshly worded explanation |
+
+Both configurations completed 14/14 scenarios across seven genres. They followed identical steps in 13. In separate tests, a busy café exhausted the short search and a five-beat count-in exceeded the four-call model limit. The regular planner solved both when given all actions up front. [Results, timings and reproduction steps in Korean](docs/llm-comparison.md) · [Strategy API](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기) · [Try the JSON scenes](verification/StrategyTrial/README.md).
 
 ## Try the inn
 
 Install Git and the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). The first build may contact NuGet.
 
 ```sh
-git clone https://github.com/CianJS/npc-autonomy-kit.git
+git clone --branch feat/npc-autonomy-1.0.1 https://github.com/CianJS/npc-autonomy-kit.git
 cd npc-autonomy-kit
 dotnet build src/Npc.Autonomy -c Release
 dotnet run --project samples/Inn -c Release -- --verify

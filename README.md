@@ -4,20 +4,30 @@
 
 [1.0.0 다운로드](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) · [English quick start](README.en.md) · [게임에 연결하기](docs/ports.md) · [생성 대화](docs/conversation.md) · [이슈 등록](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose) · [기여하기](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
-> **공개판과 검토용 코드는 다릅니다.** 내려받아 쓸 수 있는 공개판은 [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)입니다. 이 소스는 발행하지 않은 **1.0.1 로컬 후보**이며 배포 승인을 받지 않았습니다. 직접 빌드해야 하고 내려받을 1.0.1 파일은 없습니다. 시험할 때는 별도 NuGet 피드와 캐시를 쓰세요. .NET 시험에서는 공개판 DLL이 쓴 저장을 이어 갔지만 모든 게임의 저장을 확인한 것은 아닙니다. 새 기능을 쓴 저장은 스키마 3이라 공개판에서 열리지 않습니다. 기존 저장을 백업하고 별도 슬롯을 쓰세요. [빌드 구분과 되돌아가는 방법](docs/release-1.0.1.md) · [검증 범위와 남은 실패](docs/integration-1.0.md)
+> **[다운로드는 v1.0.0](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)입니다.** 이 브랜치는 [PR #6](https://github.com/CianJS/npc-autonomy-kit/pull/6)에서 검토 중인 1.0 개선판입니다. 패키지 버전은 `1.0.1`이고 직접 빌드해야 합니다. 별도 NuGet 피드와 캐시를 사용하고 기존 저장을 백업하세요. 새 기능을 쓴 스키마 3 저장은 공개판에서 열리지 않습니다. [빌드와 저장 호환성](docs/release-1.0.1.md) · [남은 검증 항목](docs/integration-1.0.md)
 
 여관 주인이 쟁반을 들고 나오면 직원 누리가 손님을 맞습니다. 주인이 먼저 손님을 맞으면 누리는 빈 그릇을 치웁니다. 혼자 몇 번 더 상을 나른 누리가 도와 달라고 했을 때 계속 거절하면, 이번엔 **“그럼 계산대에서 장부 보면서 셈만 받아 주실래요?”** 하고 제안합니다.
 
 게임은 할 수 있는 일과 성공 조건을 정합니다. 키트는 그 안에서 기억, 감정, 신뢰와 경험을 반영해 다음 행동을 고릅니다. **기본 동작에는 게임 엔진, GPU, 언어 모델, 네트워크가 필요 없습니다.** 대사를 직접 생성하려면 선택형 로컬 모델을 연결합니다.
 
-이 소스에서 [막힌 목표에 새 방법을 묻는 기능](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기)을 선택할 수 있습니다. 게임이 사물의 쓰임과 기본 동작을 알려 주면 키트가 필요한 단계를 연결하고, 선택지가 여러 개일 때 로컬 모델이 그중 하나를 고르거나 거절합니다. 게임이 실제 효과를 확인한 순서는 모델 없이 다시 쓸 수 있습니다. 추론 여유가 없을 때도 새 순서를 찾으려면 [제한된 탐색](verification/UnityRender/strategy-load.md)을 켤 수 있습니다. 게임 로딩 중 `await StrategyAdvisor.PrepareAsync()`를 호출하면 첫 판단과 요청 코드를 미리 준비할 수 있습니다. [직접 장면을 바꿔 시험하기](verification/StrategyTrial/README.md)
+## 막힌 목표를 풀 때 LLM이 필요한가요?
+
+**먼저 모델 없이 시작하세요.** 평소 임무로 길을 찾지 못하면 게임이 주변 물건과 추가 행동을 알려 줍니다. `new StrategyAdvisor(planWhenDeferred: true)`를 쓰면 키트가 비용을 따져 새로운 순서를 찾습니다. 로컬 LLM을 연결하면 키트가 후보를 좁힌 뒤 여러 선택지가 남을 때만 모델이 하나를 고르거나 거절합니다. 실제 실행과 동의 확인은 게임이 맡습니다.
+
+| 이 소스에서 확인한 장면 | 모델 없이 짧게 탐색 | 로컬 LLM 연결 |
+| --- | --- | --- |
+| 수로가 막힌 마을에 식량 보내기 | 노새로 세 번 운반한 뒤 배급 | 같은 순서로 완료, 추론 0회 |
+| 편지 배달을 서두르던 4명의 성격을 절약형으로 바꾸기 | 4명 모두 기존 이동 수단 유지 | 3명이 유료 자전거에서 무료 도보로 변경 |
+| 온천 약속이 있는 누리에게 창고 정리 부탁하기 | 한 번 거절하고 마당을 계속 씀 | 똑같이 행동하며 거절 이유를 새 대사로 표현 |
+
+7개 장르의 14개 상황에서 양쪽 모두 목표를 달성했고 13개는 순서도 같았습니다. 별도 실험에서 바쁜 카페는 짧은 탐색이 한도에 걸렸고, 다섯 박 합주는 모델 요청 한도를 넘었습니다. 모든 행동을 미리 받은 일반 계획기는 두 문제 모두 해결했습니다. [비교 결과와 CPU·GPU 응답 시간](docs/llm-comparison.md) · [연동 방법](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기) · [장면 직접 바꿔 보기](verification/StrategyTrial/README.md)
 
 ## 여관에서 첫 선택 해 보기
 
 [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)와 Git이 필요합니다. 처음 빌드할 때 NuGet에 접속할 수 있습니다.
 
 ```sh
-git clone https://github.com/CianJS/npc-autonomy-kit.git
+git clone --branch feat/npc-autonomy-1.0.1 https://github.com/CianJS/npc-autonomy-kit.git
 cd npc-autonomy-kit
 dotnet build src/Npc.Autonomy -c Release
 dotnet run --project samples/Inn -c Release -- --play

@@ -1,16 +1,18 @@
-# 1.0.1 로컬 후보
+# 1.0.1 소스 후보
 
 [저장·불러오기](ports.md#4-저장불러오기와-버전-변경) · [설치](install.md) · [1.0 통합 기록](integration-1.0.md)
 
-**발행하지 않은 로컬 후보다.** 태그, GitHub 릴리스, 내려받기 링크가 없고 배포 승인도 받지 않았다. 내려받을 수 있는 공개판은 계속 [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)이다.
+**[PR #6](https://github.com/CianJS/npc-autonomy-kit/pull/6)에서 검토 중인 1.0 개선판**의 패키지 버전은 `1.0.1`이다. 소스에서 직접 빌드해야 하며 배포 승인을 받지 않았다. 내려받을 수 있는 공개판은 [`v1.0.0`](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)이다.
+
+`7fbcfc7`에서 추가한 사물과 행동의 조합, 거절 기록, 첫 요청 준비는 [모델 사용 전후 비교](llm-comparison.md)와 [전략 실행기](../verification/StrategyTrial/README.md)에서 확인할 수 있다. 아래의 이전 빌드 해시와 엔진 측정값은 각 검사 시점에만 해당한다.
 
 ## 어느 빌드인지 구분하기
 
 | 빌드 | 소스 | 패키지 버전 | 확인할 값 |
 | --- | --- | --- | --- |
 | 공개판 | 태그 `v1.0.0`, 커밋 `2b31beb` | 1.0.0 | ZIP `34260af1…035f`, 단일 DLL `AA640185…B222`, 모듈판 `Npc.Autonomy.dll` `6714AEBF…0495` |
-| 합쳐진 `main` | 커밋 `a2bf6e5` | 1.0.0 그대로 | 공개판과 번호만 같은 다른 코드다. 패키지로 발행한 적이 없다. |
-| 이 후보 | `a2bf6e5`에 로컬 변경을 더한 것 | 1.0.1 | `Pack-Release.ps1`이 만드는 `BUILD.json`과 `SOURCE.sha256` |
+| PR의 기준 소스 | 커밋 `a2bf6e5` | 1.0.0 | 같은 버전 번호를 쓰는 별도 빌드이며 패키지로 발행하지 않았다. |
+| 이 후보 | `feat/npc-autonomy-1.0.1` 브랜치 | 1.0.1 | `Pack-Release.ps1`이 만드는 `BUILD.json`과 `SOURCE.sha256` |
 
 `BUILD.json`에는 기준 커밋, 로컬 변경 여부, 소스 목록의 SHA-256, 두 DLL의 SHA-256이 들어간다. `SHA256SUMS`는 ZIP, NuGet 패키지 두 개와 이 두 파일을 모두 포함한다. 로컬 변경이 있으면 커밋 번호만으로는 같은 소스인지 알 수 없으므로 소스 목록의 해시를 비교한다.
 
@@ -134,6 +136,6 @@ Unity 6000.7.0f1의 숨긴 창에서 3840x2160, 4x MSAA, 렌더링 9회인 고�
 ## 남은 실패와 확인하지 않은 것
 
 - [통합 기록의 남은 실패](integration-1.0.md#남은-실패)는 그대로다. 앞선 렌더링 비교의 실패와 카페 `supplier_teaches`의 고정 기록 불일치가 포함된다.
-- Linux와 실제 저사양 PC.
+- Linux의 실제 모델 실행과 실제 저사양 PC. GitHub Actions의 Linux 장르 이식 검사는 모델 없이 동작한다.
 - 위 표에 없는 엔진 버전, 플랫폼, 모델과 IL2CPP.
 - 공개판과 저장을 주고받을 때의 Unity 직렬화기, 플레이어, IL2CPP, Godot. 공개판과의 교환 결과는 .NET의 System.Text.Json으로 얻었다.

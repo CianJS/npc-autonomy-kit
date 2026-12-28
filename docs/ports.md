@@ -217,6 +217,17 @@ npc.Pursue(jobs, Valid, Facts());            // 바뀐 사실에서 다시 찾�
 
 #### 막힌 목표의 순서를 로컬 모델에 묻기
 
+[모델 사용 전후의 실제 선택과 지연](llm-comparison.md)을 기준으로 결정한다. 대화 생성은 아래의 행동 제안과 별도로 연결한다.
+
+| 게임이 원하는 동작 | 설정 |
+| --- | --- |
+| 평소 업무만으로 계획하고 다시 판단 | `npc.Pursue`로 시작한다. 경로가 있으면 별도 요청이 필요 없다. |
+| 모델을 쓰지 않고 주변 사물로 새 경로 탐색 | `new StrategyAdvisor(planWhenDeferred: true)`를 사용한다. 아래 코드에서는 `model` 생성과 전달을 생략한다. |
+| 여유가 있을 때만 여러 후보 중 하나를 모델에 질문 | `new StrategyAdvisor(model, dialogue: dialogue, planWhenDeferred: true)`를 만들고 `spareTime`에 게임의 여유 여부를 넘긴다. |
+| 기억해 둔 순서만 재사용 | `new StrategyAdvisor()`를 만들고 `TryRequest`에 이전에 확인한 `StrategyMemory`를 전달한다. |
+
+`spareTime`은 게임이 결정한다. 짧은 탐색은 모델을 생략한 경우와 게임이 추론을 보류한 경우에만 동작한다. 거절이나 시간 초과 뒤에 두 경로를 연달아 실행하지 않는다.
+
 선택 사항이다. `Plan.Impasses`에 오른 목표에 대해서만 기본 행동의 순서를 비동기로 묻는다. **`TryRequest`는 제안만 받는다.** 틀린 순서일 수 있으므로 게임이 그대로 실행하면 안 된다. 따르게 하려면 [`NpcDriver.Follow`](#확인한-제안을-따르게-하기)를 쓴다. 아래에서 `npc`, `jobs`, `Valid`, `Facts`는 위 예제의 것이고 `offered`, `NameOf`, `frameHasRoom`은 게임이 준다.
 
 ```csharp

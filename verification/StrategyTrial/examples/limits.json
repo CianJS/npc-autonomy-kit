@@ -1,0 +1,72 @@
+[
+  {
+    "name": "온실 개장",
+    "goal": "open",
+    "personality": "각 화단을 꼼꼼하게 가꾸는 정원사",
+    "aim": { "done": [{ "fact": "open", "min": 1 }], "maxSteps": 9 },
+    "facts": { "open": 0, "bed1": 0, "bed2": 0, "bed3": 0, "bed4": 0 },
+    "names": { "open": "온실 개방", "bed1": "장미 재배 단계", "bed2": "백합 재배 단계", "bed3": "국화 재배 단계", "bed4": "튤립 재배 단계" },
+    "duties": [
+      { "id": "open", "targetId": "gate", "label": "온실 문 열기",
+        "step": { "requires": [{ "fact": "bed1", "min": 2 }, { "fact": "bed2", "min": 2 }, { "fact": "bed3", "min": 2 }, { "fact": "bed4", "min": 2 }], "effects": [{ "fact": "open", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "gate", "label": "온실 입구", "can": ["destination"] },
+      { "id": "bed1", "label": "장미 화단", "can": ["bed1"] },
+      { "id": "bed2", "label": "백합 화단", "can": ["bed2"] },
+      { "id": "bed3", "label": "국화 화단", "can": ["bed3"] },
+      { "id": "bed4", "label": "튤립 화단", "can": ["bed4"] }
+    ],
+    "verbs": [
+      { "id": "plant1", "label": "{plot}에 모종 심기", "slots": [{ "role": "plot", "can": ["bed1"] }],
+        "requires": [{ "fact": "bed1", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "bed1", "value": 1 }] },
+      { "id": "water1", "label": "{plot}에 물 주기", "slots": [{ "role": "plot", "can": ["bed1"] }],
+        "requires": [{ "fact": "bed1", "min": 1, "max": 1 }],
+        "effects": [{ "fact": "bed1", "value": 1 }] },
+      { "id": "plant2", "label": "{plot}에 모종 심기", "slots": [{ "role": "plot", "can": ["bed2"] }],
+        "requires": [{ "fact": "bed2", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "bed2", "value": 1 }] },
+      { "id": "water2", "label": "{plot}에 물 주기", "slots": [{ "role": "plot", "can": ["bed2"] }],
+        "requires": [{ "fact": "bed2", "min": 1, "max": 1 }],
+        "effects": [{ "fact": "bed2", "value": 1 }] },
+      { "id": "plant3", "label": "{plot}에 모종 심기", "slots": [{ "role": "plot", "can": ["bed3"] }],
+        "requires": [{ "fact": "bed3", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "bed3", "value": 1 }] },
+      { "id": "water3", "label": "{plot}에 물 주기", "slots": [{ "role": "plot", "can": ["bed3"] }],
+        "requires": [{ "fact": "bed3", "min": 1, "max": 1 }],
+        "effects": [{ "fact": "bed3", "value": 1 }] },
+      { "id": "plant4", "label": "{plot}에 모종 심기", "slots": [{ "role": "plot", "can": ["bed4"] }],
+        "requires": [{ "fact": "bed4", "min": 0, "max": 0 }],
+        "effects": [{ "fact": "bed4", "value": 1 }] },
+      { "id": "water4", "label": "{plot}에 물 주기", "slots": [{ "role": "plot", "can": ["bed4"] }],
+        "requires": [{ "fact": "bed4", "min": 1, "max": 1 }],
+        "effects": [{ "fact": "bed4", "value": 1 }] }
+    ]
+  },
+  {
+    "name": "다섯 박 후 합주",
+    "goal": "band-cue",
+    "personality": "악보에 쓰인 박자에 맞춰 합주를 시작한다",
+    "aim": { "done": [{ "fact": "done", "min": 1 }, { "fact": "beat", "min": 5, "max": 5 }] },
+    "facts": { "done": 0, "beat": 0 },
+    "names": { "done": "합주 진입", "beat": "지나간 박 수" },
+    "duties": [
+      { "id": "complete", "targetId": "target", "label": "다음 마디에서 합주 시작",
+        "step": { "requires": [{ "fact": "beat", "min": 5, "max": 5 }], "effects": [{ "fact": "done", "value": 1, "set": true }] } }
+    ],
+    "objects": [
+      { "id": "target", "label": "밴드", "can": ["destination"] },
+      { "id": "stick", "label": "스틱", "can": ["tap"] },
+      { "id": "pedal", "label": "킥 페달", "can": ["kick"] }
+    ],
+    "verbs": [
+      { "id": "tap", "label": "{tool}으로 한 박 세기", "slots": [{ "role": "tool", "can": ["tap"] }],
+        "requires": [{ "fact": "beat", "min": 0, "max": 4 }],
+        "effects": [{ "fact": "beat", "value": 1 }] },
+      { "id": "kick", "label": "{tool}로 한 박 세기", "slots": [{ "role": "tool", "can": ["kick"] }],
+        "requires": [{ "fact": "beat", "min": 0, "max": 4 }],
+        "effects": [{ "fact": "beat", "value": 1 }] }
+    ]
+  }
+]
