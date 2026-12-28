@@ -12,12 +12,13 @@ Give a C# game character a set of possible actions, and let them choose based on
 
 | Environment | Integration | Tested configuration |
 | --- | --- | --- |
-| Unity 6 with C# | Copy the core package into `Packages`. | Unity 6000.7.0f1 on Windows x64, hidden player with behavior, save and dialogue checks. |
-| Godot .NET with C# | Reference `Npc.Autonomy.dll`. | Godot 4.8 .NET on Windows x64, headless tests across seven genres with dialogue. |
+| Unity 6 | [UPM and Inspector](integrations/Unity/README.md) | Windows x64 Mono and Linux x64 IL2CPP players, seven genres with save and restore. |
+| Godot 4.8 .NET | [GDScript add-on](integrations/Godot/addons/npc_autonomy/README.md) or C# DLL reference | Editor registration and headless GDScript on Windows and Linux x64. |
+| Unreal Engine 5 | [C++ source plugin and Blueprint component](integrations/Unreal/NpcAutonomy/README.md) | Experimental. Linux x64 native ABI tested from C++. Unreal Editor, UHT and Blueprints remain unverified. |
 | Other C# hosts | Choose the portable DLL or the separate .NET 10 modules. | Windows build and package tests, plus seven genres on Ubuntu with both formats on .NET 10 and 11. |
-| Optional local LLM | Add `Npc.LocalLlm` alongside the core. | CPU and Vulkan GPU inference on Windows x64 with PowerShell 7. |
+| Optional local LLM | Add `Npc.LocalLlm` alongside the core. | Windows CPU/Vulkan and Linux CPU/CUDA. Linux generated 23/23 replies per profile and passed 22/23 content checks per profile. |
 
-Engine results apply to the [builds tested](docs/release-1.0.1.md#엔진과-실제-모델). IL2CPP, macOS, mobile devices, consoles and Steam Deck remain unverified. Minimum hardware requirements for low-end devices are still unknown. [Installation](#add-it-to-a-game) · [CI results](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)
+The engine adapters require a source build. Unity produced an ARM64 macOS app and an iOS Xcode project. Mac and mobile execution, Android builds, consoles and minimum hardware requirements remain unverified. [Platform results in Korean](docs/engine-adapters.md) · [Installation](#add-it-to-a-game) · [CI results](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)
 
 ## Do I need an LLM?
 
@@ -74,6 +75,14 @@ dotnet run --project samples/Conversation -c Release -- --own-plan --offline --v
 ```
 
 ## Add it to a game
+
+For the new components, run this command from the repository root with the .NET 11 SDK, PowerShell 7 and an empty output directory.
+
+```powershell
+pwsh -File tools/Pack-EngineAdapters.ps1 -OutputDirectory artifacts/engines
+```
+
+Install the Unity tarball through Package Manager, extract the Godot ZIP into a Godot .NET project or extract the Unreal ZIP under `Plugins` and run the included native build script. Each package includes the portable core. Choose one installation per game. The components select actions, reserve targets and wait for the game to confirm outcomes. Dialogue is a separate integration.
 
 For prebuilt binaries, download [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip) and follow the [1.0.0 installation guide](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/install.md). The [release page](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) also provides two NuGet packages and SHA-256 checksums.
 

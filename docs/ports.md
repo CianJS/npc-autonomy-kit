@@ -8,7 +8,7 @@
 
 [1.0.0 릴리스](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에는 빌드된 DLL과 패키지가 있다. 배포용 ZIP을 받았다면 [압축 해제 후 설치 방법](install.md)을 따른다. 아래의 파일 경로와 1.0.1은 소스에서 직접 빌드할 때 적용된다. 1.0.1은 [발행하지 않은 로컬 후보](release-1.0.1.md)라 nuget.org나 릴리스 페이지에 없다.
 
-직접 빌드하려면 저장소 루트에서 .NET 11 SDK로 아래 두 명령을 실행한다.
+Inspector, GDScript 또는 Blueprint에서 NPC를 설정하려면 [엔진별 컴포넌트 설치](engine-adapters.md)를 따른다. 각 엔진 패키지에 코어가 포함된다. 아래는 C#에서 코어를 직접 호출하는 방법이다. 저장소 루트에서 .NET 11 SDK로 두 명령을 실행한다.
 
 ```sh
 dotnet restore --locked-mode
@@ -18,7 +18,7 @@ dotnet pack src/Npc.Autonomy -c Release --no-restore -warnaserror
 | 대상 | 가져갈 것 | 확인할 것 |
 | --- | --- | --- |
 | Unity | `artifacts/com.cianjs.npc-autonomy/`를 게임의 `Packages/` 아래에 같은 이름으로 복사 | `overrideReferences`가 켜진 asmdef는 `precompiledReferences`에 `Npc.Autonomy.dll`을 추가한다. 공개 타입을 직접 쓰는 검사 어셈블리도 포함한다. |
-| Godot .NET | 위 폴더의 DLL을 게임의 `lib/`에 복사 | 아래 참조를 게임의 C# 프로젝트에 넣는다. GDScript 전용 빌드는 검증 범위 밖이다. |
+| Godot .NET | 위 폴더의 DLL을 게임의 `lib/`에 복사 | 아래 참조를 게임의 C# 프로젝트에 넣는다. [GDScript 애드온](engine-adapters.md#godot-48-net)도 .NET 에디터를 사용한다. |
 | .NET | `artifacts/packages/CianJS.Npc.Autonomy.1.0.1.nupkg`를 로컬 패키지 원본에 두거나 같은 단일 DLL을 참조 | [Sports.csproj](../samples/Ports/Sports/Sports.csproj)처럼 패키지 버전을 지정한다. |
 | 기존 .NET 모듈 소비자 | 빌드 후 `src/Npc.Autonomy/bin/Release/net10.0/`의 DLL 6개를 함께 복사하거나 프로젝트를 참조 | `Npc.Persistence`가 필요한 기존 게임은 해당 모듈도 유지한다. |
 

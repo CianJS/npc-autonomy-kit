@@ -14,12 +14,13 @@
 
 | 개발 환경 | 연결 방법 | 실제 확인한 범위 |
 | --- | --- | --- |
-| Unity 6 · C# | 프로젝트의 `Packages`에 기본 패키지 복사 | Unity 6000.7.0f1, Windows x64 플레이어에서 창을 숨기고 행동·저장·대화 검사 |
-| Godot .NET · C# | `Npc.Autonomy.dll` 참조 | Godot 4.8 .NET, Windows x64에서 화면 없이 7개 장르와 대화 검사 |
+| Unity 6 | [UPM 설치와 Inspector 설정](docs/engine-adapters.md#unity-6) | Windows x64 Mono와 Linux x64 IL2CPP 플레이어에서 7개 장르의 행동과 저장 검사 |
+| Godot 4.8 .NET | [GDScript 애드온](docs/engine-adapters.md#godot-48-net) 또는 C# DLL 참조 | Windows·Linux x64에서 에디터 클래스 등록과 GDScript 게임 실행 |
+| Unreal Engine 5 | [C++ 소스 플러그인과 Blueprint 컴포넌트](docs/engine-adapters.md#unreal-engine-5) | 실험 단계. Linux x64에서 C++과 네이티브 라이브러리 연결 검사. 에디터와 Blueprint 빌드는 미검증 |
 | 그 밖의 C# 게임 | 단일 DLL 또는 .NET 10용 개별 모듈 중 하나 선택 | Windows에서 빌드·패키지 검사, Ubuntu에서 .NET 10·11로 두 방식 모두 7개 장르 검사 |
-| 로컬 LLM 선택 기능 | 기본 패키지에 `Npc.LocalLlm` 추가 | Windows x64와 PowerShell 7에서 CPU 및 Vulkan GPU로 실행 |
+| 로컬 LLM 선택 기능 | 기본 패키지에 `Npc.LocalLlm` 추가 | Windows CPU·Vulkan과 Linux CPU·CUDA에서 실행. [Linux 내용 검사 결과](docs/engine-adapters.md#로컬-대화) |
 
-엔진별 결과는 [검증 당시 빌드](docs/release-1.0.1.md#엔진과-실제-모델) 기준입니다. IL2CPP, macOS, 모바일, 콘솔과 Steam Deck은 아직 검증하지 않았습니다. 실제 저사양 기기의 최소 사양도 미정입니다. [설치 방법](#내-게임에-넣기) · [자동 검사](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)
+엔진 컴포넌트는 **소스 빌드 전용**입니다. Unity에서 macOS ARM64 앱 빌드와 iOS Xcode 프로젝트 생성까지 확인했습니다. Mac·모바일 실기기, Android 빌드, 콘솔, 최저 사양은 미검증입니다. [플랫폼별 확인 범위](docs/engine-adapters.md) · [기존 엔진 검사](docs/release-1.0.1.md#엔진과-실제-모델) · [자동 검사](https://github.com/CianJS/npc-autonomy-kit/actions/workflows/ci.yml)
 
 ## 내 게임에 LLM이 필요한가요?
 
@@ -139,6 +140,12 @@ RTX 3070 Ti에서 기존 23건의 대화 검사 결과 중앙값은 **134ms**, �
 생성 대사는 틀릴 수 있습니다. 모델이 응답하지 않으면 해당 발화를 건너뛰며, 확정된 행동은 계속됩니다. 퀘스트 조건처럼 정확한 표현이 중요하면 [검수한 문장 중에서 선택하는 방식](docs/dialogue.md)을 사용하세요. 두 방식 모두 게임만 보상과 세계 상태를 바꿉니다.
 
 ## 내 게임에 넣기
+
+**Inspector·GDScript·Blueprint로 연결하려면** 아래 명령을 저장소 루트에서 실행하세요. .NET 11 SDK와 PowerShell 7이 필요합니다. 비어 있는 출력 폴더를 지정하면 Unity용 `.tgz`, Godot·Unreal용 `.zip`과 SHA-256 목록이 생성됩니다. 기본 DLL은 포함돼 있습니다. [설치 방법과 7개 장르 예시](docs/engine-adapters.md)
+
+```powershell
+pwsh -File tools/Pack-EngineAdapters.ps1 -OutputDirectory artifacts/engines
+```
 
 **빌드 없이 설치하려면** [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip)을 풀고 [공개판 설치 안내](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/install.md)에 따라 `Packages`나 `Modules`에서 필요한 파일을 가져가세요. NuGet 패키지와 SHA-256 목록은 [릴리스 페이지](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에 있습니다.
 

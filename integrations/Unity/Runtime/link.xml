@@ -1,0 +1,5 @@
+<linker>
+  <!-- The game serializes the portable snapshot graph via Json.NET. -->
+  <assembly fullname="Npc.Autonomy" preserve="all" />
+  <assembly fullname="Npc.Engine" preserve="all" />
+</linker>

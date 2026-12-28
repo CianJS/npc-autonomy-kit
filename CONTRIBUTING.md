@@ -24,6 +24,7 @@
 [Kit CI](.github/workflows/ci.yml)는 PR 생성·새 커밋·재개 시 실행됩니다. 같은 PR에 새 커밋을 올리면 이전 실행은 취소됩니다. 문서 변경도 검사합니다. 외부 포크의 첫 기여는 GitHub가 [관리자의 실행 승인](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)을 요청할 수 있습니다.
 
 - Windows에서 잠금 파일로 복원하고 빌드·테스트합니다. 여관의 선택과 복원, 두 NuGet 패키지의 빈 캐시 설치, 배포 ZIP의 파일을 검사합니다.
+- Windows, Linux, macOS ARM64에서 [엔진 패키지 검사](docs/engine-adapters.md#직접-검증하기)를 실행합니다. 세 패키지가 같은 DLL을 담는지, C++에서 네이티브 라이브러리를 불러와 7개 장르의 사건을 처리하는지 확인합니다.
 - Linux에서는 .NET 10·11과 단일 DLL·모듈 방식 네 조합으로 [장르 검사](verification/verify-genres.sh)를 실행합니다. 카페·생활·리듬·스포츠·전략·RPG·생존을 각각 임시 프로젝트로 옮겨 같은 바이너리를 참조합니다. 장르가 빠지거나, 실행 버전이 다르거나, 이식 중 공통 소스나 DLL 해시가 달라지면 실패합니다.
 
 PR의 **Checks**에서 실패한 조합과 장르를 확인하세요. 각 게임의 `PORT_PASS`에 표시되는 `source_delta=0`은 해당 빌드를 게임별로 수정하지 않았다는 뜻입니다. 검사에는 실제 모델 다운로드나 게임 엔진이 필요 없습니다. 생성 품질과 엔진 실행은 [별도 검증](docs/verification-speech.md)입니다.
@@ -53,6 +54,6 @@ dotnet test -c Release --no-build
 
 Fork the repository, work on a branch, and open a focused PR against `main`. Include a regression test when practical. Keep game-specific rules in the sample. Use the .NET 11 commands above for code changes and select relevant checks from the table. For a docs fix, check the links and preview. Describe the before/after result and any untested conditions.
 
-Check the **Checks** tab on your PR. Windows tests the kit and packages. Linux builds each genre outside the checkout, checking the runtime and comparing shared sources and binaries across games. CI uses a test model for conversation logic. It does not measure generation quality or run Unity or Godot. First-time contributors may need a maintainer to approve the run.
+Check the **Checks** tab on your PR. Windows tests the kit and packages. Linux builds each genre outside the checkout, checking the runtime and comparing shared sources and binaries across games. The [adapter suite](verification/verify-engine-adapters.ps1) checks packages and a C++ consumer on Windows, Linux and macOS ARM64. Generation quality and engine execution require separate tests. First-time contributors may need a maintainer to approve the run.
 
 Everything posted is public. Use fictional data. Leave out credentials, private paths, personal conversations, saves, unpublished assets, build output, and model weights. The [MIT License](LICENSE.md) covers the kit and samples.

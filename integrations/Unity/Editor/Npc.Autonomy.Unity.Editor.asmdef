@@ -1,0 +1,5 @@
+{
+  "name": "Npc.Autonomy.Unity.Editor",
+  "rootNamespace": "Npc.Unity",
+  "includePlatforms": ["Editor"]
+}

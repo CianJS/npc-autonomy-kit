@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <KitLib Condition="'$(KitLib)' == ''">../../integrations/Shared/bin/Release/netstandard2.1</KitLib>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="Games.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Reference Include="Npc.Engine" HintPath="$(KitLib)/Npc.Engine.dll" Private="true" />
+    <Reference Include="Npc.Autonomy" HintPath="$(KitLib)/Npc.Autonomy.dll" Private="true" />
+  </ItemGroup>
+</Project>

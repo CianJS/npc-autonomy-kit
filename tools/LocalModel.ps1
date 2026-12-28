@@ -19,7 +19,8 @@ $spec = if ($Conversation) {
 }
 
 # Default model folders share one Vulkan runtime. A custom installation stays self-contained.
-$root = Join-Path $env:LOCALAPPDATA 'CianJS/NpcAutonomy'
+$data = if ($IsLinux -or $IsMacOS) { [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify') } else { $env:LOCALAPPDATA }
+$root = Join-Path $data 'CianJS/NpcAutonomy'
 $default = Join-Path $root $spec.Folder
 if (!$Directory) { $Directory = $default }
 $spec.Directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Directory)

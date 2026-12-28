@@ -43,6 +43,14 @@ jobs:
         run: ./tools/Pack-Release.ps1
       - name: Install both packages in clean consumers
         run: ./verification/verify-package.ps1
+      - name: Verify the three adapter packages and native ABI on Windows
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual C++ tools missing' }
+          & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          ./verification/verify-engine-adapters.ps1 -Native
       - run: git diff --exit-code HEAD -- src
 
   ports:
@@ -69,3 +77,24 @@ jobs:
           bash verification/verify-genres.sh "${{ matrix.flavor }}" "${{ matrix.framework }}" | tee "$RUNNER_TEMP/ports.log"
           git diff --exit-code HEAD -- src
           grep -E '^PORT_PASS |^GENRES_PASS ' "$RUNNER_TEMP/ports.log" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the three adapter packages and native ABI on Linux
+        if: matrix.flavor == 'portable' && matrix.framework == 'net11.0'
+        shell: pwsh
+        run: ./verification/verify-engine-adapters.ps1 -Native
+      - if: matrix.flavor == 'portable' && matrix.framework == 'net11.0'
+        run: git diff --exit-code HEAD -- src
+
+  mac-adapters:
+    name: Adapter packages and native ABI (Apple Silicon)
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - shell: pwsh
+        run: ./verification/verify-engine-adapters.ps1 -Native
+      - run: git diff --exit-code HEAD -- src
