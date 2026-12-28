@@ -169,6 +169,54 @@ public sealed class SpeechPreparationTests
         Assert.False(model.Overlapped);
     }
 
+    [Fact]
+    public async Task ACancelledRequestIsNotSentEvenWhileTheHostsOtherCancellationCallbacksAreSlow()
+    {
+        using var npc = new NpcAgent("npc");
+        using var left = new CancellationTokenSource();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var chat = new Conversation("npc", "player");
+        var model = new Model(open: false);
+        var service = new DialogueService(model);
+        Assert.True(npc.TryPrepareSpeech(chat, Scene, service));
+        Assert.True(await model.Started.WaitAsync(Limit));
+        chat.Hear("player", "들려요?");
+        var turn = npc.TryBeginSpeech(chat, Scene, service, cancellationToken: left.Token)!;
+        Assert.True(SpinWait.SpinUntil(() => model.Token.IsCancellationRequested, Limit));
+
+        // Callbacks run newest first: the token is cancelled, but the service has not been notified yet.
+        using var slow = left.Token.Register(() => { entered.Set(); release.Wait(Limit); });
+        var cancelling = Task.Run(left.Cancel);
+        try
+        {
+            Assert.True(entered.Wait(Limit));
+            Assert.False(turn.Ready.IsCompleted);
+            model.Gate.SetResult();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => turn.Ready.WaitAsync(Limit));
+            Assert.False(cancelling.IsCompleted);
+            Assert.Empty(model.Asked);
+        }
+        finally
+        {
+            release.Set();
+            await cancelling;
+        }
+        Assert.False(npc.TryPresentSpeech(turn, chat, Scene, out _));
+
+        DialogueSource? source = DialogueSource.Busy;
+        for (var clock = System.Diagnostics.Stopwatch.StartNew(); source == DialogueSource.Busy && clock.Elapsed < Limit; await Task.Delay(5))
+        {
+            var next = npc.TryBeginSpeech(chat, Scene, service)!;
+            await next.Ready.WaitAsync(Limit);
+            source = next.Source;
+            npc.TryPresentSpeech(next, chat, Scene, out _);
+        }
+        Assert.Equal(DialogueSource.Model, source);
+        Assert.Single(model.Asked);
+        Assert.False(model.Overlapped);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

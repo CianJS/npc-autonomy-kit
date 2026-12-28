@@ -164,6 +164,7 @@ public sealed class DialogueService
         var stop = new CancellationTokenSource();
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
+        var expired = deadline.Token; // deadline을 해제한 뒤에도 취소 여부를 읽을 수 있다.
         var pending = Task.Run(async () =>
         {
             try
@@ -174,7 +175,9 @@ public sealed class DialogueService
                     active.Cancel();
                     await Task.WhenAny(preparing).ConfigureAwait(false);
                 }
-                stop.Token.ThrowIfCancellationRequested();
+                // stop은 스레드 풀에서 나중에 취소되므로 준비가 먼저 끝날 수 있다. 호출자가 이미 떠난 요청은 원래 조건으로 직접 걸러 낸다.
+                if (cancellationToken.IsCancellationRequested || expired.IsCancellationRequested || timer.ElapsedMilliseconds >= timeout)
+                    return new DialogueResult(fallback, DialogueSource.Timeout);
                 var line = await _model.GenerateAsync(prompt, stop.Token).ConfigureAwait(false);
                 return prompt.Accepts(line) ? new DialogueResult(line!, DialogueSource.Model)
                     : new DialogueResult(fallback, DialogueSource.Invalid);
