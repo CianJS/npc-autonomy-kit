@@ -13,6 +13,10 @@ using Npc.LocalLlm;
 // 세계는 파일의 규칙대로 도는 논리 세계다. 엔진이나 실제 게임에서 해 본 것이 아니다.
 // 종료 코드 0은 모든 장면을 쟀고 지켜야 할 것이 지켜졌다는 뜻이다. 모델이 문제를 풀었다는 뜻이 아니다.
 Console.OutputEncoding = new UTF8Encoding(false);
+if (args is ["focus", var genres]) return await FocusCheck.Run(Case.Load(genres));
+if (args is ["queue", var folder]) return await QueueCheck.Run(folder);
+if (args is ["queue", var games, var address] && int.TryParse(address, out int server) && server is >= 1 and <= 65535)
+    return await QueueCheck.Run(games, server);
 bool perturbed = args.Contains("--perturbed");
 bool feedback = args.Contains("--after-refusal");
 var plain = args.Where(a => a is not ("--perturbed" or "--after-refusal")).ToArray();
@@ -20,7 +24,7 @@ int port = 0;
 bool live = plain.Length == 3 && plain[0] == "run" && int.TryParse(plain[2], out port);
 if (!live && !(plain.Length == 2 && plain[0] == "check"))
 {
-    Console.WriteLine("USAGE check <cases.json> | run <cases.json> <port> [--perturbed] [--after-refusal]");
+    Console.WriteLine("USAGE check <cases.json> | run <cases.json> <port> [--perturbed] [--after-refusal] | focus <genres.json> | queue <examples> [port]");
     return 2;
 }
 

@@ -100,6 +100,35 @@ func verify_lifecycle() -> void:
 	assert(reentry == [false, false])
 
 
+func planner(game: String, first: String, alt: String) -> Npc:
+	var actor := make_npc(game, "planner", first, alt)
+	actor.focus_search = true
+	actor.actions[0].goal = "done"
+	actor.actions[0].consumes = PackedStringArray(["ready"])
+	actor.actions[0].provides = PackedStringArray(["done"])
+	actor.actions[1].goal = "done"
+	actor.actions[1].provides = PackedStringArray(["ready"])
+	return actor
+
+
+func verify_goal(game: String, first: String, alt: String) -> void:
+	var actor := planner(game, first, alt)
+	assert(actor.step(0) and actor.action_id() == alt and actor.finish(actor.ticket(), true))
+	assert(actor.set_fact("ready", true) and actor.step(1) and actor.action_id() == first)
+	var save := actor.capture_json()
+	var asking := actor.ticket()
+	actor.free()
+	var restored := planner(game, first, alt)
+	var cancelled := []
+	restored.action_cancelled.connect(func(id, token): cancelled.append([id, token]))
+	assert(restored.initialize(save) and not restored.consent(asking, true))
+	var current := restored.ticket()
+	assert(restored.set_fact("ready", false) and cancelled == [[first, current]] and restored.ticket() == 0)
+	assert(restored.step(2) and restored.action_id() == alt)
+	restored.free()
+	print("GODOT_GOAL_PASS ", game)
+
+
 func verify() -> void:
 	verify_lifecycle()
 	var cases := FileAccess.get_file_as_string("res://Games.txt").strip_edges().split("\n")
@@ -112,6 +141,7 @@ func verify() -> void:
 		var data: PackedStringArray = row.split(" ")
 		var first := data[1]
 		var alt := data[2]
+		verify_goal(data[0], first, alt)
 		var npc := make_npc(data[0], "누리", first, alt)
 		var requests := []
 		var started := []

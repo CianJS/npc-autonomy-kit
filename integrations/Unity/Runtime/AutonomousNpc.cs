@@ -104,6 +104,14 @@ namespace Npc.Unity
         }
 
         public bool SetPriority(string id, int priority) => Actor.SetPriority(id, priority);
+        public bool SetFact(string id, bool present)
+        {
+            long previous = Ticket;
+            string action = ActionId;
+            if (!Actor.SetFact(id, present)) return false;
+            if (previous != 0 && Ticket == 0) ActionCancelled.Invoke(action, previous);
+            return true;
+        }
         public bool AllowRetry(string id) => Actor.AllowRetry(id);
         public bool Observe(long eventId, string partner, int trustDelta) => Actor.Observe(eventId, partner, trustDelta);
 

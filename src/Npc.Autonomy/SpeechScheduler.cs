@@ -125,6 +125,7 @@ public sealed class SpeechScheduler : IDisposable
             if (prediction?.Draft is { } draft && !Failed(draft))
             {
                 (job.Draft, job.Stop, job.Predicted) = (draft, prediction.Stop, true);
+                turn.Activity.Draft = draft.Activity;
                 _jobs.Remove(prediction);
             }
             else if (prediction != null) Remove(prediction);
@@ -237,7 +238,11 @@ public sealed class SpeechScheduler : IDisposable
         // 직접 호출이 먼저 슬롯을 차지했으면 순서를 유지하고 다음 프레임에 다시 본다.
         if (draft == null || draft.Source == DialogueSource.Busy) return;
         job.Draft = draft;
-        if (job.Turn != null) job.Turn.Context = draft.Context;
+        if (job.Turn != null)
+        {
+            job.Turn.Context = draft.Context;
+            job.Turn.Activity.Draft = draft.Activity;
+        }
     }
 
     private void Deliver(Job job)
@@ -247,6 +252,7 @@ public sealed class SpeechScheduler : IDisposable
         {
             // 예측의 실패를 실제 요청의 실패로 돌리지 않는다. 현재 맥락으로 한 번 새로 생성한다.
             (job.Draft, job.Predicted) = (null, false);
+            job.Turn.Activity.Draft = null;
             return;
         }
         // 표시가 Pump보다 늦을 수 있으므로 기한을 턴에도 남겨 TryPresentSpeech가 직접 확인하게 한다.
@@ -314,15 +320,17 @@ public sealed partial class NpcAgent
     {
         var context = PrepareSpeech(conversation, scene, describe);
         if (context == null) return null;
-        var reply = service.SpeakAsync(MakeSpeechPrompt(conversation, scene, context),timeoutMilliseconds, cancellationToken);
-        return new SpeechTurn(conversation, scene, context, describe, reply, cancellationToken, CurrentToken);
+        var activity = new DialogueActivity();
+        var reply = service.SpeakAsync(MakeSpeechPrompt(conversation, scene, context), timeoutMilliseconds, cancellationToken, activity);
+        return new SpeechTurn(this, activity, conversation, scene, context, describe, reply, cancellationToken, CurrentToken);
     }
 
     internal SpeechTurn? ReserveSpeech(Conversation conversation, SpeechScene scene, SpeechContext context,
         Func<Experience, string?>? describe, Task<DialogueResult> reply, CancellationToken cancellationToken)
     {
         if (HasPendingDialogue) return null;
-        return _pendingSpeech = new SpeechTurn(conversation, scene, context, describe, reply, cancellationToken, CurrentToken);
+        return _pendingSpeech = new SpeechTurn(this, new DialogueActivity(), conversation, scene, context, describe, reply,
+            cancellationToken, CurrentToken);
     }
 
     // 감정이 자연 감쇠해도 모델에 준 표현이 같으면 같은 맥락이다. 그 밖의 차이는 새로 생성한다.

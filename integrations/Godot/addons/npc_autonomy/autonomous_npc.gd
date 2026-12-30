@@ -20,6 +20,8 @@ const Bridge = preload("res://addons/npc_autonomy/NpcBridge.cs")
 @export_range(-100, 100) var rise_per_tick: int
 @export var memories: Array[Memory] = []
 @export var actions: Array[Action] = []
+@export var focus_search: bool = false
+@export_range(1, 512) var max_states: int = 64
 ## Assign the same node to actors competing for targets.
 @export var board: Node
 ## Set to zero to use the game clock via step().
@@ -41,6 +43,7 @@ func initialize(save: String = "") -> bool:
 	var profile := {
 		"Game": game, "Id": actor_id, "Personality": personality,
 		"Need": need, "InitialNeed": initial_need, "RisePerTick": rise_per_tick,
+		"FocusSearch": focus_search, "MaxStates": max_states,
 		"Memories": memories.map(func(m): return m.to_profile()),
 		"Actions": actions.map(func(a): return a.to_profile())
 	}
@@ -122,6 +125,16 @@ func set_available(id: String, value: bool) -> bool:
 
 func set_priority(id: String, value: int) -> bool:
 	return _actor != null and _actor.SetPriority(id, value)
+
+
+func set_fact(id: String, present: bool) -> bool:
+	var previous := ticket()
+	var action := action_id()
+	if _actor == null or not _actor.SetFact(id, present):
+		return false
+	if previous != 0 and ticket() == 0:
+		action_cancelled.emit(action, previous)
+	return true
 
 
 func allow_retry(id: String) -> bool:

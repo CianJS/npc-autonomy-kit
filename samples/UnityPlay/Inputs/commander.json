@@ -1,0 +1,9 @@
+{
+  "Game": "Strategy",
+  "Id": "falcon",
+  "Actions": [
+    { "Id": "patrol", "Priority": 8 },
+    { "Id": "cover_north", "Priority": 1 },
+    { "Id": "cover_south", "Priority": 1 }
+  ]
+}

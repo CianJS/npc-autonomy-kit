@@ -86,6 +86,8 @@ func on_action(id: String, ticket: int) -> void:
 
 [네이티브 라이브러리](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/libraries)는 프로세스가 끝날 때까지 적재해 둔다. 바이너리를 바꿀 때 에디터를 재시작한다. 배포 전 [Unreal 외부 라이브러리 패키징](https://dev.epicgames.com/documentation/en-us/unreal-engine/integrating-third-party-libraries-into-unreal-engine), 플랫폼 서명, 런타임 고지, 실제 Blueprint 이벤트를 확인한다.
 
+Unreal에서 목표를 쓰는 경우 플러그인과 함께 제공한 소스로 네이티브 라이브러리를 다시 빌드한다. 이전 ABI v1 라이브러리는 새 조건을 무시하므로 컴포넌트가 목표가 있는 프로필의 초기화를 거부한다. C++에서 직접 연결하면 `nak_open`이 반환한 상태의 `SupportsGoals()`를 확인한 뒤 첫 `Step`을 보낸다.
+
 ## 세 엔진의 동작 규칙
 
 - **성격과 기억** · Personality에 성격을 기술한다. 행동별 Affinity가 선택 점수에 직접 영향을 준다. 자유 서술만으로 우선순위가 자동 생성되지는 않는다. Memories의 Partner와 TrustDelta로 초기 관계를 부여한다. 이후 관찰은 증가하는 사건 번호를 사용한다. 같은 번호를 두 번 보내도 신뢰가 두 번 바뀌지 않는다.
@@ -95,6 +97,25 @@ func on_action(id: String, ticket: int) -> void:
 - **저장과 복원** · `CaptureJson` 또는 `capture_json`의 결과를 월드와 함께 저장한다. 새 인스턴스에서 Unity `LoadJson`, Godot `initialize(save)`, Unreal `Initialize Npc`를 호출한다. 저장된 가용성과 우선순위가 복원되므로 변경된 월드 상태를 먼저 반영한다. 그 뒤 첫 `Step`에서 진행 중인 작업을 새 티켓으로 받는다. 이전 티켓은 저장하지 않는다. 인물·대상·상대·동의 조건이 달라진 저장은 거부한다.
 - **복원 실패** · 새 컴포넌트에서 Unity의 `LoadJson`이 예외를 던지거나 Godot·Unreal의 초기화가 실패하면 자동 판단과 수동 틱이 멈춘다. 올바른 저장을 확인해 초기화 함수를 다시 호출한다. Godot에서는 노드가 장면을 떠날 때 취소 신호를 받아도 트리에 다시 들어오기 전까지 작업을 시작할 수 없다.
 - **성능** · 매 프레임 모델을 호출하지 않는다. 수동 틱을 쓸 때는 활성 NPC만 갱신하고 대기 중인 인물은 다음 사건이나 필요한 시각에 깨운다. 타이머 모드는 프레임이 밀려도 한 프레임에 판단을 몰아서 처리하지 않는다. 시뮬레이션 시간이 정확해야 하면 게임의 절대 틱을 사용한다.
+
+## 컴포넌트에 목표와 준비 행동 연결하기
+
+목표가 없는 기존 행동은 그대로 쓴다. 계획이 필요한 행동에는 같은 `Goal`을 지정한다. 값은 완료를 나타내는 사실 이름이다. `Requires`는 있어야 하는 사실, `Provides`는 생길 사실, `Consumes`는 필요하고 소모될 사실이다. 한 행동이 같은 사실을 만들고 소비할 수는 없다. 가능한 경로 중 `Cost` 합계가 작은 경로를 먼저 찾고 평소의 우선순위·성격과 동의·대상 예약 규칙으로 실제 행동을 결정한다.
+
+| 카페의 행동 | Goal | Requires | Provides | Consumes | Cost |
+|---|---|---|---|---|---|
+| wash | served | water | clean | | 1 |
+| brew | served | | served | clean | 1 |
+| deliver | served | | served | | 4 |
+
+Unity의 Profile, Godot의 `NpcAction` 리소스, Unreal의 Actions에서 설정한다. Godot 필드는 `goal`, `requires`, `provides`, `consumes`, `cost`다. 계획할 행동은 한 개 이상의 `Provides`가 필요하다. 목표별 기본 한도는 8단계, 64상태다. 컴포넌트의 `MaxStates`(1~512)와 `FocusSearch`를 설정할 수 있다. Godot에서는 `max_states`, `focus_search`다. 범위와 수량이 필요한 게임은 [C# 계획 API](ports.md#여러-단계를-스스로-이어-가기)를 사용한다.
+
+1. 사실은 처음에 모두 거짓이다. 초기화 후 `SetFact("water", true)`를 호출하면 `wash`부터 시작한다. 물이 없으면 `deliver`를 택한다. Godot은 `set_fact`, Blueprint는 Set Fact를 사용한다.
+2. 게임이 컵을 씻고 `Finish(ticket, true)`가 성공하면 실제 세계의 결과를 한 번 반영하고 `SetFact("clean", true)`를 호출한다. 예측 효과만으로 준비가 끝나지 않는다.
+3. 다음 판단에서 `brew`가 선택된다. 동의 대기나 실행 중 컵을 잃으면 `SetFact("clean", false)`로 알려 준다. 취소 이벤트가 발생하고 이전 티켓은 더 이상 쓸 수 없다.
+4. 성공했다면 게임에서 `served`와 `clean`을 갱신한다. `served`가 참인 동안 같은 목표를 반복하지 않는다. 다음 주문에서 다시 거짓으로 바꾼다.
+
+기존 프로필은 저장 버전 1을 유지한다. 목표가 있는 프로필은 버전 2로 저장한다. 사실, 단계별 조건·효과와 비용을 함께 검증하며, 둘 사이의 자동 변환은 하지 않는다. 실제 월드와 함께 저장하고 복원 직후 달라진 사실을 첫 판단 전에 알려 준다. 이전 버전 세이브를 새 계획으로 바꿀 때는 게임에서 명시적으로 이전한다. 네이티브 라이브러리는 같은 패키지의 소스로 다시 빌드한다.
 
 ## 공통 코드 변경 없이 확인한 장면
 
@@ -153,6 +174,9 @@ Ryzen 9 5900X, RTX 3070 Ti가 있는 Windows PC의 Linux x64 컨테이너에서 
 ```powershell
 # 엔진 설치 없이 세 패키지의 DLL·버전·라이선스·메타데이터와 7개 장르를 확인
 pwsh -File verification/verify-engine-adapters.ps1
+
+# 128명의 행동과 저장 결과, 프레임별 관리 힙 할당량과 소요 시간 확인
+dotnet run --project verification/EngineAdapters -c Release -- --crowd
 
 # Native AOT와 C++ 도구가 있는 호스트에서 추가 검사
 pwsh -File verification/verify-engine-adapters.ps1 -Native

@@ -1,0 +1,8 @@
+# No player inputs. The pilot still responds to advancing enemies.
+cafe       5.9
+life       3.6
+rhythm     5.6
+rpg        3.1
+sports     3.3
+strategy   9.5
+survival   3.4

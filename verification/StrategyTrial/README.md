@@ -9,15 +9,21 @@
 ```powershell
 dotnet build src/Npc.LocalLlm -c Release -warnaserror
 dotnet build verification/StrategyTrial -c Release -warnaserror
+dotnet verification/StrategyTrial/bin/Release/net11.0/StrategyTrial.dll focus verification/StrategyTrial/examples/genres.json
+dotnet verification/StrategyTrial/bin/Release/net11.0/StrategyTrial.dll queue verification/StrategyTrial/examples
 dotnet verification/StrategyTrial/bin/Release/net11.0/StrategyTrial.dll check verification/StrategyTrial/cases.json
 ```
 
-위 검사는 서버를 띄우지 않는다. 평소 임무만으로 막히는지 확인한 다음, 모든 행동을 본 기존 계획기의 순서로 실행과 거절을 시험한다. 실제 모델을 쓰려면 [로컬 모델](../../src/Npc.LocalLlm/README.md)을 먼저 설치하고 다음 중 한 가지 조건을 택한다. `-NoBuild`는 바로 위에서 빌드한 파일을 쓴다.
+위 검사는 서버를 띄우지 않는다. `focus`는 기본·변경 상황에 독립 업무를 0개, 4개, 8개 추가한다. 8개 조건에서는 NPC ID를 8개 더 써서 순서에 따른 차이도 본다. 선별 전 성공한 경로의 단계·대상·비용이 바뀌거나 선별 후 게임이 완료를 확인하지 못하면 실패한다. `check`는 평소 임무만으로 막히는지 확인한 다음, 모든 행동을 본 기존 계획기의 순서로 실행과 거절을 시험한다. 실제 모델을 쓰려면 [로컬 모델](../../src/Npc.LocalLlm/README.md)을 먼저 설치하고 다음 중 한 가지 조건을 택한다. `-NoBuild`는 바로 위에서 빌드한 파일을 쓴다.
 
 ```powershell
 pwsh -NoProfile -File tools/Demo-Strategy.ps1 -NoBuild -Threads 1 -GpuLayers 0 -Cases verification/StrategyTrial/cases.json
 pwsh -NoProfile -File tools/Demo-Strategy.ps1 -NoBuild -Threads 2 -GpuLayers all -Cases verification/StrategyTrial/cases.json
 ```
+
+`queue`는 모의 대화 응답을 보류한 채 일곱 명이 한 CPU 대기열을 공유한다. FIFO 순서와 한 프레임 한 건, 실제 행동 완료를 확인한다. 온실의 64상태와 128상태는 서로 독립된 새 시도다. 이전 탐색을 이어 간 기록이나 실제 렌더링 시간은 측정하지 않는다.
+
+로컬 대화 서버가 실행 중이면 `queue` 명령 끝에 포트 번호를 추가한다. 모의 검사 후 새 대화 요청을 한 번 보낸다. 응답이 오기 전에 일곱 명의 작업이 모두 끝나고, 화면에 표시할 수 있는 답에 장면의 단서인 보리차가 들어 있어야 성공한다. 실제 게임 프레임 속도는 [별도 렌더링 검사](../../docs/rendering.md)로 측정한다.
 
 ## 장면 작성
 

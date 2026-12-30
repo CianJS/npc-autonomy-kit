@@ -55,6 +55,13 @@ const FNpcLibrary& Library()
     return Instance;
 }
 
+TArray<TSharedPtr<FJsonValue>> FactNames(const TArray<FString>& Names)
+{
+    TArray<TSharedPtr<FJsonValue>> Values;
+    for (const FString& Name : Names) Values.Add(MakeShared<FJsonValueString>(Name));
+    return Values;
+}
+
 FString ProfileJson(const UNpcAutonomyComponent& Npc)
 {
     const auto Root = MakeShared<FJsonObject>();
@@ -64,6 +71,8 @@ FString ProfileJson(const UNpcAutonomyComponent& Npc)
     Root->SetStringField(TEXT("Need"), Npc.Need);
     Root->SetNumberField(TEXT("InitialNeed"), Npc.InitialNeed);
     Root->SetNumberField(TEXT("RisePerTick"), Npc.RisePerTick);
+    Root->SetBoolField(TEXT("FocusSearch"), Npc.bFocusSearch);
+    Root->SetNumberField(TEXT("MaxStates"), Npc.MaxStates);
     TArray<TSharedPtr<FJsonValue>> Memories;
     for (const auto& Memory : Npc.Memories)
     {
@@ -86,6 +95,11 @@ FString ProfileJson(const UNpcAutonomyComponent& Npc)
         Item->SetNumberField(TEXT("Cooldown"), Action.Cooldown);
         Item->SetBoolField(TEXT("Available"), Action.bAvailable);
         Item->SetBoolField(TEXT("NeedsConsent"), Action.bNeedsConsent);
+        Item->SetStringField(TEXT("Goal"), Action.Goal);
+        Item->SetArrayField(TEXT("Requires"), FactNames(Action.Requires));
+        Item->SetArrayField(TEXT("Provides"), FactNames(Action.Provides));
+        Item->SetArrayField(TEXT("Consumes"), FactNames(Action.Consumes));
+        Item->SetNumberField(TEXT("Cost"), Action.Cost);
         Actions.Add(MakeShared<FJsonValueObject>(Item));
     }
     Root->SetArrayField(TEXT("Actions"), Actions);
@@ -134,6 +148,14 @@ bool UNpcAutonomyComponent::InitializeNpc(const FString& SaveJson)
         UE_LOG(LogTemp, Error, TEXT("NPC Autonomy rejected profile, saved state or conflicting target."));
         return false;
     }
+    if (!Result.SupportsGoals() && Actions.ContainsByPredicate([](const FNpcAutonomyAction& Action)
+        { return !Action.Goal.IsEmpty() || Action.Requires.Num() || Action.Provides.Num() || Action.Consumes.Num(); }))
+    {
+        Library().Close(Handle);
+        Handle = 0;
+        UE_LOG(LogTemp, Error, TEXT("This NPC uses goals. Rebuild the native library from the same plugin package."));
+        return false;
+    }
     bInitializationFailed = false;
     BoundIds.Reset();
     for (const auto& Action : Actions) BoundIds.Add(Action.Id);
@@ -165,7 +187,7 @@ bool UNpcAutonomyComponent::Apply(NakCommand Command, int64 Number, int32 Value,
         return false;
     }
     const bool Cancelled = Previous && !Result.Ticket &&
-        (Command == NakCommand::Cancel || Command == NakCommand::Available);
+        (Command == NakCommand::Cancel || Command == NakCommand::Available || Command == NakCommand::Fact);
     const FString OldId = Cancelled ? ActionId : FString();
     ReadState(Result);
     if (Cancelled) ActionCancelled.Broadcast(OldId, Previous);
@@ -202,6 +224,11 @@ bool UNpcAutonomyComponent::Cancel(int64 ActiveTicket)
 bool UNpcAutonomyComponent::SetAvailable(const FString& Id, bool bAvailable)
 {
     return Apply(NakCommand::Available, 0, bAvailable, 0, Id);
+}
+
+bool UNpcAutonomyComponent::SetFact(const FString& Id, bool bPresent)
+{
+    return Apply(NakCommand::Fact, 0, bPresent, 0, Id);
 }
 
 bool UNpcAutonomyComponent::SetPriority(const FString& Id, int32 Priority)

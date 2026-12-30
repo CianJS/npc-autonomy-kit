@@ -2030,6 +2030,10 @@ public sealed class PlanningTests
             using var npc = new NpcAgent("a");
             var plan = npc.Decide(options, world);
             int cheapest = Best(world, 4);
+            using var focused = new NpcAgent("a");
+            var reduced = focused.Decide(Toward(aim with { FocusSearch = true }, options), world);
+            Assert.Equal(Route(plan), Route(reduced));
+            Assert.Equal(plan.Selected?.Id, reduced.Selected?.Id);
             if (cheapest is 0 or int.MaxValue)
             {
                 Assert.Null(plan.Selected);

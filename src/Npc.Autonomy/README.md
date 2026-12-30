@@ -42,4 +42,6 @@ if (step.Step == PursuitStep.Started && npc.TryComplete(npc.CurrentToken, _ => p
 
 직접 대사를 쓰지 않고 대화하려면 `Conversation`과 `SpeechScene`에 두 사람의 ID와 공개할 상황, 성격, 말투를 전달한다. `Conversation.Hear`로 플레이어 입력을 넣고, NPC끼리는 빈 대화로 시작한다. `TryBeginSpeech`는 상대에 대한 신뢰·감정과 공개된 기억을 조합해 모델에 요청한다. `TryPresentSpeech`에서 현재 대화와 장면을 다시 확인한다. 모델을 연결하지 않으면 이 경로에서는 새 말이 생기지 않는다. `Conversation.Capture()`는 NPC 저장본과 별도로 보관한다.
 
+`SpeechTurn`과 `DialogueTurn`의 `GetDisplay(settings)`는 게임이 그릴 모델 작동 상태와 응답 시간을 반환한다. `DialogueDisplaySettings`의 `ShowModelIndicator`(기본 켬)와 `ShowResponseTime`(기본 끔)을 독립적으로 바꿀 수 있다. 두 표시를 모두 꺼도 생성과 대화 기록은 계속된다.
+
 저장소의 `samples/Conversation`에서 직접 대화하거나 NPC끼리 대화하는 예를 볼 수 있다. `samples/Ports`와 `samples/Dialogue`에는 장르별 실행 예제가 있다. 설치와 저장 호환성은 `docs/ports.md`, 생성 대화는 `docs/conversation.md`, 검수한 표현은 `docs/dialogue.md`를 참조한다.

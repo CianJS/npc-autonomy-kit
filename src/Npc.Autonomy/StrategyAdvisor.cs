@@ -13,10 +13,21 @@ public enum StrategyOutcome
     Invalid, Timeout, Cancelled, Unavailable
 }
 
+/// <summary>추가 행동을 조합한 CPU 탐색에서 제안이 나오지 않은 이유. 모델의 사양과 구분한다.</summary>
+public enum StrategySearchFailure
+{
+    /// <summary>허용된 후보로 더 살펴볼 상태가 없다.</summary>
+    NoRoute,
+    /// <summary>상태 수나 단계 수 한도에 닿았다. 해법이 없다고 단정할 수 없다.</summary>
+    BudgetExhausted,
+    /// <summary>찾은 경로가 모든 효과와 단계의 필요성 검사를 통과하지 못했다.</summary>
+    InvalidPath
+}
+
 /// <summary>보낸 요청 하나. 결과는 읽기만 하는 자료이며 NPC의 행동이나 상태를 바꾸지 않는다.</summary>
 public sealed class StrategyRequest
 {
-    private sealed record Answer(StrategyOutcome Outcome, IReadOnlyList<StrategyPrimitive> Steps);
+    internal sealed record Answer(StrategyOutcome Outcome, IReadOnlyList<StrategyPrimitive> Steps, StrategySearchFailure? Failure = null);
     private readonly TaskCompletionSource<Answer> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private bool _used;
@@ -51,6 +62,9 @@ public sealed class StrategyRequest
     /// <summary>기다리지 않고 읽는다. 한 번 정해지면 바뀌지 않는다.</summary>
     public StrategyOutcome Outcome => _answer.Task.IsCompleted ? _answer.Task.Result.Outcome : StrategyOutcome.Pending;
 
+    /// <summary>CPU 탐색이 NoIdea로 끝난 이유. 처음 막힌 평소 계획의 Problem.Impasse와 다를 수 있다. 그 외에는 null.</summary>
+    public StrategySearchFailure? SearchFailure => _answer.Task.IsCompleted ? _answer.Task.Result.Failure : null;
+
     /// <summary>제안한 순서. Problem.Primitives에 있는 것뿐이며 Proposed가 아니면 비어 있다.</summary>
     public IReadOnlyList<StrategyPrimitive> Steps => _answer.Task.IsCompleted ? _answer.Task.Result.Steps : Array.Empty<StrategyPrimitive>();
 
@@ -58,10 +72,9 @@ public sealed class StrategyRequest
     public Task Ready => _answer.Task;
 
     /// <summary>NPC가 사라지거나 장면이 바뀌어 답이 필요 없을 때 부른다. 기다리지 않으며 이미 정해진 결과는 그대로다.</summary>
-    public void Cancel() => Finish(StrategyOutcome.Cancelled, null);
+    public void Cancel() => Finish(new(StrategyOutcome.Cancelled, []));
 
-    internal void Finish(StrategyOutcome outcome, IReadOnlyList<StrategyPrimitive>? steps) =>
-        _answer.TrySetResult(new(outcome, steps ?? Array.Empty<StrategyPrimitive>()));
+    internal void Finish(Answer answer) => _answer.TrySetResult(answer);
 }
 
 /// <summary>
@@ -100,6 +113,7 @@ public sealed class StrategyAdvisor : IDisposable
 
     private readonly IStrategyModel? _model;
     private readonly bool _planWhenDeferred;
+    internal int PlannerStates { get; init; } = 64;
     private readonly DialogueService? _dialogue;
     private readonly int _timeout, _cooldown, _rest;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -164,9 +178,9 @@ public sealed class StrategyAdvisor : IDisposable
         // 장면을 복사하기 전에 값싼 조건부터 본다.
         if (offered.Count == 0 || agent.Following != null || !plan.Impasses.TryGetValue(goalId, out var impasse) ||
             plan.Stuck is not { } stuck || !agent.IsStuckOn(plan)) return null;
-        var model = _model != null && spareTime ? _model : _planWhenDeferred ? NpcAgent.PrimitivePlanner : null;
-        if (model != null && !CanStart()) model = null;
-        if (model == null && memory?.IsAwake(goalId) != true) return null;
+        bool planner = _planWhenDeferred && (_model == null || !spareTime);
+        bool canAsk = (planner || _model != null && spareTime) && CanStart();
+        if (!canAsk && memory?.IsAwake(goalId) != true) return null;
         // 게임이 적어 주지 않았어도 평소 후보의 상대는 안다.
         StepPartner PartnerOf(StrategyPrimitive p) => p.Partner != null ? new(true, p.Partner)
             : stuck.Options.TryGetValue(p.Id, out var option) ? new(true, option.Partner) : default;
@@ -186,12 +200,12 @@ public sealed class StrategyAdvisor : IDisposable
             if (memory.Recall(problem, character!, PartnerOf, _cooldown, out bool resting) is { } known)
             {
                 var recalled = new StrategyRequest(problem, agent, ordinary, memory, character, known.Strategy);
-                recalled.Finish(StrategyOutcome.Proposed, Array.AsReadOnly(known.Steps));
+                recalled.Finish(new(StrategyOutcome.Proposed, Array.AsReadOnly(known.Steps)));
                 return recalled;
             }
             if (resting) return null;
         }
-        if (model == null) return null;
+        if (!canAsk) return null;
 
         StrategyRequest request;
         lock (_gate)
@@ -200,13 +214,12 @@ public sealed class StrategyAdvisor : IDisposable
             if (!CanStart()) return null;
             long now = _clock.ElapsedMilliseconds;
             _asked.RemoveAll(a => a.Until <= now);
-            bool planner = ReferenceEquals(model, NpcAgent.PrimitivePlanner);
             if (_asked.Exists(a => a.Planner == planner && a.Scene == problem.Scene)) return null;
             _running = request = new(problem, agent, ordinary, memory, character) { FromPlanner = planner };
         }
         memory?.CountShown(problem);
         long started = _clock.ElapsedMilliseconds;
-        _ = Task.Run(() => RunAsync(model, request, started));
+        _ = Task.Run(() => RunAsync(request, started));
         return request;
     }
 
@@ -231,30 +244,26 @@ public sealed class StrategyAdvisor : IDisposable
     }
 
     // 스레드 풀에서만 돈다. 모델이 동기식이거나 멈추지 않아도 게임 스레드는 결과만 읽는다.
-    private async Task RunAsync(IStrategyModel model, StrategyRequest request, long started)
+    private async Task RunAsync(StrategyRequest request, long started)
     {
         using var stop = new CancellationTokenSource();
         try
         {
             int left = (int)Math.Max(0, _timeout - (_clock.ElapsedMilliseconds - started));
-            var work = Task.Run(() => AskAsync(model, request, started, stop.Token));
+            var work = Task.Run(() => AskAsync(request, started, stop.Token));
             using (var timer = new CancellationTokenSource())
             {
                 await Task.WhenAny(work, request.Ready, Task.Delay(left, timer.Token)).ConfigureAwait(false);
                 timer.Cancel();
             }
-            if (!work.IsCompleted || _clock.ElapsedMilliseconds - started >= _timeout) request.Finish(StrategyOutcome.Timeout, null);
-            else
-            {
-                var (outcome, steps) = await work.ConfigureAwait(false);
-                request.Finish(outcome, steps);
-            }
+            if (!work.IsCompleted || _clock.ElapsedMilliseconds - started >= _timeout) request.Finish(new(StrategyOutcome.Timeout, []));
+            else request.Finish(await work.ConfigureAwait(false));
             if (!work.IsCompleted) await Task.Run(() => Stop(stop)).ConfigureAwait(false);
             await work.ConfigureAwait(false);
         }
         finally
         {
-            request.Finish(StrategyOutcome.Unavailable, null); // 이미 정해졌으면 바뀌지 않는다.
+            if (!request.Ready.IsCompleted) request.Finish(new(StrategyOutcome.Unavailable, []));
             lock (_gate)
             {
                 long now = _clock.ElapsedMilliseconds;
@@ -274,31 +283,31 @@ public sealed class StrategyAdvisor : IDisposable
     }
 
     // 모델이 돌려준 번호는 여기서 이 요청의 기본 행동으로만 바뀐다. 하나라도 벗어나면 전부 버린다.
-    private async Task<(StrategyOutcome, IReadOnlyList<StrategyPrimitive>?)> AskAsync(IStrategyModel model,
-        StrategyRequest request, long started, CancellationToken token)
+    private async Task<StrategyRequest.Answer> AskAsync(StrategyRequest request, long started, CancellationToken token)
     {
         try
         {
             // 이 작업이 스레드 풀에서 기다리는 동안 끝난 요청은 모델을 부르지 않는다.
             // token은 나중에 따로 취소되므로 요청의 결과와 기한을 직접 본다.
             if (request.Outcome != StrategyOutcome.Pending || token.IsCancellationRequested ||
-                _clock.ElapsedMilliseconds - started >= _timeout) return (StrategyOutcome.Timeout, null);
+                _clock.ElapsedMilliseconds - started >= _timeout) return new(StrategyOutcome.Timeout, []);
             var problem = request.Problem;
-            var order = await model.ProposeAsync(problem, token).ConfigureAwait(false);
-            if (order == null || order.Count > StrategyProblem.MaxSteps) return (StrategyOutcome.Invalid, null);
-            if (order.Count == 0) return (StrategyOutcome.NoIdea, null);
+            if (request.FromPlanner) return NpcAgent.PlanPrimitives(problem, PlannerStates, token);
+            var order = await _model!.ProposeAsync(problem, token).ConfigureAwait(false);
+            if (order == null || order.Count > StrategyProblem.MaxSteps) return new(StrategyOutcome.Invalid, []);
+            if (order.Count == 0) return new(StrategyOutcome.NoIdea, []);
             var steps = new StrategyPrimitive[order.Count];
             for (int i = 0; i < steps.Length; i++)
             {
                 int at = order[i];
-                if (!problem.Candidates.Contains(at)) return (StrategyOutcome.Invalid, null);
+                if (!problem.Candidates.Contains(at)) return new(StrategyOutcome.Invalid, []);
                 steps[i] = problem.Primitives[at];
             }
-            return (StrategyOutcome.Proposed, Array.AsReadOnly(steps));
+            return new(StrategyOutcome.Proposed, Array.AsReadOnly(steps));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return (StrategyOutcome.Unavailable, null);
+            return new(StrategyOutcome.Unavailable, []);
         }
     }
 }

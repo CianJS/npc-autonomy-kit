@@ -44,6 +44,8 @@ Incident responses, multi-step planning and the strategy features below require 
 
 Both configurations completed 14/14 scenarios across seven genres. They followed identical steps in 13. In separate tests, a busy café exhausted the short search and a five-beat count-in exceeded the four-call model limit. The regular planner solved both when given all actions up front. [Results, timings and reproduction steps in Korean](docs/llm-comparison.md) · [Strategy API](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기) · [Try the JSON scenes](verification/StrategyTrial/README.md).
 
+In a source build, enable [`Aim.FocusSearch`](docs/ports.md#여러-단계를-스스로-이어-가기) per goal when unrelated tasks compete for the search budget. A [`CpuStrategyQueue`](docs/ports.md#대화-중에도-별도-cpu-예산으로-요청-분산하기) lets other NPCs work on blocked goals while the player is talking. Both features are opt-in.
+
 ## Try the inn
 
 Install Git and the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). The first build may contact NuGet.
@@ -56,6 +58,8 @@ dotnet run --project samples/Inn -c Release -- --verify
 ```
 
 Look for both `INN_PASS first=greet` and `INN_PASS first=tidy`. To play in Korean, replace `--verify` with `--play`. Choose **1** to serve food or **2** to greet a guest. At the next prompt, **1** keeps you busy with the ledger and **2** lets you help Nuri. This sample uses authored lines.
+
+Run `dotnet run --project samples/Inn -c Release -- --promise` to see [how keeping or breaking a promise changes Dami’s choice of partner](samples/Inn/PromiseShift.cs) after a save and reload.
 
 ## Try a shared activity
 
@@ -150,6 +154,8 @@ The 1.0.1 candidate accepts valid schema 1 and 2 saves. In the .NET tests it res
 Before 1.0.1, source builds wrote work with only `Serves` as schema 2, and 1.0.0 dropped the value silently. The candidate reads those saves and writes schema 3 while such work remains. This was checked on .NET with the DLLs from the published 1.0.0 archive. Exchanging saves with 1.0.0 inside Unity or Godot has not been tested.
 
 ## Optional local dialogue
+
+The game can show model activity and response time independently. Pass a [`DialogueDisplaySettings`](src/Npc.Autonomy/DialogueDisplay.cs) instance to `turn.GetDisplay(settings)` on the game thread. `ShowModelIndicator` defaults to `true` and `ShowResponseTime` defaults to `false`. Hiding either leaves inference and dialogue history unchanged. In the Unity sample with dialogue enabled, press `F1` for settings, `I` for the indicator or `T` for the timer.
 
 The conversation demo generates short **Korean** replies from the speaker's personality, memories, relationship, emotions, and current scene. On Windows x64 with PowerShell 7, install llama.cpp and the quantized Kanana model once. The model file is about 1.52 GB.
 

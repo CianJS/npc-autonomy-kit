@@ -1,0 +1,8 @@
+# scene    duration in seconds    timestamp/key or timestamp/mouse@x,y
+cafe      11.4  0.73/D 1.64/D 2.61/A 3.45/A 4.28/A
+life      10.8  0.83/D 2.08/Space 6.62/A 7.59/Space
+rhythm    7.2   1.14/Space 1.62/Space 2.11/Space 2.59/Space 3.07/Space 3.56/Space 4.04/Space 4.48/Space 4.98/Space 5.47/Space
+rpg       8.1   1.42/D 6.71/Space
+sports    8.6   1.01/D 5.55/Space
+strategy  8.4   0.19/Down@126,113 0.26/Move@138,120 0.33/Move@150,133 0.40/Move@172,158 0.47/Move@199,190 0.54/Move@226,219 0.61/Move@239,232 0.72/Up@239,232 0.94/Right@304,126 2.90/Right@488,105 3.20/Space
+survival  10.9  0.56/A 3.62/A 5.72/A 9.32/D 10.09/D

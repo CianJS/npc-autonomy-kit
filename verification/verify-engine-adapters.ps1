@@ -80,7 +80,7 @@ if (Get-ChildItem -LiteralPath $unpacked -File -Recurse | Where-Object { $_.Exte
     throw 'Unexpected development or model file.'
 }
 $null = [IO.Directory]::CreateDirectory($consumer)
-foreach ($name in 'EngineAdapters.csproj','Program.cs','GameplayProbe.cs','Games.txt') {
+foreach ($name in 'EngineAdapters.csproj','Program.cs','GameplayProbe.cs','CrowdProbe.cs','Games.txt') {
     Copy-Item -LiteralPath "$PSScriptRoot/EngineAdapters/$name" -Destination $consumer
 }
 $previous = $env:NUGET_PACKAGES

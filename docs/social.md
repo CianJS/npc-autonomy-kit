@@ -216,6 +216,22 @@ if (book.Due(nuri.Id) is { } due) book.Begin(due.Offer.Id, nuri, options, valid)
 
 [PromiseScene](../samples/Conversation/PromiseScene.cs)은 플레이어와 다미의 부탁을 같은 코드로 처리하고 중간에 저장한다. `dotnet run --project samples/Conversation -c Release -- --offline --promises --verify`로 실행한다. [장르 검사](../verification/PortScenarios.cs)의 `Promises`는 일곱 게임의 업무로 지킨 약속, 어기고 만회한 약속, 게임이 거둔 약속을 저장 전후로 비교한다. 대사는 모의 모델이므로 실제 모델의 말투는 보여 주지 않는다.
 
+## 동료가 약속을 지키면 다음 선택도 달라질까?
+
+```bash
+dotnet run --project samples/Inn -c Release -- --promise
+```
+
+[PromiseShift](../samples/Inn/PromiseShift.cs)는 같은 일에 대한 첫 선택과 약속이 끝난 뒤의 선택을 비교한다. 다미가 누리에게 일을 부탁하면 `PromiseBook`이 누리의 일정을 잡는다. 약속한 일을 끝내거나 직접 철회하면 다미가 그 결과를 한 번 관찰한다. 게임이 취소한 일은 누리의 잘못으로 기록하지 않는다.
+
+| 누리의 약속 | 다미가 기억한 신뢰 | 혼자 일하던 다미 | 함께 일하던 다미 |
+|---|---:|---|---|
+| 이행 | 70 | 함께 서빙 | 함께 서빙 |
+| 본인이 철회 | 30 | 혼자 서빙 | 혼자 서빙 |
+| 게임에서 취소 | 50 | 혼자 서빙 | 함께 서빙 |
+
+이 숫자는 예제의 성향과 신뢰 변화량을 적용한 결과다. 두 행동의 기본 점수는 같고, 다음 선택은 `Decide`에 맡긴다. 약속 직후와 결과를 기억한 뒤에 저장하고 불러와도 선택과 실제 완료 횟수가 같아야 한다. 대사 생성이나 모델 호출은 없다.
+
 ## 같은 경험이 한 달 뒤의 행동을 바꾸게 할 때
 
 새 API는 없다. 위의 `PromiseBook`에 `ObserveDeed`, `LearnFrom`과 `Opportunity.Partner`를 함께 쓴다. [카페](../samples/Ports/Cafe/Program.cs)의 `MonthOfMilk`와 [리듬](../samples/Ports/Rhythm/Program.cs)의 `MonthOnTour`는 매일 저녁 누구에게 맡길지 고르고 다음 날 실제 결과를 겪는다. 달력과 후보는 모두 같고, 상대가 일을 해냈는지만 다르다. `o`는 해낸 날, `x`는 실패한 날, `$`와 `s`는 맡기지 않은 날이다.

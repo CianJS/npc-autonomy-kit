@@ -31,6 +31,8 @@ public sealed record SpeechScene(SpeechProfile Speaker, string Listener, string 
 
 public sealed class SpeechTurn
 {
+    private readonly NpcAgent _speaker;
+    internal DialogueActivity Activity { get; }
     internal Conversation Conversation { get; }
     internal SpeechScene Scene { get; }
     // SpeechScheduler에서 기다린 턴은 생성을 시작할 때의 맥락으로 갱신한다. 행동은 요청할 때의 것이어야 한다.
@@ -46,14 +48,19 @@ public sealed class SpeechTurn
     internal bool IsCurrent => !_token.IsCancellationRequested && ReferenceEquals(_last, Conversation.Last) && Overdue?.Invoke() != true;
     public Task Ready => Reply;
     public DialogueSource? Source => Reply.IsCompletedSuccessfully ? Reply.Result.Source : null;
+    /// <summary>게임 스레드에서 읽는다. 대기열과 미승인 응답에는 생성 완료 표식을 붙이지 않는다.</summary>
+    public DialogueDisplayState GetDisplay(DialogueDisplaySettings settings) =>
+        Activity.Read(settings, !Ready.IsCompleted && _speaker.Awaiting(this) && ActionToken == _speaker.CurrentToken);
     /// <summary>이 말에 쓴 동기. 게임이 표정이나 기록에 쓸 수 있다.</summary>
     public SpeechCue? Cue => Context.Cue;
     /// <summary>실제 답을 정해진 문장 틀로 전하는 턴이면 그 답이다. 자유롭게 생성하거나 다른 상대를 고른 이유를 말하는 턴이면 null이다.</summary>
     public RequestAnswer? Answer => Context.Fact is { Choice: false } fact ? fact.Answer : null;
 
-    internal SpeechTurn(Conversation conversation, SpeechScene scene, SpeechContext context,
+    internal SpeechTurn(NpcAgent speaker, DialogueActivity activity, Conversation conversation, SpeechScene scene, SpeechContext context,
         Func<Experience, string?>? describe, Task<DialogueResult> reply, CancellationToken token, Guid actionToken)
     {
+        _speaker = speaker;
+        Activity = activity;
         Conversation = conversation;
         Scene = scene;
         Context = context;
@@ -114,8 +121,9 @@ public sealed partial class NpcAgent
         if (ContextFor(conversation, scene, describe) is not { } context) return null;
         ValidateSpeech(scene, context);
         var prompt = MakeSpeechPrompt(conversation, scene, context);
-        var reply = service.SpeakAsync(prompt, timeoutMilliseconds, cancellationToken);
-        return _pendingSpeech = new SpeechTurn(conversation, scene, context, describe, reply, cancellationToken, CurrentToken);
+        var activity = new DialogueActivity();
+        var reply = service.SpeakAsync(prompt, timeoutMilliseconds, cancellationToken, activity);
+        return _pendingSpeech = new SpeechTurn(this, activity, conversation, scene, context, describe, reply, cancellationToken, CurrentToken);
     }
 
     /// <summary>게임 스레드에서 대화창에 표시할 때 한 번 호출한다. 미표시 응답은 기록하지 않는다.</summary>
@@ -148,6 +156,7 @@ public sealed partial class NpcAgent
             if (turn.Cue is { } cue) MarkUsed(scene.Listener, cue);
             InvalidatePlan();
             line = reply;
+            turn.Activity.Presented();
             return true;
         }
         finally

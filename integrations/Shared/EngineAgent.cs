@@ -8,12 +8,14 @@ namespace Npc.Engine;
 /// <summary>Call on the game thread. The host confirms real completion, including instantaneous actions.</summary>
 public sealed class EngineAgent : IDisposable
 {
-    private const int Schema = 1;
+    private int Schema => _facts == null ? 1 : 2;
     private readonly string _game;
     private readonly NpcAgent _npc;
     private readonly Opportunity[] _options;
+    private Opportunity[]? _open;
     private readonly Dictionary<string, int> _index = new(StringComparer.Ordinal);
     private readonly ActionSave[] _slots;
+    private Dictionary<string, int>? _facts;
     private static long _serial = BitConverter.ToInt64(Guid.NewGuid().ToByteArray(), 0) & 0x3fffffffffffffff;
     private bool _closed;
 
@@ -58,9 +60,32 @@ public sealed class EngineAgent : IDisposable
                 Teaches = key, Serves = a.Relief == 0 ? null : new Relief(need!, a.Relief)
             };
             if (a.Affinity != 0) interests.Add(key, a.Affinity);
-            _options[i] = new Opportunity(key, slot.Target, new Goal(key, 0),
+            var goal = new Goal(key, 0);
+            PlanStep? step = null;
+            if (a.Requires == null || a.Provides == null || a.Consumes == null)
+                throw new ArgumentException("Missing step fields: " + key);
+            if (!string.IsNullOrEmpty(a.Goal))
+            {
+                string target = Required(a.Goal);
+                if (a.Cost < 1 || a.Provides.Length == 0 || config.MaxStates is < 1 or > 512 ||
+                    a.Provides.Intersect(a.Consumes, StringComparer.Ordinal).Any())
+                    throw new ArgumentException("Invalid plan: " + key);
+                goal = new Goal(target, 0) { Aim = new([new(target)], MaxStates: config.MaxStates) { FocusSearch = config.FocusSearch } };
+                step = new PlanStep(a.Requires.Concat(a.Consumes).Select(Required).Distinct(StringComparer.Ordinal)
+                    .Select(f => new FactRange(f)).ToArray(),
+                    a.Provides.Select(f => new FactChange(Required(f), 1, true))
+                        .Concat(a.Consumes.Select(f => new FactChange(Required(f), 0, true))).ToArray(), a.Cost);
+                _facts ??= new(StringComparer.Ordinal);
+                _facts.TryAdd(target, 0);
+                foreach (var condition in step.Requires) _facts.TryAdd(condition.Fact, 0);
+                foreach (var effect in step.Effects) _facts.TryAdd(effect.Fact, 0);
+            }
+            else if (a.Requires.Length != 0 || a.Provides.Length != 0 || a.Consumes.Length != 0)
+                throw new ArgumentException("A step needs a goal: " + key);
+            _options[i] = new Opportunity(key, slot.Target, goal,
                 _ => Open(slot) ? Evaluation.Allow(slot.Priority, "available") : Evaluation.Block("closed"), policy)
             {
+                Step = step,
                 Partner = slot.Partner,
                 Qualities = a.Affinity == 0 ? null : new Dictionary<string, int> { [key] = 100 }
             };
@@ -90,10 +115,28 @@ public sealed class EngineAgent : IDisposable
     private static string? Optional(string id) => string.IsNullOrEmpty(id) ? null : Required(id);
     private static bool Open(ActionSave slot) => slot.Available && !slot.Declined;
     private bool Allows(Activity job) => _index.TryGetValue(job.ActionId, out int i) &&
-        Open(_slots[i]) && _slots[i].Target == job.TargetId;
+        Open(_slots[i]) && _slots[i].Target == job.TargetId && Ready(_options[i]);
+
+    private bool Ready(Opportunity action) => action.Step == null ||
+        _facts![action.Goal.Id] == 0 && action.Step.Requires.All(c => _facts[c.Fact] == 1);
 
     private void Refresh() => Ticket = _npc.CurrentToken == Guid.Empty ? 0 : Interlocked.Increment(ref _serial);
     private bool Matches(long ticket) => !_closed && ticket != 0 && Ticket == ticket;
+
+    // Cache membership only. Time, facts, needs, learned scores and target reservations are evaluated every tick.
+    private Opportunity[] OpenChoices()
+    {
+        if (_open != null) return _open;
+        int count = 0;
+        foreach (var slot in _slots) if (Open(slot)) count++;
+        if (count == _slots.Length) return _open = _options;
+        if (count == 0) return _open = Array.Empty<Opportunity>();
+        var choices = new Opportunity[count];
+        int next = 0;
+        for (int i = 0; i < _slots.Length; i++)
+            if (Open(_slots[i])) choices[next++] = _options[i];
+        return _open = choices;
+    }
 
     /// <summary>Advance absolute simulation time. Busy agents keep the same ticket until the game responds.</summary>
     public bool Step(long tick)
@@ -101,7 +144,7 @@ public sealed class EngineAgent : IDisposable
         if (_closed || tick < Tick) return false;
         _npc.AdvanceTo(tick);
         if (Ticket != 0) return true;
-        var plan = _npc.Decide(_options);
+        var plan = _npc.Decide(OpenChoices(), _facts);
         if (_npc.TryStart(plan, Allows)) Refresh();
         return true;
     }
@@ -109,8 +152,18 @@ public sealed class EngineAgent : IDisposable
     public bool SetAvailable(string actionId, bool value)
     {
         if (_closed || !_index.TryGetValue(actionId, out int i)) return false;
+        if (_slots[i].Available != value) _open = null;
         _slots[i].Available = value;
         if (!value && ActionIndex == i) Cancel(Ticket);
+        return true;
+    }
+
+    /// <summary>Report a game observation. Predicted effects are never applied to the game or to future observations.</summary>
+    public bool SetFact(string id, bool present)
+    {
+        if (_closed || _facts == null || string.IsNullOrEmpty(id) || !_facts.ContainsKey(id)) return false;
+        _facts[id] = present ? 1 : 0;
+        if (Ticket != 0 && !Ready(_options[ActionIndex])) Cancel(Ticket);
         return true;
     }
 
@@ -125,6 +178,7 @@ public sealed class EngineAgent : IDisposable
     {
         if (_closed || !_index.TryGetValue(actionId, out int i) || !_slots[i].Declined) return false;
         _slots[i].Declined = false;
+        _open = null;
         return true;
     }
 
@@ -140,7 +194,11 @@ public sealed class EngineAgent : IDisposable
         if (!Matches(ticket) || Phase != ActorPhase.AwaitingConsent) return false;
         int i = ActionIndex;
         bool accepted = granted ? _npc.TryApprove(_npc.CurrentToken, Allows) : _npc.TryCancel(_npc.CurrentToken, "declined");
-        if (accepted && !granted) _slots[i].Declined = true;
+        if (accepted && !granted)
+        {
+            _slots[i].Declined = true;
+            _open = null;
+        }
         Refresh();
         return accepted;
     }
@@ -162,11 +220,26 @@ public sealed class EngineAgent : IDisposable
         return finished;
     }
 
+    private static StepSave? Binding(Opportunity job) => job.Step is not { } step ? null : new StepSave
+    {
+        Goal = job.Goal.Id, Cost = step.Cost,
+        Requires = step.Requires.Select(r => r.Fact).OrderBy(f => f, StringComparer.Ordinal).ToArray(),
+        Provides = step.Effects.Where(e => e.Value == 1).Select(e => e.Fact).OrderBy(f => f, StringComparer.Ordinal).ToArray(),
+        Consumes = step.Effects.Where(e => e.Value == 0).Select(e => e.Fact).OrderBy(f => f, StringComparer.Ordinal).ToArray()
+    };
+
+    private static bool Same(StepSave? saved, StepSave? current) => saved == null ? current == null :
+        current != null && saved.Goal == current.Goal && saved.Cost == current.Cost &&
+        saved.Requires?.SequenceEqual(current.Requires) == true && saved.Provides?.SequenceEqual(current.Provides) == true &&
+        saved.Consumes?.SequenceEqual(current.Consumes) == true;
+
     public ActorSave Capture() => new()
     {
         Version = Schema, Agent = _npc.Capture(_game),
-        Actions = _slots.Select(s => new ActionSave
+        Facts = _facts == null ? null : new(_facts, StringComparer.Ordinal),
+        Actions = _slots.Select((s, i) => new ActionSave
         {
+            Step = Binding(_options[i]),
             Id = s.Id, Target = s.Target, Partner = s.Partner, NeedsConsent = s.NeedsConsent,
             Available = s.Available, Declined = s.Declined, Priority = s.Priority
         }).ToArray()
@@ -177,6 +250,13 @@ public sealed class EngineAgent : IDisposable
         if (save.Version != Schema || save.Agent == null || save.Actions?.Length != _slots.Length)
             throw new InvalidDataException("Unknown component save or action set.");
         save.Agent.Validate(_game, config.Id);
+        if (save.Facts?.Count != _facts?.Count) throw new InvalidDataException("Changed plan facts.");
+        if (_facts != null)
+            foreach (var fact in save.Facts!)
+            {
+                if (!_facts.ContainsKey(fact.Key) || fact.Value is not (0 or 1)) throw new InvalidDataException("Invalid plan fact.");
+                _facts[fact.Key] = fact.Value;
+            }
         var needs = save.Agent.Needs;
         if (need == null ? needs is { Count: > 0 } : needs?.Count != 1 || needs[0].Id != need || needs[0].Rise != config.RisePerTick)
             throw new InvalidDataException("Need configuration changed.");
@@ -186,7 +266,7 @@ public sealed class EngineAgent : IDisposable
             if (saved?.Id == null || !_index.TryGetValue(saved.Id, out int i) || !seen.Add(saved.Id))
                 throw new InvalidDataException("Unknown or duplicate saved action.");
             var slot = _slots[i];
-            if (slot.Target != saved.Target || slot.Partner != saved.Partner || slot.NeedsConsent != saved.NeedsConsent ||
+            if (!Same(saved.Step, Binding(_options[i])) || slot.Target != saved.Target || slot.Partner != saved.Partner || slot.NeedsConsent != saved.NeedsConsent ||
                 saved.Declined && !slot.NeedsConsent || !InRange(saved.Priority))
                 throw new InvalidDataException("Changed action binding.");
             slot.Available = saved.Available;

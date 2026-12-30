@@ -43,6 +43,7 @@ foreach ($name in 'AutonomousNpc','NpcAction','NpcMemory') {
 & $Godot --headless --path $project --max-fps 60 --quit-after 600 2>&1 | Tee-Object -FilePath "$work/godot.log"
 if ($LASTEXITCODE -or !(Select-String -LiteralPath "$work/godot.log" -Quiet -Pattern '^GDSCRIPT_COMPONENT_PASS games=7 ') -or
     @(Select-String -LiteralPath "$work/godot.log" -Pattern '^GDSCRIPT_GAME_PASS ').Count -ne 7 -or
+    @(Select-String -LiteralPath "$work/godot.log" -Pattern '^GODOT_GOAL_PASS ').Count -ne 7 -or
     @(Select-String -LiteralPath "$work/godot.log" -Pattern '^TRANSITION_PASS ').Count -ne 7 -or
     (Select-String -LiteralPath "$work/godot.log" -Quiet -Pattern 'SCRIPT ERROR:|^ERROR:|Unhandled exception')) {
     throw "GDScript verification failed. See $work/godot.log"

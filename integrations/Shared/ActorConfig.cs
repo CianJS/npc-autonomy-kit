@@ -12,6 +12,8 @@ public sealed class ActorConfig
     public string Need = "";
     public int InitialNeed;
     public int RisePerTick;
+    public bool FocusSearch;
+    public int MaxStates = 64;
     public MemoryConfig[] Memories = Array.Empty<MemoryConfig>();
     public ActionConfig[] Actions = Array.Empty<ActionConfig>();
 }
@@ -35,6 +37,12 @@ public sealed class ActionConfig
     public int Cooldown = 1;
     public bool NeedsConsent;
     public bool Available = true;
+    // A nonempty goal names a fact to make true. Leave these fields empty for an ordinary action.
+    public string Goal = "";
+    public string[] Requires = Array.Empty<string>();
+    public string[] Provides = Array.Empty<string>();
+    public string[] Consumes = Array.Empty<string>();
+    public int Cost = 1;
 }
 
 /// <summary>Game-owned save slot. Runtime reservations and callback tickets are never serialized.</summary>
@@ -43,6 +51,7 @@ public sealed class ActorSave
     public int Version { get; set; }
     public AgentSnapshot Agent { get; set; } = null!;
     public ActionSave[] Actions { get; set; } = null!;
+    public Dictionary<string, int>? Facts { get; set; }
 }
 
 public sealed class ActionSave
@@ -54,6 +63,16 @@ public sealed class ActionSave
     public bool Available { get; set; }
     public bool Declined { get; set; }
     public int Priority { get; set; }
+    public StepSave? Step { get; set; }
+}
+
+public sealed class StepSave
+{
+    public string Goal { get; set; } = null!;
+    public int Cost { get; set; }
+    public string[] Requires { get; set; } = null!;
+    public string[] Provides { get; set; } = null!;
+    public string[] Consumes { get; set; } = null!;
 }
 
 public enum ActorPhase { Idle, AwaitingConsent, Running }

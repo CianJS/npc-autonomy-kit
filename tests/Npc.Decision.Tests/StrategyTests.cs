@@ -21,6 +21,7 @@ public sealed class StrategyTests
         var first = Ask(advisor, npc)!;
         await first.Ready.WaitAsync(TimeSpan.FromSeconds(8));
         Assert.Equal(StrategyOutcome.NoIdea, first.Outcome);
+        Assert.Null(first.SearchFailure);
         Assert.Equal(1, model.Calls);
         Assert.Same(tasks[0], StrategyAdvisor.PrepareAsync());
     }
@@ -97,6 +98,154 @@ public sealed class StrategyTests
     }
 
     private static Task Done(StrategyRequest request) => request.Ready.WaitAsync(TimeSpan.FromSeconds(8));
+
+    private static StrategyInput Current(NpcAgent npc) => new(npc.Decide([Play(Music)], World()), Music.Id, Offer(), Label);
+
+    [Fact]
+    public async Task PendingActorsAreCoalescedAndInspectedOnlyOnTheirOwnFrame()
+    {
+        using var queue = new CpuStrategyQueue(capacity: 2);
+        using var one = new NpcAgent("one");
+        using var two = new NpcAgent("two");
+        using var three = new NpcAgent("three");
+        bool missing = false;
+        Assert.True(queue.TryEnqueue(one, () => throw new Exception("outdated callback")));
+        Assert.True(queue.TryEnqueue(two, () => Current(two) with { Offered = missing ? [Offer()[2]] : Offer() }));
+        Assert.True(queue.TryEnqueue(one, () => Current(one)));
+        Assert.False(queue.TryEnqueue(three, () => Current(three)));
+        Assert.Null(queue.Step(0, spareCpu: false));
+        Assert.Equal(2, queue.Waiting);
+        var first = queue.Step(1, spareCpu: true)!;
+        await Done(first);
+        await Until(() => !queue.IsBusy);
+        Assert.Equal(("one", StrategyOutcome.Proposed), (first.Problem.NpcId, first.Outcome));
+        Assert.Null(queue.Step(1, spareCpu: true));
+        missing = true;
+        var second = queue.Step(2, spareCpu: true)!;
+        await Done(second);
+        await Until(() => !queue.IsBusy);
+        Assert.Equal("two", second.Problem.NpcId);
+        Assert.Equal(StrategySearchFailure.NoRoute, second.SearchFailure);
+        Assert.True(queue.TryEnqueue(one, () => Current(one)));
+        Assert.Null(queue.Step(3, true)); // 같은 장면의 재계산 제한
+        Assert.Equal(0, queue.Waiting);
+    }
+
+    [Fact]
+    public void QueueIgnoresDeparturesStalePlansAndReentrantCancellation()
+    {
+        using var npc = new NpcAgent("player");
+        using var gone = new NpcAgent("gone");
+        using var queue = new CpuStrategyQueue();
+        Assert.True(queue.TryEnqueue(npc, () => throw new Exception("cancelled")));
+        queue.Cancel(npc);
+        Assert.Equal(0, queue.Waiting);
+        Assert.True(queue.TryEnqueue(gone, () => throw new Exception("disposed")));
+        gone.Dispose();
+        Assert.Null(queue.Step(1, true));
+        var old = Current(npc);
+        Assert.True(queue.TryEnqueue(npc, () => old));
+        _ = Current(npc);
+        Assert.Null(queue.Step(2, true));
+        Assert.True(queue.TryEnqueue(npc, () =>
+        {
+            Assert.Null(queue.Step(20, true));
+            queue.Cancel(npc);
+            return Current(npc);
+        }));
+        Assert.Null(queue.Step(3, true));
+        Assert.False(queue.IsBusy);
+        Assert.True(queue.TryEnqueue(npc, () => Current(npc) with { FactLabel = id => { queue.Dispose(); return id; } }));
+        Assert.Null(queue.Step(4, true));
+        Assert.False(queue.TryEnqueue(npc, () => Current(npc)));
+    }
+
+    [Theory]
+    [InlineData(1, 512)]
+    [InlineData(512, 1)]
+    public async Task QueueRespectsBothBudgets(int states, int maxStates)
+    {
+        using var queue = new CpuStrategyQueue(maxStates: states);
+        using var npc = new NpcAgent("player");
+        var goal = Music with { Aim = Music.Aim! with { MaxStates = maxStates } };
+        Assert.True(queue.TryEnqueue(npc, () => new(npc.Decide([Play(goal)], World()), goal.Id, Offer(), Label)));
+        var request = queue.Step(0, true)!;
+        await Done(request);
+        Assert.Equal(StrategySearchFailure.BudgetExhausted, request.SearchFailure);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new CpuStrategyQueue(maxStates: 513));
+    }
+
+    [Theory]
+    [InlineData(1, 8, StrategySearchFailure.BudgetExhausted)]
+    [InlineData(64, 2, StrategySearchFailure.BudgetExhausted)]
+    [InlineData(64, 3, null)]
+    public async Task ExtraSearchReportsItsOwnBudgetSeparatelyFromTheOriginalImpasse(int states, int steps, StrategySearchFailure? failure)
+    {
+        using var npc = new NpcAgent("player");
+        using var advisor = new StrategyAdvisor(planWhenDeferred: true);
+        var goal = Music with { Aim = Music.Aim! with { MaxStates = states, MaxSteps = steps } };
+        var request = advisor.TryRequest(npc, npc.Decide([Play(goal)], World()), goal.Id, Offer(), Label)!;
+        await Done(request);
+        Assert.Equal(PlanImpasse.NoRoute, request.Problem.Impasse);
+        Assert.Equal(failure, request.SearchFailure);
+        Assert.Equal(failure == null ? StrategyOutcome.Proposed : StrategyOutcome.NoIdea, request.Outcome);
+    }
+
+    [Fact]
+    public async Task APathWithAnUnknownSideEffectIsNotReportedAsAnExhaustedSearch()
+    {
+        using var npc = new NpcAgent("player");
+        using var advisor = new StrategyAdvisor(planWhenDeferred: true);
+        StrategyPrimitive shortcut = new("start", null, "start", new([], [new("playing", 1, true), new("dust", 1)]));
+        var request = Ask(advisor, npc, offer: [shortcut])!;
+        await Done(request);
+        Assert.Equal(StrategyOutcome.NoIdea, request.Outcome);
+        Assert.Equal(StrategySearchFailure.InvalidPath, request.SearchFailure);
+        Assert.Empty(request.Steps);
+    }
+
+    [Theory]
+    [InlineData(null, 1, true)]
+    [InlineData(int.MaxValue, 1, true)]
+    [InlineData(int.MinValue, -1, true)]
+    [InlineData(0, 1, false)]
+    public async Task FocusedSearchKeepsPreparationForArithmeticOnASideFact(int? initial, int delta, bool prepare)
+    {
+        var world = World();
+        if (initial.HasValue) world["count"] = initial.Value;
+        var goal = Music with { Aim = Music.Aim! with { FocusSearch = true } };
+        StrategyPrimitive[] offered = [
+            new("prepare", null, "prepare", new([], [new("count", 0, true)])),
+            new("start", null, "start", new([], [new("playing", 1, true), new("count", delta)])),
+            new("other", null, "other", new([], [new("dust", -1)]))];
+        using var npc = new NpcAgent("player");
+        using var advisor = new StrategyAdvisor(planWhenDeferred: true);
+        var request = advisor.TryRequest(npc, npc.Decide([Play(goal)], world), goal.Id, offered, f => f)!;
+        await Done(request);
+        Assert.Equal(3, request.Problem.Candidates.Count);
+        Assert.Equal(StrategyOutcome.Proposed, request.Outcome);
+        Assert.Equal(prepare ? new[] { "prepare", "start" } : new[] { "start" }, request.Steps.Select(p => p.Id));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    public async Task AFixedGateIsReconsideredOnTheNextSnapshotAndAllProducersCompete(int permit, bool obtainable)
+    {
+        var world = World();
+        world["permit"] = permit;
+        var goal = Music with { Aim = Music.Aim! with { FocusSearch = true } };
+        var offered = new List<StrategyPrimitive> {
+            new("slow", null, "slow", new([], [new("playing", 1, true)], 6)),
+            new("fast", null, "fast", new([new("permit")], [new("playing", 1, true)])) };
+        if (obtainable) offered.Add(new("ask", null, "ask", new([], [new("permit", 1, true)])));
+        using var npc = new NpcAgent("player");
+        using var advisor = new StrategyAdvisor(planWhenDeferred: true);
+        var request = advisor.TryRequest(npc, npc.Decide([Play(goal)], world), goal.Id, offered, f => f)!;
+        await Done(request);
+        Assert.Equal(obtainable ? new[] { "ask", "fast" } : new[] { permit == 1 ? "fast" : "slow" }, request.Steps.Select(p => p.Id));
+    }
 
     [Theory]
     [InlineData("reachable")]

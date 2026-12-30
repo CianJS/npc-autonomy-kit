@@ -12,6 +12,8 @@ public sealed record DialogueLine(string Fact, DialoguePrompt Expression);
 
 public sealed class DialogueTurn
 {
+    private readonly NpcAgent _speaker;
+    internal DialogueActivity Activity { get; }
     internal DialogueTopic Topic { get; }
     internal DialogueLine Line { get; }
     internal Task<DialogueResult> Reply { get; }
@@ -20,9 +22,15 @@ public sealed class DialogueTurn
     public long EventId { get; }
     public Task Ready => Reply;
 
-    internal DialogueTurn(DialogueTopic topic, DialogueLine line, string listener, long eventId,
+    /// <summary>게임 스레드에서 읽는다. 캐시와 기본 대사에는 모델 표식이나 시간이 없다.</summary>
+    public DialogueDisplayState GetDisplay(DialogueDisplaySettings settings) =>
+        Activity.Read(settings, !Ready.IsCompleted && _speaker.Awaiting(this));
+
+    internal DialogueTurn(NpcAgent speaker, DialogueActivity activity, DialogueTopic topic, DialogueLine line, string listener, long eventId,
         Task<DialogueResult> reply, CancellationToken cancellation)
     {
+        _speaker = speaker;
+        Activity = activity;
         Topic = topic;
         Line = line;
         Listener = listener;
@@ -35,6 +43,7 @@ public sealed class DialogueTurn
 public sealed partial class NpcAgent
 {
     private DialogueTurn? _pendingTurn;
+    internal bool Awaiting(DialogueTurn turn) => _pendingTurn == turn && !turn.Cancellation.IsCancellationRequested && Idle;
     public long? LastSpokeAt { get; private set; }
 
     /// <summary>게임이 허용한 순서로 주제를 검사한다. 접근·대화 동의 등은 게임이 canTalk로 전달한다.</summary>
@@ -63,8 +72,9 @@ public sealed partial class NpcAgent
             ArgumentException.ThrowIfNullOrWhiteSpace(line.Fact);
             if (line.Expression?.Choices.Count is null or 0)
                 throw new ArgumentException("A proactive line needs approved expressions.", nameof(topics));
-            var reply = service.ReplyAsync(line.Expression, line.Expression.Choices[0], cancellationToken);
-            return _pendingTurn = new DialogueTurn(topic, line, listener, memory.Latest.Id, reply, cancellationToken);
+            var activity = new DialogueActivity();
+            var reply = service.ReplyAsync(line.Expression, line.Expression.Choices[0], cancellationToken, activity);
+            return _pendingTurn = new DialogueTurn(this, activity, topic, line, listener, memory.Latest.Id, reply, cancellationToken);
         }
         return null;
     }
@@ -88,6 +98,7 @@ public sealed partial class NpcAgent
             !TryMarkMentioned(turn.Topic.MemoryKey, turn.EventId)) return false;
         var reply = turn.Reply.GetAwaiter().GetResult();
         result = reply with { Text = turn.Line.Fact + " " + reply.Text };
+        if (reply.Source == DialogueSource.Model) turn.Activity.Presented();
         return true;
     }
 

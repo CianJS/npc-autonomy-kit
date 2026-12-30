@@ -12,13 +12,16 @@ struct NakState
     int32_t Index;
     int32_t Need;
     int32_t Reserved;
+
+    // Older ABI v1 libraries silently ignore unknown profile fields and set Reserved to zero.
+    bool SupportsGoals() const { return (Reserved & 1) != 0; }
 };
 static_assert(sizeof(NakState) == 40, "NPC state ABI mismatch");
 
 enum class NakCommand : int32_t
 {
     Read = 0, Step = 1, Consent = 2, Finish = 3, Cancel = 4,
-    Available = 5, Priority = 6, AllowRetry = 7, Observe = 8
+    Available = 5, Priority = 6, AllowRetry = 7, Observe = 8, Fact = 9
 };
 
 using NakAbi = int32_t (*)();
