@@ -83,7 +83,7 @@ jobs:
         run: |
           bash verification/verify-genres.sh "${{ matrix.flavor }}" "${{ matrix.framework }}" | tee "$RUNNER_TEMP/ports.log"
           git diff --exit-code HEAD -- src
-          grep -E '^PORT_PASS |^GENRES_PASS ' "$RUNNER_TEMP/ports.log" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^PORT_PASS |^GENRES_PASS |^ARCHIVE_(PASS|PORT) ' "$RUNNER_TEMP/ports.log" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify the three adapter packages and native ABI on Linux
         if: matrix.flavor == 'portable' && matrix.framework == 'net11.0'
         shell: pwsh

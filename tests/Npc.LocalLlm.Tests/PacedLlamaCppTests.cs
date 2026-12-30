@@ -226,6 +226,18 @@ public sealed class PacedLlamaCppTests
     }
 
     [Fact]
+    public void IdleCpuWorkerAccountsForGraphicsWaitWithoutIgnoringCpuPressure()
+    {
+        var cpu = new Frames(0);
+        for (int i = 0; i < 10; i++) Assert.Equal(0, cpu.Next(27, .3, .8, wait: 13));
+        Assert.Equal(3, cpu.Next(27, .92, .8, wait: 13));
+        Assert.Equal(3, new Frames(0).Next(27, .3, .8, wait: double.NaN));
+        Assert.Equal(3, new Frames(0).Next(27, .3, .8, wait: 40));
+        Assert.Equal(3, new Frames(0).Next(27, .3, .8, wait: 1));
+        Assert.Equal(3, new Frames(33).Next(27, .3, .8, wait: 13));
+    }
+
+    [Fact]
     public void GpuWaitsNeedAGpuWorkerAndAValidFrame()
     {
         var cpuOnly = new Frames(0);

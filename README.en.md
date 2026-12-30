@@ -42,9 +42,9 @@ Incident responses, multi-step planning and the strategy features below require 
 | Change four couriers from hurried to frugal | All four keep their original routes | Three switch from paid bike rental to walking |
 | Ask Nuri to tidy the storeroom when she has evening plans | She declines once and keeps sweeping | Same decision, with a freshly worded explanation |
 
-Both configurations completed 14/14 scenarios across seven genres. They followed identical steps in 13. In separate tests, a busy café exhausted the short search and a five-beat count-in exceeded the four-call model limit. The regular planner solved both when given all actions up front. [Results, timings and reproduction steps in Korean](docs/llm-comparison.md) · [Strategy API](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기) · [Try the JSON scenes](verification/StrategyTrial/README.md).
+In the December 28 comparison, both configurations completed 14/14 scenarios across seven genres. They followed identical steps in 13. The current short search also solves the busy café that previously exceeded its budget. With `completeWithRules: true`, the CPU planner finished a five-beat count-in and a nine-step greenhouse task after four model decisions. [Previous results and timings in Korean](docs/llm-comparison.md) · [Strategy API](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기) · [Try the JSON scenes](verification/StrategyTrial/README.md).
 
-In a source build, enable [`Aim.FocusSearch`](docs/ports.md#여러-단계를-스스로-이어-가기) per goal when unrelated tasks compete for the search budget. A [`CpuStrategyQueue`](docs/ports.md#대화-중에도-별도-cpu-예산으로-요청-분산하기) lets other NPCs work on blocked goals while the player is talking. Both features are opt-in.
+Source builds enable [`Aim.FocusSearch`](docs/ports.md#여러-단계를-스스로-이어-가기) by default for new goals. An optional [`CpuStrategyQueue`](docs/ports.md#대화-중에도-별도-cpu-예산으로-요청-분산하기) lets other NPCs work on blocked goals while the player is talking. Use [game records](docs/conversation.md#장부나-약속을-확인할-때) for replies about confirmed schedules, ownership or amounts.
 
 ## Try the inn
 
@@ -60,6 +60,8 @@ dotnet run --project samples/Inn -c Release -- --verify
 Look for both `INN_PASS first=greet` and `INN_PASS first=tidy`. To play in Korean, replace `--verify` with `--play`. Choose **1** to serve food or **2** to greet a guest. At the next prompt, **1** keeps you busy with the ledger and **2** lets you help Nuri. This sample uses authored lines.
 
 Run `dotnet run --project samples/Inn -c Release -- --promise` to see [how keeping or breaking a promise changes Dami’s choice of partner](samples/Inn/PromiseShift.cs) after a save and reload.
+
+For a second noncombat game, run `dotnet run --project samples/Archive -c Release` to [play a coastal archive in Korean](samples/Archive/README.md). Reserve the shelf while the roof leaks and watch where the librarian moves the books. Append `-- --verify` to compare 90 days of choices, refusals and trust with and without a save during every shift.
 
 ## Try a shared activity
 
@@ -80,13 +82,17 @@ dotnet run --project samples/Conversation -c Release -- --own-plan --offline --v
 
 ## Add it to a game
 
+In this source build, the [engine adapters](docs/engine-adapters.md) plan up to 16 steps by default. Set `MaxSteps` and `MaxStates` for longer goals and check `LastPlanBlock` to distinguish an exhausted search budget from a missing route. Save [strategy memory](docs/ports.md) alongside your character to preserve refusals. `AllowRetry` lets the NPC ask again. Execution still needs consent.
+
 For the new components, run this command from the repository root with the .NET 11 SDK, PowerShell 7 and an empty output directory.
 
 ```powershell
 pwsh -File tools/Pack-EngineAdapters.ps1 -OutputDirectory artifacts/engines
 ```
 
-Install the Unity tarball through Package Manager, extract the Godot ZIP into a Godot .NET project or extract the Unreal ZIP under `Plugins` and run the included native build script. Each package includes the portable core. Choose one installation per game. The components select actions, reserve targets and wait for the game to confirm outcomes. Dialogue is a separate integration.
+Install the Unity tarball through Package Manager, extract the Godot ZIP into a Godot .NET project or extract the Unreal ZIP under `Plugins` and run the included native build script. Each engine package includes the portable core. The components select actions, reserve targets and wait for the game to confirm outcomes.
+
+**Choose the character and the conversation UI.** In [Unity](integrations/Unity/README.md), add Autonomous NPC to your character and assign a shared HUD, a bubble prefab or a custom view to NPC Dialogue. In [Godot .NET](integrations/Godot/addons/npc_autonomy/README.md), assign existing Label nodes or use the built-in bubble. For silent units, omit dialogue. For a speaker without actions, turn off Enable Actions. Behavior and speech use the same actor's relationships and emotions. Only explicitly shared descriptions of direct memories are used. Add `-IncludeUnityModel` to the command above to build the optional Unity client. Local generation requires a separate model server. The experimental Unreal adapter can forward game-supplied text to your widget.
 
 For prebuilt binaries, download [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip) and follow the [1.0.0 installation guide](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/install.md). The [release page](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) also provides two NuGet packages and SHA-256 checksums.
 
@@ -155,6 +161,10 @@ Before 1.0.1, source builds wrote work with only `Serves` as schema 2, and 1.0.0
 
 ## Optional local dialogue
 
+On a Ryzen 9 5900X, with 128 active NPCs sharing one logical core with the local model, 23/23 replies arrived before the deadline in both runs. Median latency went from 6.65 to 6.67 seconds, p95 from 9.26 to 8.28 seconds. This test used a restricted desktop CPU. Low-end hardware remains untested.
+
+In the [Unity 4K stress scene](docs/rendering.md), the paced GPU worker reached 59.919 fps and dual-worker routing reached 57.821 fps under standard rendering. With `-Buffered -PreciseClock -ResolveOnce`, dual-worker routing reached 59.997 fps over two minutes with all 48 replies delivered. These options can increase display latency and require a game that does not read intermediate render results.
+
 The game can show model activity and response time independently. Pass a [`DialogueDisplaySettings`](src/Npc.Autonomy/DialogueDisplay.cs) instance to `turn.GetDisplay(settings)` on the game thread. `ShowModelIndicator` defaults to `true` and `ShowResponseTime` defaults to `false`. Hiding either leaves inference and dialogue history unchanged. In the Unity sample with dialogue enabled, press `F1` for settings, `I` for the indicator or `T` for the timer.
 
 The conversation demo generates short **Korean** replies from the speaker's personality, memories, relationship, emotions, and current scene. On Windows x64 with PowerShell 7, install llama.cpp and the quantized Kanana model once. The model file is about 1.52 GB.
@@ -204,7 +214,9 @@ Add `-SingleSentence` to keep ordinary open-ended Korean replies to one complete
 ./tools/Demo-Conversation.ps1 -GpuLayers 24 -Threads 1 -SingleSentence -Verify
 ```
 
-In C#, use `new LlamaCppModel(18083, singleSentence: true)`. A grammar guides the model to write one sentence, and the text is never truncated to fit. Automatic NPC turns, focused lines, and replies to settled requests keep their existing formats. GPU layers and threads stay as you set them. A reply may omit context, such as the reason an RPG character gives, so keep the default of one or two sentences for important story scenes. See the [details in Korean](docs/conversation.md#한-문장으로-답하기).
+In C#, use `new LlamaCppModel(18083, singleSentence: true)` to request one complete sentence. By default the HTTP model may omit the optional second sentence when recent timings put the deadline at risk. Automatic turns, focused lines, declared motives and intents, and replies to settled requests keep their formats during automatic adjustment. Set `new LlamaCppModel(18083, singleSentence: false, adaptToBudget: false)` to opt out. See the [details in Korean](docs/conversation.md#한-문장으로-답하기).
+
+For Korean questions about game state, expose only facts this speaker may share through [`SpeechScene.ReadRecords` and `RecallRecord`](docs/conversation.md). The kit looks up matching records and reports uncertainty when it cannot identify a single answer. These lookups do not require a running model.
 
 Generated lines can be wrong. Missing or late replies are skipped. Game actions never depend on parsing the generated text. For precise wording, use the [approved-line sample](samples/Dialogue).
 

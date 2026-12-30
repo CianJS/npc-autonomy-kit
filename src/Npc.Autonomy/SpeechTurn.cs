@@ -24,7 +24,24 @@ public sealed record SpeechScene(SpeechProfile Speaker, string Listener, string 
     /// <summary>선택 사항. 게임이 공개한 이름으로 실제 동기와 부탁에 대한 답을 말하게 한다. Motive처럼 표시할 때의 장면으로 다시 확인한다.</summary>
     public SpeechFacts? Facts { get; init; }
 
-    internal bool Matches(SpeechScene other) => this == other || this with { Motive = other.Motive, Facts = other.Facts } == other &&
+    /// <summary>
+    /// 중요한 질문에만 지정한다. 요청과 표시 때 현재 공개 가능한 게임 기록을 읽고 다르면 답을 버린다.
+    /// null을 반환하면 묵비하고, Unknown이면 모른다고 답한다. 모델은 호출하지 않는다.
+    /// </summary>
+    public Func<SpeechRecord?>? ReadRecord { get; init; }
+
+    /// <summary>두 사람에게 지금 공개할 수 있는 장부 항목을 최대 64건 읽는다. 질문으로 직접 고르지 않는다.</summary>
+    public Func<IEnumerable<SpeechRecord>>? ReadRecords { get; init; }
+
+    /// <summary>직접 겪은 미해결·미만료 기억을 현재 상대에게 공개 가능한 사실로 바꾼다. 숨길 기억은 null이다.</summary>
+    public Func<Experience, SpeechRecord?>? RecallRecord { get; init; }
+
+    internal bool HasRecords => ReadRecords != null || RecallRecord != null;
+
+    internal bool Matches(SpeechScene other) => this == other || (ReadRecord == null) == (other.ReadRecord == null) &&
+        (ReadRecords == null, RecallRecord == null) == (other.ReadRecords == null, other.RecallRecord == null) &&
+        this with { Motive = other.Motive, Facts = other.Facts, ReadRecord = other.ReadRecord,
+            ReadRecords = other.ReadRecords, RecallRecord = other.RecallRecord } == other &&
         (Facts != null, Facts?.Answer != null, Facts?.AskedWhy, Facts?.Partner != null) ==
         (other.Facts != null, other.Facts?.Answer != null, other.Facts?.AskedWhy, other.Facts?.Partner != null);
 }
@@ -82,12 +99,16 @@ public sealed partial class NpcAgent
 
     internal bool Awaiting(SpeechTurn turn) => _pendingSpeech == turn && turn.IsCurrent;
 
+    private static readonly Lazy<Task> SpeechPreparation = new(() => Task.Run(PrepareSpeechCoreAsync));
+
     /// <summary>
     /// 선택 사항. 로딩 중 한 번 호출하고 await하면 첫 대화의 코드 초기화 비용 일부를 미리 치른다.
     /// 임시 NPC와 고정 응답으로 요청부터 표시까지 거친다. 실제 모델을 호출하거나 준비하지 않으며 기존 NPC와 대화는 바꾸지 않는다.
-    /// 끝까지 거치지 못하면 <see cref="InvalidOperationException"/>으로 알린다.
+    /// 같은 런타임의 호출은 준비 작업 하나를 공유한다. 끝까지 거치지 못하면 <see cref="InvalidOperationException"/>으로 알린다.
     /// </summary>
-    public static async Task WarmUpSpeechAsync()
+    public static Task WarmUpSpeechAsync() => SpeechPreparation.Value;
+
+    private static async Task PrepareSpeechCoreAsync()
     {
         using var npc = new NpcAgent("speaker");
         var conversation = new Conversation(npc.Id, "listener");
@@ -120,9 +141,10 @@ public sealed partial class NpcAgent
 
         if (ContextFor(conversation, scene, describe) is not { } context) return null;
         ValidateSpeech(scene, context);
-        var prompt = MakeSpeechPrompt(conversation, scene, context);
         var activity = new DialogueActivity();
-        var reply = service.SpeakAsync(prompt, timeoutMilliseconds, cancellationToken, activity);
+        var reply = context.Record is { } record
+            ? Task.FromResult(record.Reply(context.Profile))
+            : service.SpeakAsync(MakeSpeechPrompt(conversation, scene, context), timeoutMilliseconds, cancellationToken, activity);
         return _pendingSpeech = new SpeechTurn(this, activity, conversation, scene, context, describe, reply, cancellationToken, CurrentToken);
     }
 
@@ -139,9 +161,14 @@ public sealed partial class NpcAgent
         if (ValidTurn() && !turn.Ready.IsCompleted) return false;
         try
         {
-            if (!ValidTurn() || turn.Source != DialogueSource.Model) return false;
+            if (!ValidTurn() || (turn.Context.Record == null
+                ? turn.Source is not (DialogueSource.Model or DialogueSource.Memory)
+                : turn.Source != DialogueSource.Record)) return false;
             var reply = turn.Reply.GetAwaiter().GetResult();
-            if (!Conversation.ValidSpeech(reply.Text) || conversation.Lines.Any(l => l.Text == reply.Text) || OnlyRepeatsScene(turn, reply.Text) ||
+            // 플레이어가 다시 물으면 같은 장부 답을 줄 수 있다. NPC끼리의 반복과 모델의 복창은 계속 막는다.
+            bool recheck = reply.Source is DialogueSource.Record or DialogueSource.Memory && conversation.AutomaticTurns == 0;
+            if (!Conversation.ValidSpeech(reply.Text) || (!recheck && conversation.Lines.Any(l => l.Text == reply.Text)) ||
+                OnlyRepeatsScene(turn, reply.Text) ||
                 approve != null && (!approve(reply.Text) || !ValidTurn())) return false;
 
             var context = PublicContext(scene, turn.Describe, conversation.Last?.Text);
@@ -156,7 +183,7 @@ public sealed partial class NpcAgent
             if (turn.Cue is { } cue) MarkUsed(scene.Listener, cue);
             InvalidatePlan();
             line = reply;
-            turn.Activity.Presented();
+            if (reply.Source == DialogueSource.Model) turn.Activity.Presented();
             return true;
         }
         finally
@@ -260,6 +287,39 @@ public sealed partial class NpcAgent
             foreach (var entry in conversation.Lines)
                 messages.Add(new(entry.Speaker == Id ? "assistant" : "user", entry.Text));
         bool automatic = conversation.Last == null || conversation.AutomaticTurns > 0;
-        return DialoguePrompt.Speech(scene, messages.ToArray(), automatic, lines);
+        // 기록과 준비한 앞부분은 그대로 두고, 기억에 대한 대답에만 질문 뒤에 근거를 덧붙인다.
+        string? guide = !automatic && context.Memory != null && lines == null && scene.Focus == null &&
+            scene.Intent == null && scene.RequestOutcome == CommandResult.None && context.Motive == null &&
+            AsksForConfirmation(conversation.Last!.Text)
+            ? $"[{scene.ListenerName}의 말] {conversation.Last.Text}\n[사실 확인] {context.Memory}. {scene.Situation}.\n" +
+              $"위 사실에서 나는 {profile.Name}. 질문이 틀리면 바로잡고, 알 수 없으면 모른다고 대답해. " +
+              $"인사나 소개 없이 {profile.Voice}로 짧게 답해."
+            : null;
+        var check = !automatic && lines == null && !HasOwnPurpose(scene) && context.Motive == null &&
+            scene.Facts == null && ChecksClaim(conversation.Last!.Text)
+            ? CheckRecall(context, scene, conversation.Last.Text) : null;
+        return DialoguePrompt.Speech(scene, messages.ToArray(), automatic, lines, guide, check);
+    }
+
+    // 확인하는 말끝에만 힌트를 붙인다. 열린 질문이나 취향을 묻는 말까지 과거 사건에 묶지 않는다.
+    // 이 휴리스틱에는 실행 권한이나 사실 판정을 맡기지 않는다.
+    private static bool AsksForConfirmation(string text)
+    {
+        string question = text.TrimEnd('?', '!', '.', '…', '~');
+        bool Ends(string ending) => question.EndsWith(ending, StringComparison.Ordinal);
+        if (!(Ends("지") || Ends("죠") || Ends("지요") || Ends("잖아") || Ends("잖아요") ||
+              Ends("맞나") || Ends("맞아") || Ends("맞아요") || Ends("맞나요"))) return false;
+        // 의견·선호를 묻는 종결어는 사실 관계를 확인하는 질문으로 취급하지 않는다.
+        string last = question[(question.LastIndexOf(' ') + 1)..];
+        if (last.StartsWith("지냈", StringComparison.Ordinal) || last.StartsWith("지내", StringComparison.Ordinal) ||
+            last.StartsWith("괜찮", StringComparison.Ordinal) || last.StartsWith("좋겠", StringComparison.Ordinal) ||
+            last.StartsWith("잘했", StringComparison.Ordinal) || last.StartsWith("좋아하", StringComparison.Ordinal) ||
+            last.StartsWith("싫어하", StringComparison.Ordinal) || last.StartsWith("멋지", StringComparison.Ordinal)) return false;
+        foreach (string word in WordsOf(question))
+            if (word.StartsWith("뭐", StringComparison.Ordinal) || word.StartsWith("어디", StringComparison.Ordinal) ||
+                word.StartsWith("누구", StringComparison.Ordinal) || word.StartsWith("어떻", StringComparison.Ordinal) ||
+                word.StartsWith("어떻게", StringComparison.Ordinal) || word.StartsWith("언제", StringComparison.Ordinal) ||
+                word is "누가" or "왜" or "몇" or "어느" or "무슨") return false;
+        return true;
     }
 }

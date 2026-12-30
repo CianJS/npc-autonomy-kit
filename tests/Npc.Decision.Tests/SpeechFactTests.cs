@@ -9,6 +9,274 @@ namespace Tests;
 // 모의 모델로 프롬프트와 표시 단계를 함께 지난다. 실제 모델의 말솜씨는 증명하지 않는다.
 public sealed class SpeechFactTests
 {
+    [Theory]
+    [InlineData("그때 내가 악보를 줬지?", true)]
+    [InlineData("공연이 취소된 거 맞나요?", true)]
+    [InlineData("어제 어디서 만났지?", false)]
+    [InlineData("미술 수업은 누가 맡았지?", false)]
+    [InlineData("처음 보는 사람이 좋아?", false)]
+    [InlineData("새 친구를 초대하길 잘했지?", false)]
+    [InlineData("여기서 쉬어도 괜찮겠죠?", false)]
+    [InlineData("정비는 얼마나 남았어요?", false)]
+    [InlineData("오랜만이야, 잘 지냈지?", false)]
+    [InlineData("넌 원래 비 오는 날을 좋아하잖아?", false)]
+    public async Task ContextualQuestionsKeepTheOriginalConversation(string question, bool checkFacts)
+    {
+        using var npc = new NpcAgent("first");
+        npc.Remember("met", new(1, 0, "second", "met", 30, TargetId: npc.Id), 10);
+        var model = new Model(_ => "박물관에서 만났어.");
+        var chat = new Conversation(npc.Id, "second");
+        chat.Hear("second", question);
+        var scene = new SpeechScene(new("하린", "침착함", "반말"), "second", "범", "장비 점검");
+        var turn = npc.TryBeginSpeech(chat, scene, new(model), _ => "박물관에서 만났다")!;
+        await turn.Ready;
+        Assert.True(npc.TryPresentSpeech(turn, chat, scene, out _));
+        if (question.Contains("얼마나")) Assert.Equal(DialogueSource.Model, turn.Source);
+        Assert.Equal(question, chat.Lines[0].Text);
+        Assert.Equal(question, model.Prompt!.Messages![^1].Content);
+        if (checkFacts)
+        {
+            Assert.Contains(question, model.Prompt.RecallQuestion);
+            Assert.Contains("박물관에서 만났다", model.Prompt.RecallQuestion);
+        }
+        else Assert.Null(model.Prompt.RecallQuestion);
+    }
+
+    [Fact]
+    public void KnownTransactionsAnswerLeadingQuestionsWithoutInferenceOrExecution()
+    {
+        using var npc = new NpcAgent("clerk");
+        var model = new Model(_ => "네, 맞아요.");
+        var service = new DialogueService(model);
+        var scene = new SpeechScene(new("다인", "신중함", "존댓말"), "guest", "하랑", "장부를 확인한다");
+        (string question, SpeechRecord record, string expected)[] examples =
+        [
+            ("내일 약속 그대로지?", SpeechRecord.Activity("내일 약속", ActivityState.Cancelled), "내일 약속은 취소됐어요."),
+            ("설치 끝냈지?", SpeechRecord.Activity("설치", ActivityState.NotStarted), "설치는 아직 시작하지 않았어요."),
+            ("수리는 아직이야?", SpeechRecord.Activity("수리", ActivityState.Completed), "수리는 이미 끝났어요."),
+            ("인형은 내 거지?", SpeechRecord.Owner("인형", "라온"), "인형은 라온 소유예요."),
+            ("십 원 남았지?", SpeechRecord.Quantity("잔액", 130, "원"), "잔액은 130원이에요."),
+            ("그때 나 혼자였지?", SpeechRecord.Details(("기록 담당", "하랑"), ("안내 담당", "다인")), "기록 담당은 하랑이고 안내 담당은 다인이에요."),
+            ("내가 널 줬던 거잖아?", SpeechRecord.Transfer("다인", "하랑", "모종", 7, "포기"), "다인이 하랑에게 모종 7포기를 건넸어요."),
+            ("새 배를 샀지?", SpeechRecord.Unknown, "그건 정확히 모르겠어요.")
+        ];
+        foreach (var (question, record, expected) in examples)
+        {
+            var chat = new Conversation(npc.Id, scene.Listener);
+            var current = scene with { ReadRecord = () => record };
+            Assert.Null(npc.TryBeginSpeech(chat, current, service));
+            chat.Hear(scene.Listener, question);
+            var turn = npc.TryBeginSpeech(chat, current, service)!;
+            Assert.True(turn.Ready.IsCompletedSuccessfully);
+            Assert.Equal(DialogueSource.Record, turn.Source);
+            Assert.True(npc.TryPresentSpeech(turn, chat, current, out var result));
+            Assert.Equal(expected, result!.Text);
+            Assert.Equal(ModelIndicator.Hidden, turn.GetDisplay(new()).Indicator);
+            Assert.False(npc.TryPresentSpeech(turn, chat, current, out _));
+            Assert.Equal(expected, Conversation.Restore(npc.Id, scene.Listener, chat.Capture()).Lines.Last().Text);
+            Assert.Equal(Guid.Empty, npc.CurrentToken);
+        }
+        Assert.Equal(0, model.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RecheckARecordOnTheGameThreadEvenAfterApproval(bool queued)
+    {
+        using var npc = new NpcAgent("harbor");
+        var model = new Model(_ => "맞아.");
+        var service = new DialogueService(model);
+        using var scheduler = new SpeechScheduler(service);
+        var chat = new Conversation(npc.Id, "pilgrim");
+        chat.Hear("pilgrim", "표를 내게 줬지?");
+        SpeechRecord? current = SpeechRecord.Transfer("누리", "유나", "표", 1, "장");
+        var scene = new SpeechScene(new("누리", "침착함", "반말"), "pilgrim", "유나", "부두") { ReadRecord = () => current };
+        SpeechTurn? Ask() => queued ? scheduler.Request(npc, chat, scene) : npc.TryBeginSpeech(chat, scene, service);
+        Assert.False(scheduler.Prefetch(npc, chat, scene));
+        var turn = Ask()!;
+        scheduler.Pump();
+        Assert.Equal(DialogueSource.Record, turn.Source);
+        current = SpeechRecord.Transfer("유나", "누리", "표", 1, "장");
+        Assert.False(npc.TryPresentSpeech(turn, chat, scene, out _));
+        Assert.False(npc.TryPresentSpeech(Ask()!, chat, scene, out _, _ => { current = null; return true; }));
+        Assert.Null(Ask());
+        Assert.Single(chat.Lines);
+        current = SpeechRecord.Owner("표", "유나");
+        Assert.False(npc.TryPresentSpeech(Ask()!, chat, scene with { ReadRecord = null }, out _));
+        Assert.True(npc.TryPresentSpeech(Ask()!, chat, scene, out var line));
+        Assert.Equal("표는 유나 소유야.", line!.Text);
+        chat.Hear("pilgrim", "그럼 혹시 누리 표는 아니야?");
+        var prompted = chat;
+        chat = Conversation.Restore(npc.Id, "pilgrim", chat.Capture() with { AutomaticTurns = 1 });
+        Assert.False(npc.TryPresentSpeech(Ask()!, chat, scene, out _));
+        chat = prompted;
+        Assert.True(npc.TryPresentSpeech(Ask()!, chat, scene, out var repeated));
+        Assert.Equal(line, repeated);
+        Assert.Equal(chat.Capture().Lines, Conversation.Restore(npc.Id, "pilgrim", chat.Capture()).Capture().Lines);
+        Assert.Equal(0, model.Calls);
+    }
+
+    [Fact]
+    public void RecordsValidateLabelsAndRejectAmbiguousInstructions()
+    {
+        Assert.Throws<ArgumentException>(() => SpeechRecord.Owner("책. 가져가", "민희"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpeechRecord.Transfer("라희", "온", "은화", 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SpeechRecord.Quantity("유리", -1, "장"));
+        using var npc = new NpcAgent("host");
+        var scene = new SpeechScene(new("하늘", "침착함", "반말"), "guest", "초롱", "등대", Intent: "수락")
+            { ReadRecord = () => SpeechRecord.Unknown };
+        var chat = new Conversation(npc.Id, scene.Listener);
+        chat.Hear("guest", "맞지?");
+        Assert.Throws<ArgumentException>(() => npc.TryBeginSpeech(chat, scene, new()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LookupRequiresOnePublicMatchAndRechecksItBeforeDisplay(bool queued)
+    {
+        using var npc = new NpcAgent("host");
+        var model = new Model(_ => "네, 맞아요.");
+        var service = new DialogueService(model);
+        using var queue = new SpeechScheduler(service);
+        var chat = new Conversation(npc.Id, "guest");
+        var records = new List<SpeechRecord> {
+            SpeechRecord.Activity("등대 점검", ActivityState.Cancelled),
+            SpeechRecord.Owner("나침반", "다은"), SpeechRecord.Quantity("지도", 7, "장")
+        };
+        var scene = new SpeechScene(new("하늘", "침착함", "존댓말"), "guest", "초롱", "등대")
+            { ReadRecords = () => records };
+        SpeechTurn Ask(string question)
+        {
+            chat.Hear("guest", question);
+            Assert.False(queue.Prefetch(npc, chat, scene));
+            return (queued ? queue.Request(npc, chat, scene) : npc.TryBeginSpeech(chat, scene, service))!;
+        }
+        void Check(string question, string expected)
+        {
+            var turn = Ask(question);
+            Assert.True(npc.TryPresentSpeech(turn, chat, scene, out var line));
+            Assert.Equal(DialogueSource.Record, line!.Source);
+            Assert.Contains(expected, line.Text);
+        }
+        Check("등대 점검은 마쳤죠?", "취소");
+        records.Reverse();
+        Check("나침반은 누구 거야?", "다은");
+        Check("지도는 몇 장이야?", "7장");
+        Check("지도책은 몇 권이야?", "모르겠");
+        records.Add(SpeechRecord.Quantity("지도", 4, "장"));
+        Check("지도는 네 장이 맞지?", "모르겠");
+        var waiting = Ask("나침반은 내 거 맞지?");
+        Assert.False(npc.TryPresentSpeech(waiting, chat, scene, out _, _ => { records.Clear(); return true; }));
+        Check("나침반은 내 거 맞지?", "모르겠");
+        Assert.Equal(0, model.Calls);
+    }
+
+    [Fact]
+    public void CurrentStateWinsOverPastEventsAndHiddenMemoriesStayHidden()
+    {
+        using var npc = new NpcAgent("host");
+        npc.Observe(new(1, 0, "other", "private", 50, TargetId: npc.Id));
+        npc.Observe(new(2, 0, "guest", "heard", 50, TargetId: "other", Perception: PerceptionType.Hearsay));
+        npc.Observe(new(3, 0, "guest", "old", 50, 2, TargetId: npc.Id));
+        npc.Observe(new(4, 0, "guest", "scheduled", 50, 10, TargetId: npc.Id));
+        npc.AdvanceTo(2);
+        var chat = new Conversation(npc.Id, "guest");
+        chat.Hear("guest", "공연은 그대로지?");
+        var scene = new SpeechScene(new("가람", "명랑함", "반말"), "guest", "민지", "전시장") {
+            RecallRecord = e => { Assert.Equal(4L, e.Id); return SpeechRecord.Activity("공연", ActivityState.Scheduled); }
+        };
+        var old = npc.TryBeginSpeech(chat, scene, new())!;
+        npc.AdvanceTo(10);
+        Assert.False(npc.TryPresentSpeech(old, chat, scene, out _));
+        npc.Observe(new(5, 10, "guest", "rescheduled", 50, TargetId: npc.Id));
+        scene = scene with {
+            RecallRecord = _ => SpeechRecord.Activity("공연", ActivityState.Scheduled),
+            ReadRecords = () => [SpeechRecord.Activity("공연", ActivityState.Cancelled)]
+        };
+        var turn = npc.TryBeginSpeech(chat, scene, new())!;
+        Assert.True(npc.TryPresentSpeech(turn, chat, scene, out var answer));
+        Assert.Contains("취소", answer!.Text);
+    }
+
+    [Fact]
+    public async Task ConflictingCurrentStatementsDoNotFallBackToAnOutdatedPromise()
+    {
+        using var npc = new NpcAgent("host");
+        npc.Observe(new(1, 0, "guest", "plan", 50, TargetId: npc.Id));
+        var chat = new Conversation(npc.Id, "guest");
+        chat.Hear("guest", "연주회 일정 그대로 맞지?");
+        var scene = new SpeechScene(new("가람", "명랑함", "존댓말"), "guest", "민지",
+            "연주회 일정은 보류됐다. 연주회 일정은 취소됐다.");
+        var turn = npc.TryBeginSpeech(chat, scene, new(new Model(_ => "네, 맞아요.")), _ => "연주회 일정은 내일이다")!;
+        await turn.Ready;
+        Assert.True(npc.TryPresentSpeech(turn, chat, scene, out var line));
+        Assert.Contains("모르겠", line!.Text);
+    }
+
+    [Theory]
+    [InlineData("등대 점검은 끝냈어?")]
+    [InlineData("등대 점검은 마쳤나요")]
+    public void CompletionQuestionFindsTheCurrentStatusWithoutHintingAtItsAnswer(string question)
+    {
+        using var npc = new NpcAgent("host");
+        var chat = new Conversation(npc.Id, "guest");
+        chat.Hear("guest", question);
+        var scene = new SpeechScene(new("가람", "명랑함", "존댓말"), "guest", "민지", "부두")
+        {
+            ReadRecords = () => [SpeechRecord.Activity("등대 점검", ActivityState.NotStarted)]
+        };
+        var turn = npc.TryBeginSpeech(chat, scene, new())!;
+        Assert.True(npc.TryPresentSpeech(turn, chat, scene, out var line));
+        Assert.Equal(DialogueSource.Record, line!.Source);
+        Assert.Contains("아직", line.Text);
+    }
+
+    [Theory]
+    [InlineData("네, 전부 건넸어요.")]
+    [InlineData("민지가 어제 나에게 구슬 세 개를 건넸어요.")]
+    [InlineData("어제 민지에게 구슬 세 개를 건넸어요. 남은 건 없어요.")]
+    public async Task UnverifiedConfirmationsNeverEnterHistory(string claim)
+    {
+        using var npc = new NpcAgent("host");
+        npc.Observe(new(1, 0, "guest", "trade", 50, TargetId: npc.Id));
+        var chat = new Conversation(npc.Id, "guest");
+        chat.Hear("guest", "어제 내게 구슬 전부 줬지?");
+        var model = new Model(_ => claim);
+        var scene = new SpeechScene(new("가람", "명랑함", "존댓말"), "guest", "민지", "광장");
+        var turn = npc.TryBeginSpeech(chat, scene, new(model), _ => "어제 민지에게 구슬 세 개를 건넸다")!;
+        await turn.Ready;
+        Assert.True(npc.TryPresentSpeech(turn, chat, scene, out var line));
+        Assert.Equal(1, model.Calls);
+        Assert.NotEqual(DialogueSource.Model, line!.Source);
+        Assert.Contains("민지에게 구슬 세 개", line.Text);
+        Assert.Equal(line.Text, chat.Lines.Last().Text);
+        Assert.DoesNotContain(claim, line.Text);
+    }
+
+    [Fact]
+    public async Task CorrectDeliveryDirectionSurvivesReviewButReversedRoleDoesNot()
+    {
+        foreach (bool reverse in new[] { false, true })
+        {
+            using var npc = new NpcAgent("host");
+            npc.Observe(new(1, 0, "guest", "trade", 50, TargetId: npc.Id));
+            var chat = new Conversation(npc.Id, "guest");
+            chat.Hear("guest", "소풍 때 내가 너한테 준 물건이 뭐였어?");
+            var scene = new SpeechScene(new("가람", "명랑함", "존댓말"), "guest", "진", "광장");
+            const string memory = "소풍 때 진이 내게 담요를 건넸다";
+            var model = new Model(_ => reverse ? "제가 드린 건 담요예요." : "소풍 때 진이 내게 담요를 건넸어요.");
+            using var scheduler = new SpeechScheduler(new DialogueService(model));
+            var turn = scheduler.Request(npc, chat, scene, describe: _ => memory)!;
+            for (int i = 0; i < 500 && !turn.Ready.IsCompleted; i++) { scheduler.Pump(); await Task.Delay(2); }
+            Assert.True(npc.TryPresentSpeech(turn, chat, scene, out var answer));
+            Assert.Equal(reverse ? DialogueSource.Memory : DialogueSource.Model, answer!.Source);
+            Assert.Contains("진이", answer.Text);
+            Assert.DoesNotContain("제가 드린", answer.Text);
+        }
+    }
+
     private const string Because = "온천 때문에 창고에는 못 가요.", Request = "지금 창고에 같이 가요.";
 
     private sealed class Model(Func<DialoguePrompt, string?> say) : IDialogueModel

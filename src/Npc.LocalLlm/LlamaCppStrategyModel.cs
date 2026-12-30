@@ -13,6 +13,9 @@ public sealed class LlamaCppStrategyModel : IStrategyModel, IDisposable
     /// <summary>제안 하나에 모델을 부르는 최대 횟수.</summary>
     public const int MaxCalls = 4;
 
+    /// <summary>호출 한도에 걸렸을 때만 이미 고른 단계 뒤를 CPU에서 이어 본다. 사양·오류·취소 때는 이어 가지 않는다.</summary>
+    public bool CompleteWithRules { get; }
+
     // 문맥 2,048토큰 안에 들도록 둔 한도. 넘으면 잘라 보내지 않고 실패한다. 서버가 잘랐다고 알린 응답도 버린다.
     private const int MaxPromptLength = 3000;
 
@@ -25,6 +28,8 @@ public sealed class LlamaCppStrategyModel : IStrategyModel, IDisposable
     private StrategyTrace? _lastTrace;
 
     public LlamaCppStrategyModel(int port = 18083) : this(port, TimeSpan.FromSeconds(60)) { }
+
+    public LlamaCppStrategyModel(int port, bool completeWithRules) : this(port) => CompleteWithRules = completeWithRules;
 
     internal LlamaCppStrategyModel(int port, TimeSpan limit) => (_http, _limit) = (LlamaCppModel.Connect(port, limit), limit);
 
@@ -81,7 +86,9 @@ public sealed class LlamaCppStrategyModel : IStrategyModel, IDisposable
             var choices = frontier.Find(facts, seen);
             if (choices.Count == 0) return StrategyTraceResult.Stalled;
             bool ask = choices.Count > 1;
-            if (ask && calls == MaxCalls) return StrategyTraceResult.Limited;
+            if (ask && calls == MaxCalls)
+                return CompleteWithRules && frontier.Complete(choices, steps, seen, StopIfDone)
+                    ? StrategyTraceResult.Proposed : StrategyTraceResult.Limited;
             var labels = choices.Select(c => problem.Primitives[c.Index].Label).ToArray();
             var request = ask ? MakeRequest(problem, facts, choices, labels) : null;
             StopIfDone(); // 보기와 프롬프트를 만드는 사이에 끝났으면 보내지도, 보낸 것으로 세지도 않는다.

@@ -80,7 +80,7 @@ public partial class Demo
             z.rect(x - 19, y - 26, 38, 7, 0x62e9af);
             z.rect(x - 62 + 120 * aim, y - 29, 4, 13, 0xffffff);
         }
-        bool signal = withVoice && turnCancel != null && !done && turnTimer.Elapsed.TotalSeconds < 1.62;
+        bool signal = withVoice && ticketForSpeech != 0 && !done && turnTimer.Elapsed.TotalSeconds < 1.62;
         show(callout.transform, signal);
         if (signal)
         {

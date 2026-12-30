@@ -30,7 +30,7 @@ public sealed partial class NpcAgent
         ArgumentNullException.ThrowIfNull(service);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timeoutMilliseconds);
         if (_disposed || !scene.CanTalk || !CanSpeakDuring(scene) || HasPendingDialogue || cancellationToken.IsCancellationRequested ||
-            !service.CanPrepare || conversation.Last?.Speaker == scene.Listener) return false;
+            scene.ReadRecord != null || !service.CanPrepare || conversation.Last?.Speaker == scene.Listener) return false;
 
         // 실제 요청과 같은 코드로 만들고, 아직 모르는 마지막 말만 뺀다. 기록이 가득 찼을 때 밀려날 말도 여기서 빠진다.
         var next = conversation.AwaitingWords(scene.Listener);

@@ -11,8 +11,9 @@ $unpacked = "$work/install"
 $consumer = "$work/game"
 $version = (Get-Content "$root/src/Npc.Autonomy/Unity/package.json" -Raw | ConvertFrom-Json).version
 Write-Output "Checking adapter packages in $work"
-& "$root/tools/Pack-EngineAdapters.ps1" -OutputDirectory $dir
-$names = @("com.cianjs.npc-autonomy-$version.tgz","NpcAutonomy-Godot-$version.zip","NpcAutonomy-Unreal-$version.zip")
+& "$root/tools/Pack-EngineAdapters.ps1" -OutputDirectory $dir -IncludeUnityModel
+$clientPackage = "com.cianjs.npc-local-llm-$version.tgz"
+$names = @("com.cianjs.npc-autonomy-$version.tgz",$clientPackage,"NpcAutonomy-Godot-$version.zip","NpcAutonomy-Unreal-$version.zip")
 if (Compare-Object ($names + 'SHA256SUMS') @(Get-ChildItem -LiteralPath $dir -Name)) { throw 'Unexpected package set.' }
 $hashes = Get-Content -LiteralPath "$dir/SHA256SUMS"
 $stamp = if (Test-Path -LiteralPath "$root/.git") {
@@ -27,9 +28,10 @@ foreach ($name in $names) {
     if ($name.EndsWith('.tgz')) {
         [byte[]]$header = Get-Content -LiteralPath "$dir/$name" -AsByteStream -TotalCount 8
         if ([BitConverter]::ToUInt32($header,4) -ne 0) { throw 'UPM gzip header contains the build time.' }
-        tar -xzf "$dir/$name" -C $unpacked
+        $folder = if ($name -eq $clientPackage) { [IO.Directory]::CreateDirectory("$unpacked/local").FullName } else { $unpacked }
+        tar -xzf "$dir/$name" -C $folder
         if ($LASTEXITCODE) { throw 'Failed to unpack UPM package.' }
-        if (Get-ChildItem -LiteralPath "$unpacked/package" -Recurse -File | Where-Object LastWriteTimeUtc -ne $stamp) {
+        if (Get-ChildItem -LiteralPath "$folder/package" -Recurse -File | Where-Object LastWriteTimeUtc -ne $stamp) {
             throw 'Unexpected UPM entry timestamp.'
         }
     } else {
@@ -48,7 +50,8 @@ $plugin = "$unpacked/NpcAutonomy"
 $manifest = Get-Content -LiteralPath "$upm/package.json" -Raw | ConvertFrom-Json
 $descriptor = Get-Content -LiteralPath "$plugin/NpcAutonomy.uplugin" -Raw | ConvertFrom-Json
 if ($manifest.version -cne $version -or $manifest.name -cne 'com.cianjs.npc-autonomy' -or
-    $manifest.dependencies.'com.unity.nuget.newtonsoft-json' -cne '3.2.1' -or $descriptor.VersionName -cne $version) {
+    $manifest.dependencies.'com.unity.nuget.newtonsoft-json' -cne '3.2.1' -or
+    $manifest.dependencies.'com.unity.modules.imgui' -cne '1.0.0' -or $descriptor.VersionName -cne $version) {
     throw 'Adapter versions or UPM dependency mismatch.'
 }
 $guids = @{}
@@ -60,11 +63,26 @@ foreach ($entry in Get-ChildItem -LiteralPath $upm -Recurse | Where-Object Exten
     $guids.Add($Matches[1], $entry.Name)
 }
 foreach ($entry in "$upm/Runtime/AutonomousNpc.cs","$upm/Editor/NpcLinker.cs","$addon/autonomous_npc.gd",
+    "$upm/Runtime/NpcDialogue.cs","$upm/Runtime/NpcProfile.cs","$upm/Runtime/NpcActionRelay.cs",
+    "$upm/Runtime/NpcBubble.cs","$upm/Runtime/NpcDialoguePanel.cs","$upm/Runtime/NpcLocalModel.cs",
+    "$upm/Editor/NpcInspectors.cs","$addon/npc_dialogue.gd","$addon/npc_influence.gd","$addon/NpcLocalModel.cs",
     "$addon/NpcBridge.cs","$addon/NpcAutonomy.props","$plugin/Source/NpcAutonomy/Public/NpcAutonomyComponent.h",
     "$plugin/Source/NpcAutonomy/Private/NpcAutonomyComponent.cpp","$plugin/Tools/Native/Exports.cs") {
     if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw "Missing $entry" }
 }
-foreach ($package in $upm,$addon,$plugin) {
+$client = "$addon/lib/Npc.LocalLlm.dll"
+$local = "$unpacked/local/package"
+$modelInfo = Get-Content -Raw -LiteralPath "$local/package.json" | ConvertFrom-Json
+if ($modelInfo.name -cne 'com.cianjs.npc-local-llm' -or $modelInfo.version -cne $version -or
+    $modelInfo.dependencies.'com.cianjs.npc-autonomy' -cne $version -or
+    (Get-FileHash "$local/Npc.LocalLlm.dll").Hash -cne (Get-FileHash $client).Hash) {
+    throw 'Optional UPM client does not match this kit.'
+}
+if (([Reflection.AssemblyName]::GetAssemblyName($client)).Version.ToString(3) -cne $version -or
+    (Get-FileHash $client).Hash -cne (Get-FileHash "$root/src/Npc.LocalLlm/bin/Release/netstandard2.1/Npc.LocalLlm.dll").Hash) {
+    throw 'Mismatched Godot conversation client.'
+}
+foreach ($package in $upm,$local,$addon,$plugin) {
     if ((Get-FileHash -LiteralPath "$package/LICENSE.md").Hash -ne (Get-FileHash -LiteralPath "$root/LICENSE.md").Hash) {
         throw 'License mismatch.'
     }
@@ -80,7 +98,7 @@ if (Get-ChildItem -LiteralPath $unpacked -File -Recurse | Where-Object { $_.Exte
     throw 'Unexpected development or model file.'
 }
 $null = [IO.Directory]::CreateDirectory($consumer)
-foreach ($name in 'EngineAdapters.csproj','Program.cs','GameplayProbe.cs','CrowdProbe.cs','Games.txt') {
+foreach ($name in 'EngineAdapters.csproj','Program.cs','GameplayProbe.cs','CrowdProbe.cs','DialogueProbe.cs','Games.txt') {
     Copy-Item -LiteralPath "$PSScriptRoot/EngineAdapters/$name" -Destination $consumer
 }
 $previous = $env:NUGET_PACKAGES

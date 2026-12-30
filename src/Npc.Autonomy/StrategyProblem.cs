@@ -89,7 +89,7 @@ public sealed class StrategyProblem
 
     internal StrategyProblem(string npcId, string goalId, PlanImpasse impasse, long tick, Aim aim,
         IReadOnlyDictionary<string, int> known, IReadOnlyList<StrategyPrimitive> offered, Func<string, string> factLabel,
-        Func<StrategyPrimitive, StepPartner> partnerOf, string? personality = null, IReadOnlyList<StrategySetback>? setbacks = null)
+        Func<StrategyPrimitive, StepPartner> partnerOf, string? personality = null, StrategyMemory? memory = null)
     {
         Personality = personality;
         (NpcId, GoalId, Impasse, Tick) = (npcId, goalId, impasse, tick);
@@ -106,8 +106,8 @@ public sealed class StrategyProblem
         // 상대를 모르는 행동에는 특정한 상대에게서 생긴 까닭을 싣지 않는다.
         var causes = new SortedDictionary<int, StrategyCause>();
         var shown = new List<StrategySetback>();
-        for (int i = 0; setbacks != null && i < primitives.Length; i++)
-            if (setbacks.FirstOrDefault(s => s.IsAbout(goalId, primitives[i], partnerOf(primitives[i]).Id)) is { } setback)
+        for (int i = 0; memory != null && i < primitives.Length; i++)
+            if (memory.Find(goalId, primitives[i], partnerOf(primitives[i]).Id) is { } setback)
             {
                 causes.Add(i, setback.Cause);
                 shown.Add(setback);

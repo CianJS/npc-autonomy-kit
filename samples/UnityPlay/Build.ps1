@@ -18,13 +18,10 @@ $packages = "$project/Packages"
 $null = New-Item -ItemType Directory -Path "$project/ProjectSettings", $packages
 Push-Location -LiteralPath $kit
 try {
-    & "$kit/tools/Pack-EngineAdapters.ps1" -Engine Unity -OutputDirectory "$dest/Engine"
-    $bundle = @(Get-ChildItem -LiteralPath "$dest/Engine" -File -Filter '*.tgz')
-    if ($bundle.Count -ne 1) { throw 'One Unity kit package is required.' }
-    Copy-Item -LiteralPath $bundle[0].FullName -Destination "$packages/kit.tgz"
-    dotnet build src/Npc.LocalLlm -c Release -warnaserror
-    if ($LASTEXITCODE) { throw 'Could not build the optional dialogue client.' }
-    Copy-Item -LiteralPath "$kit/artifacts/com.cianjs.npc-local-llm" -Destination $packages -Recurse
+    & "$kit/tools/Pack-EngineAdapters.ps1" -Engine Unity -IncludeUnityModel -OutputDirectory "$dest/Engine"
+    $version = (Get-Content -LiteralPath "$kit/src/Npc.Autonomy/Unity/package.json" -Raw | ConvertFrom-Json).version
+    Copy-Item -LiteralPath "$dest/Engine/com.cianjs.npc-autonomy-$version.tgz" -Destination "$packages/kit.tgz"
+    Copy-Item -LiteralPath "$dest/Engine/com.cianjs.npc-local-llm-$version.tgz" -Destination "$packages/local.tgz"
     Copy-Item -LiteralPath "$PSScriptRoot/ProjectVersion.txt" -Destination "$project/ProjectSettings"
     Copy-Item -LiteralPath "$PSScriptRoot/manifest.json" -Destination $packages
     Copy-Item -LiteralPath "$PSScriptRoot/Assets" -Destination $project -Recurse

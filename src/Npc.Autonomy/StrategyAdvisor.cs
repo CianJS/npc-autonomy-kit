@@ -185,7 +185,7 @@ public sealed class StrategyAdvisor : IDisposable
         StepPartner PartnerOf(StrategyPrimitive p) => p.Partner != null ? new(true, p.Partner)
             : stuck.Options.TryGetValue(p.Id, out var option) ? new(true, option.Partner) : default;
         var problem = new StrategyProblem(agent.Id, goalId, impasse, agent.Tick, stuck.Aims[goalId], stuck.Facts, offered, factLabel, PartnerOf,
-            agent.Persona?.Profile.Personality, memory?.Setbacks);
+            agent.Persona?.Profile.Personality, memory);
         // 판단한 뒤 게임이 사실을 바꿨거나, factLabel이 판단을 무효로 만들었다.
         if (problem.IsMet || !agent.IsStuckOn(plan) || IsClosed) return null;
         var ordinary = problem.Primitives.Select(p => p.Id).Distinct().Where(stuck.Options.ContainsKey).ToDictionary(id => id, id =>

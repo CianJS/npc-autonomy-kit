@@ -75,6 +75,33 @@ internal sealed class StrategyFrontier
         return Array.Empty<Choice>();
     }
 
+    // 앞서 고른 행동은 고정한다. 적은 비용을 먼저 시도하고, 목표에 닿은 가지의 기록만 남긴다.
+    internal bool Complete(IReadOnlyList<Choice> choices, List<StrategyTraceStep> steps, ISet<string> seen, Action check)
+    {
+        int remaining = Math.Min(64, _problem.Aim.MaxStates);
+        bool Visit(IReadOnlyList<Choice> options)
+        {
+            check();
+            if (remaining == 0 || options.Count == 0 || steps.Count >= StrategyProblem.MaxSteps) return false;
+            remaining--;
+            var eligible = Array.AsReadOnly(options.Select(c => c.Index).ToArray());
+            foreach (int i in Enumerable.Range(0, options.Count).OrderBy(i => _steps[options[i].Index].Cost))
+            {
+                check();
+                var next = options[i].After;
+                var key = Key(_problem, next);
+                if (!seen.Add(key)) continue;
+                steps.Add(new StrategyTraceStep(eligible, false) { Position = i });
+                if (Holds(_problem.Aim.Done, next) || remaining > 0 && steps.Count < StrategyProblem.MaxSteps &&
+                    Visit(Find(next, seen))) return true;
+                steps.RemoveAt(steps.Count - 1);
+                seen.Remove(key);
+            }
+            return false;
+        }
+        return Visit(choices);
+    }
+
     // 각 사실이 가질 수 있는 값의 범위만 넓힌다. 서로 배타적인 효과도 함께 허용하므로
     // 불가능한 가지를 버리는 데만 쓰고, 가능하다는 판정이나 실행 허가로 쓰지 않는다.
     private readonly Dictionary<string, (long Low, long High)> _now = new(StringComparer.Ordinal);

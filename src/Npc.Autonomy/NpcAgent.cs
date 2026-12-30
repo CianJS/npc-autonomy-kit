@@ -156,6 +156,12 @@ public sealed partial class NpcAgent : IDisposable
     public Plan Decide(IReadOnlyList<Opportunity> choices, IReadOnlyDictionary<string, int>? facts = null,
         string? request = null, string? requester = null) => Decide(choices, facts, request, requester, null);
 
+    private sealed class ScoringRule(Opportunity option, Func<Opportunity, NpcInput, Evaluation> score) : IActionRule
+    {
+        public string Id => option.Id;
+        public Evaluation Evaluate(NpcInput input) => score(option, input);
+    }
+
     // held가 있으면 그 일도 다른 후보와 같은 기준으로 점수를 매긴다. 시작은 기존 실행기 검사가 막는다.
     // valid를 주면 게임이 거부할 단계를 경로에서 미리 뺀다. choices가 일부뿐이면 library에 경로를 찾을 전체 후보를 준다.
     // replacing이면 하던 일을 거둘 셈으로 보고, 다른 일을 하는 중이라는 이유로는 막지 않는다.
@@ -170,6 +176,11 @@ public sealed partial class NpcAgent : IDisposable
         var rules = new IActionRule[choices.Count];
         var drive = FindNeed(CurrentGoal?.Need);
         Planning? planning = null;
+        // 후보 전체가 한 번의 판단에 속한 점수표와 최종 욕구를 공유한다.
+        Func<Opportunity, NpcInput, Evaluation> score = (option, input) => Evaluate(option, input, scores, drive, null);
+        Func<Opportunity, NpcInput, Evaluation>? route = null;
+        Evaluation Routed(Opportunity option, NpcInput input) => Signed(option, input, planning!,
+            Evaluate(option, input, scores, drive, () => OffRoute(option, input, planning!, library ?? index.Values, held, valid)));
         for (int i = 0; i < choices.Count; i++)
         {
             var option = choices[i];
@@ -181,11 +192,7 @@ public sealed partial class NpcAgent : IDisposable
                 option = AsStarted(option, held);
             }
             index.Add(option.Id, option);
-            // 단계가 없는 후보는 평가할 때마다 경로 검사용 클로저를 만들지 않도록 밖에서 나눈다.
-            rules[i] = new ActionRule(option.Id, option.Step == null
-                ? input => Evaluate(option, input, scores, drive, null)
-                : input => Signed(option, input, planning!,
-                    Evaluate(option, input, scores, drive, () => OffRoute(option, input, planning!, library ?? index.Values, held, valid))));
+            rules[i] = new ScoringRule(option, option.Step == null ? score : route ??= Routed);
         }
 
         string? Target(string key) => index.TryGetValue(key, out var choice) ? choice.TargetId : null;
@@ -298,7 +305,7 @@ public sealed partial class NpcAgent : IDisposable
         var (score, total) = Rate(option, evaluation, drive, PartnerOf(option, input.RequestedId == option.Id));
         // 목표를 고르면서 같은 후보를 먼저 평가했을 수 있다.
         scores[option.Id] = score;
-        return evaluation with { Score = checked((int)total) };
+        return total == evaluation.Score ? evaluation : evaluation with { Score = checked((int)total) };
     }
 
     private (Score Score, long Total) Rate(Opportunity option, Evaluation evaluation, Need? drive, string? partner)

@@ -36,6 +36,7 @@ public partial class NpcBridge : RefCounted
     public long LastEvent() => actor!.LastEventId;
     public string ActionId() => actor!.ActionId;
     public int Phase() => (int)actor!.Phase;
+    public int LastPlanBlock() => (int)actor!.LastPlanBlock;
     public int NeedLevel() => actor!.NeedLevel;
     public bool Step(long tick) => actor!.Step(tick);
     public bool Consent(long ticket, bool granted) => actor!.Consent(ticket, granted);
@@ -46,6 +47,45 @@ public partial class NpcBridge : RefCounted
     public bool SetPriority(string action, int value) => actor!.SetPriority(action, value);
     public bool AllowRetry(string action) => actor!.AllowRetry(action);
     public bool Observe(long eventId, string partner, int trustDelta) => actor!.Observe(eventId, partner, trustDelta);
+    public bool Interaction(long eventId, string partner, string kind, int trust, string emotion,
+        int intensity, int decay, string key) =>
+        actor!.ObserveInteraction(eventId, partner, kind, trust, emotion, intensity, decay, key);
+
+    private readonly DialogueDisplaySettings display = new() { ShowResponseTime = true };
+    private SpeechScene? scene;
+    public string Speaker() => actor!.Speech.Profile.Name;
+    public int Indicator() => (int)actor!.Speech.GetDisplay(display).Indicator;
+    public long ResponseTime() => actor!.Speech.GetDisplay(display).ResponseMilliseconds ?? -1;
+    public bool Pending() => actor!.Speech.Pending;
+    public bool ReadyToSpeak() => actor!.Speech.Ready;
+    public bool Request(Node model, string listener, string displayName, string situation, string input,
+        bool whileWorking, int timeout, Callable describe)
+    {
+        if (model is not NpcLocalModel provider || provider.Service is not { } service) return false;
+        var speech = actor!.Speech;
+        var request = new SpeechScene(speech.Profile, listener, displayName, situation) { WhileWorking = whileWorking };
+        try
+        {
+            if (!speech.Request(request, input, service, e => describe.Call(e.Kind).AsString(), timeout)) return false;
+            scene = request;
+            return true;
+        }
+        catch (ArgumentException) { return false; }
+    }
+
+    public string Present(string listener, string displayName, string situation, bool whileWorking)
+    {
+        if (scene == null || !ReadyToSpeak()) return "";
+        var current = scene with { Listener = listener, ListenerName = displayName, Situation = situation, WhileWorking = whileWorking };
+        scene = null;
+        return actor!.Speech.TryPresent(current, out var line) ? line!.Text : "";
+    }
+
+    public void EndConversation()
+    {
+        scene = null;
+        actor?.EndConversation();
+    }
 
     protected override void Dispose(bool disposing)
     {

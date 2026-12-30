@@ -26,9 +26,12 @@ public readonly struct LlamaRouteDecision
     /// 작업자 두 개를 쓸 때는 5초와 관계없이, 부하로 고른 작업자가 이미 끝나 남은 작업자로 보냈다는 뜻이다.
     /// </summary>
     public bool AvoidedFailure { get; }
+    public InferenceReason Reason { get; }
+    /// <summary>렌더링 명령 제출에 양보한 계획 시간. 실제 스레드 대기는 이보다 길 수 있다.</summary>
+    public int StartDelayMilliseconds { get; }
 
     internal LlamaRouteDecision(long number, LlamaRoute route, double? cpu, double? gpu, TimeSpan? sampleAge,
-        bool avoidedFailure)
+        bool avoidedFailure, InferenceReason reason, int startDelayMilliseconds)
     {
         Number = number;
         Route = route;
@@ -36,6 +39,8 @@ public readonly struct LlamaRouteDecision
         Gpu = gpu;
         SampleAge = sampleAge;
         AvoidedFailure = avoidedFailure;
+        Reason = reason;
+        StartDelayMilliseconds = startDelayMilliseconds;
     }
 }
 
@@ -62,6 +67,7 @@ public sealed class AdaptiveLlamaCppModel : IDialogueModel, IDisposable
     private readonly IDialogueModel _gpuLane;
     private readonly IDialogueModel _reliefLane;
     private readonly bool _paced;
+    private readonly InferenceTiming _timing = new();
     private readonly double[] _failedAt = { double.NegativeInfinity, double.NegativeInfinity };
     private LlamaRoute _route = LlamaRoute.Relief;
     private double _cpu, _gpu;
@@ -80,8 +86,9 @@ public sealed class AdaptiveLlamaCppModel : IDialogueModel, IDisposable
         if (reliefPort is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(reliefPort));
         if (gpuPort == reliefPort) throw new ArgumentException("Expected two different ports.", nameof(reliefPort));
         _clock = clock;
-        _gpuLane = new LlamaCppModel(gpuPort);
-        _reliefLane = new LlamaCppModel(reliefPort);
+        // 경로를 바꿔도 생성 형식을 유지한다. 응답 기한은 장치 선택에서만 사용한다.
+        _gpuLane = new LlamaCppModel(gpuPort, singleSentence: false, adaptToBudget: false);
+        _reliefLane = new LlamaCppModel(reliefPort, singleSentence: false, adaptToBudget: false);
     }
 
     /// <summary>
@@ -114,6 +121,18 @@ public sealed class AdaptiveLlamaCppModel : IDialogueModel, IDisposable
     public LlamaRouteDecision LastDecision
     {
         get { lock (_gate) return _last; }
+    }
+
+    /// <summary>
+    /// 선택 사항. 직전 프레임 전체 시간, 게임이 허용하는 답변 시간, GPU를 실제로 기다린 시간과 목표 프레임 시간을 ms로 알린다.
+    /// 보고가 끊기면 기존 부하 기준만 쓴다. 응답 예산은 경로 선택용이며 취소 기한은 DialogueService에서 정한다.
+    /// 두 작업자의 ReportFrame 및 장치 사용률 ReportLoad와 별도로 호출한다.
+    /// </summary>
+    public void ReportFrame(double frameMilliseconds, double responseBudgetMilliseconds,
+        double gpuQueueWaitMilliseconds = 0, double targetFrameMilliseconds = 1000d / 60)
+    {
+        lock (_gate) _timing.Report(_clock(), frameMilliseconds, gpuQueueWaitMilliseconds,
+            targetFrameMilliseconds, responseBudgetMilliseconds);
     }
 
     /// <summary>
@@ -195,11 +214,22 @@ public sealed class AdaptiveLlamaCppModel : IDialogueModel, IDisposable
     {
         if (prompt == null) throw new ArgumentNullException(nameof(prompt));
         cancellationToken.ThrowIfCancellationRequested();
-        var route = Select();
+        var decision = Decide();
+        var route = decision.Route;
+        if (decision.StartDelayMilliseconds > 0)
+            await Task.Delay(decision.StartDelayMilliseconds, cancellationToken).ConfigureAwait(false);
+        double started = _clock();
         try
         {
             var line = await Lane(route).GenerateAsync(prompt, cancellationToken).ConfigureAwait(false);
-            lock (_gate) _failedAt[(int)route] = double.NegativeInfinity;
+            lock (_gate)
+            {
+                _failedAt[(int)route] = double.NegativeInfinity;
+                double now = _clock();
+                if (line != null) _timing.Completed(route, now, (now - started) * 1000,
+                    decision.SampleAge?.TotalSeconds <= Stale ? decision.Gpu : null,
+                    pacedRescue: _paced && decision.Reason == InferenceReason.ResponseBudget);
+            }
             return line;
         }
         // 호출자의 취소는 OperationCanceledException이고, TaskCanceledException은 HttpClient 제한 시간을 넘긴 경우다.
@@ -210,21 +240,26 @@ public sealed class AdaptiveLlamaCppModel : IDialogueModel, IDisposable
         }
     }
 
-    internal LlamaRoute Select()
+    internal LlamaRoute Select() => Decide().Route;
+
+    private LlamaRouteDecision Decide()
     {
         lock (_gate)
         {
             double now = _clock();
             double age = now - _sampledAt;
             var route = age <= Stale ? _route : Fallback;
+            var reason = InferenceReason.Load;
+            int delay = 0;
+            if (age <= Stale) (route, reason, delay) = _timing.Choose(route, now, _cpu, _gpu);
             var other = route == LlamaRoute.Gpu ? LlamaRoute.Relief : LlamaRoute.Gpu;
             // 실패한 서버는 5초 쉬게 한다. 그동안의 대사를 모두 잃지 않도록 GPU가 한계여도 남은 서버를 쓴다.
             bool avoid = Resting(route, now) && !Resting(other, now);
-            if (avoid) route = other;
+            if (avoid) (route, reason, delay) = (other, InferenceReason.Failure, 0);
             bool sampled = !double.IsInfinity(age);
             _last = new LlamaRouteDecision(_last.Number + 1, route, sampled ? _cpu : (double?)null,
-                sampled ? _gpu : (double?)null, sampled ? TimeSpan.FromSeconds(age) : (TimeSpan?)null, avoid);
-            return route;
+                sampled ? _gpu : (double?)null, sampled ? TimeSpan.FromSeconds(age) : (TimeSpan?)null, avoid, reason, delay);
+            return _last;
         }
     }
 

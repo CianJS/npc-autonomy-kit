@@ -77,7 +77,8 @@ public sealed class SpeechScheduler : IDisposable
         {
             Sweep();
             if (agent.IsAwaitingDialogue && FindPrediction(agent, conversation) == null) return false;
-            var context = agent.PrepareSpeech(conversation, scene, describe);
+            var context = scene.ReadRecord == null ? agent.PrepareSpeech(conversation, scene, describe) : null;
+            if (context?.Record != null) context = null;
             var old = Refresh(agent, conversation, scene, describe, context);
             if (context == null || _disposed || agent.IsAwaitingDialogue) return false;
 
@@ -135,7 +136,12 @@ public sealed class SpeechScheduler : IDisposable
                 return null;
             }
             _jobs.Add(job);
-            Deliver(job);
+            if (context.Record is { } record)
+            {
+                turn.Overdue = () => _clock.ElapsedMilliseconds >= job.Expires;
+                reply.TrySetResult(record.Reply(context.Profile));
+            }
+            else Deliver(job);
             return turn;
         }
         finally { _working = false; }
@@ -145,8 +151,17 @@ public sealed class SpeechScheduler : IDisposable
     /// 프레임마다 한 번 호출한다. 끝난 생성을 요청에 전달하고 다음 생성을 최대 한 건 시작하며, 기다리지 않는다.
     /// spareTime이 false면 Player 우선순위의 실제 요청만 새로 시작한다. 이미 시작한 생성은 멈추지 않는다.
     /// </summary>
-    public void Pump(bool spareTime = true)
+    public void Pump(bool spareTime = true) => Pump(spareTime ? SpeechPriority.Background : SpeechPriority.Player, spareTime);
+
+    /// <summary>
+    /// 지정한 우선순위 이상만 새로 시작한다. CPU를 게임과 나눠 쓰면 Nearby와 false로
+    /// 화면 근처의 실제 요청만 받고, 먼 대화와 예측은 여유가 생길 때까지 보류할 수 있다.
+    /// 대기 중에도 만료·취소를 처리하며 진행 중인 실제 생성은 끊지 않는다.
+    /// </summary>
+    public void Pump(SpeechPriority minimumPriority, bool allowPredictions)
     {
+        if (minimumPriority is < SpeechPriority.Background or > SpeechPriority.Player)
+            throw new ArgumentOutOfRangeException(nameof(minimumPriority));
         if (_disposed || _working) return;
         _working = true;
         try
@@ -154,7 +169,8 @@ public sealed class SpeechScheduler : IDisposable
             Sweep();
             Job? next = null;
             foreach (var job in _jobs)
-                if (job.Draft == null && (spareTime || job.Turn != null && job.Priority == SpeechPriority.Player) &&
+                if (job.Draft == null && job.Turn?.Ready.IsCompleted != true &&
+                    job.Priority >= minimumPriority && (allowPredictions || job.Turn != null) &&
                     (next == null || job.Rank > next.Rank)) next = job;
             // 쓰일지 모르는 예측이 플레이어를 위한 준비를 밀어내지 않는다.
             if (next == null || next.Turn == null && _service.IsPreparing) return;
@@ -228,7 +244,10 @@ public sealed class SpeechScheduler : IDisposable
         SpeechTurn? draft = null;
         try
         {
-            draft = job.Agent.DraftSpeech(job.Conversation, job.Scene, _service, job.Describe, _timeout, stop.Token);
+            // 예측과 달리 실제 요청은 접수 뒤 기한이 늘어나지 않는다. 다음 프레임이 늦어도 슬롯을 오래 붙잡지 않는다.
+            int timeout = job.Turn == null ? _timeout :
+                (int)Math.Max(1, Math.Min(_timeout, job.Expires - _clock.ElapsedMilliseconds));
+            draft = job.Agent.DraftSpeech(job.Conversation, job.Scene, _service, job.Describe, timeout, stop.Token);
         }
         finally
         {
@@ -266,7 +285,7 @@ public sealed class SpeechScheduler : IDisposable
     private static bool Failed(SpeechTurn draft)
     {
         if (!draft.Ready.IsCompleted) return false;
-        if (draft.Source != DialogueSource.Model) return true;
+        if (draft.Source is not (DialogueSource.Model or DialogueSource.Memory)) return true;
         var text = draft.Reply.GetAwaiter().GetResult().Text;
         return !Conversation.ValidSpeech(text) || draft.Conversation.Lines.Any(l => l.Text == text);
     }
@@ -319,7 +338,7 @@ public sealed partial class NpcAgent
         Func<Experience, string?>? describe, int timeoutMilliseconds, CancellationToken cancellationToken)
     {
         var context = PrepareSpeech(conversation, scene, describe);
-        if (context == null) return null;
+        if (context == null || context.Record != null) return null;
         var activity = new DialogueActivity();
         var reply = service.SpeakAsync(MakeSpeechPrompt(conversation, scene, context), timeoutMilliseconds, cancellationToken, activity);
         return new SpeechTurn(this, activity, conversation, scene, context, describe, reply, cancellationToken, CurrentToken);

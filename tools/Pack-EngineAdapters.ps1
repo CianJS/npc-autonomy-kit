@@ -1,7 +1,8 @@
 #requires -Version 7.0
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('Unity','Godot','Unreal')][string[]]$Engine = @('Unity','Godot','Unreal')
+    [ValidateSet('Unity','Godot','Unreal')][string[]]$Engine = @('Unity','Godot','Unreal'),
+    [switch]$IncludeUnityModel
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -69,33 +70,53 @@ function Add-PackageMetadata([string]$Package) {
     } finally { $sha.Dispose() }
 }
 
+function Write-UnityArchive([string]$Folder, [string]$Name) {
+    $package = "$Folder/package"
+    foreach ($item in @((Get-Item -LiteralPath $package)) + @(Get-ChildItem -LiteralPath $package -Recurse)) {
+        $item.LastWriteTimeUtc = $timestamp.UtcDateTime
+    }
+    # Do not embed the build account or the wall clock in the UPM archive.
+    $tarOptions = if ((tar --version) -match 'bsdtar') {
+        '--uid','0','--gid','0','--numeric-owner','--options','gzip:!timestamp'
+    } else {
+        '--owner=0','--group=0','--numeric-owner','--sort=name'
+    }
+    tar --format=ustar @tarOptions -czf "$destination/$Name-$version.tgz" -C $Folder package
+    if ($LASTEXITCODE) { throw 'Unity archive creation failed.' }
+}
+
 $work = Join-Path ([IO.Path]::GetTempPath()) ('nak-pack-' + [Guid]::NewGuid().ToString('N'))
 $stage = (New-Item -ItemType Directory -Path $work).FullName
 try {
+    if ($Engine -contains 'Godot' -or ($IncludeUnityModel -and $Engine -contains 'Unity')) {
+        dotnet build "$root/src/Npc.LocalLlm" -c Release -warnaserror -p:ContinuousIntegrationBuild=true
+        if ($LASTEXITCODE) { throw 'Optional dialogue adapter build failed.' }
+    }
     if ($Engine -contains 'Unity') {
         $upm = "$stage/package"
         Copy-EngineLibraries $upm
         Copy-Item -LiteralPath "$root/integrations/Unity/Runtime","$root/integrations/Unity/Editor" -Recurse -Destination $upm
         Copy-Item -LiteralPath "$root/LICENSE.md","$root/integrations/Unity/README.md" -Destination $upm
-        $manifest.dependencies = @{ 'com.unity.nuget.newtonsoft-json' = '3.2.1' }
+        $manifest.dependencies = [ordered]@{ 'com.unity.nuget.newtonsoft-json' = '3.2.1'; 'com.unity.modules.imgui' = '1.0.0' }
         $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$upm/package.json" -Encoding utf8NoBOM
         Add-PackageMetadata $upm
-        foreach ($item in @((Get-Item -LiteralPath $upm)) + @(Get-ChildItem -LiteralPath $upm -Recurse)) {
-            $item.LastWriteTimeUtc = $timestamp.UtcDateTime
+        Write-UnityArchive $stage $manifest.name
+        if ($IncludeUnityModel) {
+            $client = 'com.cianjs.npc-local-llm'
+            $local = (New-Item -ItemType Directory -Path "$stage/local/package").FullName
+            foreach ($name in 'LICENSE.md','package.json','Npc.LocalLlm.dll') {
+                $file = "$root/artifacts/$client/$name"
+                Copy-Item -LiteralPath $file,"$file.meta" -Destination $local
+            }
+            Write-UnityArchive "$stage/local" $client
         }
-        # Do not embed the build account or the wall clock in the UPM archive.
-        $tarOptions = if ((tar --version) -match 'bsdtar') {
-            '--uid','0','--gid','0','--numeric-owner','--options','gzip:!timestamp'
-        } else {
-            '--owner=0','--group=0','--numeric-owner','--sort=name'
-        }
-        tar --format=ustar @tarOptions -czf "$destination/$($manifest.name)-$version.tgz" -C $stage package
-        if ($LASTEXITCODE) { throw 'Unity archive creation failed.' }
     }
     if ($Engine -contains 'Godot') {
         $addon = "$stage/godot/addons/npc_autonomy"
         Copy-EngineLibraries "$addon/lib"
-        foreach ($name in 'NpcAutonomy.props','NpcBridge.cs','npc_action.gd','npc_memory.gd','autonomous_npc.gd','README.md') {
+        Copy-Item -LiteralPath "$root/src/Npc.LocalLlm/bin/Release/netstandard2.1/Npc.LocalLlm.dll" -Destination "$addon/lib"
+        foreach ($name in 'NpcAutonomy.props','NpcBridge.cs','NpcLocalModel.cs','npc_action.gd','npc_memory.gd',
+            'npc_influence.gd','npc_dialogue.gd','autonomous_npc.gd','README.md') {
             Copy-Item -LiteralPath "$root/integrations/Godot/addons/npc_autonomy/$name" -Destination $addon
         }
         Copy-Item -LiteralPath "$root/integrations/Serialization/ProfileJson.cs","$root/LICENSE.md" -Destination $addon

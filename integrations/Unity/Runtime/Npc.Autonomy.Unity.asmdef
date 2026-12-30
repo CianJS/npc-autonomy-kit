@@ -1,4 +1,7 @@
 {
   "name": "Npc.Autonomy.Unity",
-  "rootNamespace": "Npc.Unity"
+  "rootNamespace": "Npc.Unity",
+  "versionDefines": [
+    { "name": "com.cianjs.npc-local-llm", "expression": "1.0.0", "define": "NPC_LOCAL_LLM" }
+  ]
 }

@@ -1,6 +1,6 @@
 namespace Npc.Autonomy;
 
-public enum DialogueSource { Model, Cache, Disabled, Busy, Timeout, Invalid, Unavailable }
+public enum DialogueSource { Model, Cache, Disabled, Busy, Timeout, Invalid, Unavailable, Record, Memory }
 public sealed record DialogueResult(string Text, DialogueSource Source);
 
 /// <summary>한 세계의 NPC가 공유한다. 혼잡할 때 기존 표현은 대체하고 생성 대화는 건너뛴다.</summary>
@@ -180,14 +180,18 @@ public sealed class DialogueService
                     await Task.WhenAny(preparing).ConfigureAwait(false);
                 }
                 // stop은 스레드 풀에서 나중에 취소되므로 준비가 먼저 끝날 수 있다. 호출자가 이미 떠난 요청은 원래 조건으로 직접 걸러 낸다.
-                if (cancellationToken.IsCancellationRequested || expired.IsCancellationRequested || timer.ElapsedMilliseconds >= timeout)
+                long remaining = timeout - timer.ElapsedMilliseconds;
+                if (cancellationToken.IsCancellationRequested || expired.IsCancellationRequested || remaining <= 0)
                     return new DialogueResult(fallback, DialogueSource.Timeout);
                 string? line;
                 if (activity != null) activity.Generating = true;
-                try { line = await _model.GenerateAsync(prompt, stop.Token).ConfigureAwait(false); }
+                var input = prompt.Messages == null ? prompt : prompt.WithBudget((int)remaining);
+                try { line = await _model.GenerateAsync(input, stop.Token).ConfigureAwait(false); }
                 finally { if (activity != null) activity.Generating = false; }
-                return prompt.Accepts(line) ? new DialogueResult(line!, DialogueSource.Model)
-                    : new DialogueResult(fallback, DialogueSource.Invalid);
+                if (!prompt.Accepts(line)) return new DialogueResult(fallback, DialogueSource.Invalid);
+                if (prompt.Check is { } check && !check.Supports(line!))
+                    return new DialogueResult(check.SafeReply, DialogueSource.Memory);
+                return new DialogueResult(line!, DialogueSource.Model);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

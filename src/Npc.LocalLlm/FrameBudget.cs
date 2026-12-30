@@ -42,6 +42,9 @@ internal sealed class FrameBudget
             _gpuBusy = false;
         }
         _reportedAt = now;
+        // CPU에 여유가 있을 때 GPU 큐만 기다린 시간까지 CPU 생성에 부과하지 않는다.
+        if (!_usesGpu && cpu is >= 0 and < .50 && gpu is >= 0 and <= 1 && gpuWait > 0 && gpuWait <= frame)
+            frame = Math.Max(Target, frame - gpuWait);
         // 멈춤 한 번이나 앞선 빠른 프레임이 평균을 오래 끌고 가지 않게 범위를 제한한다.
         _average = Math.Max(Target, _average + (Math.Min(frame, 2 * Target) - _average) * 0.1);
         if (!_usesGpu || double.IsInfinity(gpuWait)) gpuWait = 0; // 음수와 NaN은 아래 비교에서 걸러진다.

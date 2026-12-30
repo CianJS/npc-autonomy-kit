@@ -60,7 +60,21 @@ public sealed class DialoguePrompt
     public IReadOnlyList<string> Choices { get; }
     /// <summary>생성 대화의 역할별 입력. 선택형 대화와 기존 단문 요청에서는 null이다.</summary>
     public IReadOnlyList<SpeechMessage>? Messages { get; private init; }
+    /// <summary>상대의 추측과 공개한 기억을 구분한 모델용 질문. 있으면 마지막 메시지 대신 쓰되 기록에는 남기지 않는다.</summary>
+    public string? RecallQuestion { get; private init; }
+    internal RecallCheck? Check { get; private init; }
     public bool IsAutomatic { get; private init; }
+    /// <summary>모델을 부르는 시점에 남은 대화 시간이다. 기한을 전달하지 않은 직접 호출은 null이다.</summary>
+    public int? RemainingMilliseconds { get; private set; }
+    /// <summary>게임에서 전달할 의도나 동기·결정을 지정한 말이다. 시간에 맞춰 설명을 줄이지 않는다.</summary>
+    public bool HasPurpose { get; private init; }
+
+    internal DialoguePrompt WithBudget(int milliseconds)
+    {
+        var copy = (DialoguePrompt)MemberwiseClone();
+        copy.RemainingMilliseconds = milliseconds;
+        return copy;
+    }
     /// <summary>처리한 요청이 있을 때만 수락 여부를 모델에 알린다. 실행 권한은 주지 않는다.</summary>
     public bool? RequestAccepted { get; private init; }
     public SpeechFocus? Focus { get; private init; }
@@ -71,14 +85,19 @@ public sealed class DialoguePrompt
     public IReadOnlyList<string>? Lines { get; private init; }
     private string? ListenerName { get; init; }
 
-    internal static DialoguePrompt Speech(SpeechScene scene, SpeechMessage[] messages, bool automatic, IReadOnlyList<string>? lines = null) =>
+    internal static DialoguePrompt Speech(SpeechScene scene, SpeechMessage[] messages, bool automatic,
+        IReadOnlyList<string>? lines = null, string? guide = null, RecallCheck? check = null) =>
         new(scene.Situation, scene.Speaker.Voice)
         {
             Lines = lines,
+            RecallQuestion = guide,
+            Check = check,
             Messages = Array.AsReadOnly(messages),
             Focus = scene.Focus,
             ListenerName = scene.ListenerName == scene.Speaker.Name ? null : scene.ListenerName,
             IsAutomatic = automatic,
+            HasPurpose = scene.Intent != null || scene.Motive != null || scene.Facts != null ||
+                scene.Focus != null || scene.RequestOutcome != CommandResult.None,
             RequestAccepted = scene.RequestOutcome == CommandResult.None ? null : scene.RequestOutcome == CommandResult.Accepted
         };
 

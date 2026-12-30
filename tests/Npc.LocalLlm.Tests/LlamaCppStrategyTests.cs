@@ -467,6 +467,37 @@ public sealed class LlamaCppStrategyTests
     }
 
     [Fact]
+    public async Task OptionalContinuationKeepsTheModelPrefixAndNeverMakesAFifthCall()
+    {
+        using var server = Listen(out int port);
+        using var model = new LlamaCppStrategyModel(port, completeWithRules: true);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var problem = Problem(Pairs, [new("a", 6)], Neither);
+        var serving = Serve(server, guard.Token, "행동 a1", "행동 a2", "행동 a1", "행동 a2");
+        var order = Ids(problem, await model.ProposeAsync(problem, guard.Token));
+        await serving;
+        Assert.Equal(6, order.Length);
+        Assert.Equal(["a1", "a2", "a1", "a2"], order.Take(4));
+        Assert.All(order.Skip(4), id => Assert.Contains(id, new[] { "a1", "a2" }));
+        Assert.False(server.Pending());
+        Assert.Equal(4, model.LastTrace!.Calls);
+        Assert.All(model.LastTrace.Steps.Skip(4), s => Assert.True(s.Planned));
+    }
+
+    [Fact]
+    public async Task OptingInDoesNotReverseAModelRefusal()
+    {
+        using var server = Listen(out int port);
+        using var model = new LlamaCppStrategyModel(port, completeWithRules: true);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var serving = Serve(server, guard.Token, "<없음>");
+        Assert.Empty((await model.ProposeAsync(Problem(Pairs, Both, Neither), guard.Token))!);
+        await serving;
+        Assert.Equal(StrategyTraceResult.Declined, model.LastTrace!.Result);
+        Assert.False(server.Pending());
+    }
+
+    [Fact]
     public async Task StopsAtTheCallLimitWithoutAPartialOrder()
     {
         using var server = Listen(out int port);

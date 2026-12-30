@@ -13,6 +13,12 @@ enum class ENpcAutonomyPhase : uint8
     Idle, AwaitingConsent, Running
 };
 
+UENUM(BlueprintType)
+enum class ENpcPlanBlock : uint8
+{
+    None, NoRoute, BudgetExhausted
+};
+
 USTRUCT(BlueprintType)
 struct NPCAUTONOMY_API FNpcAutonomyMemory
 {
@@ -20,6 +26,18 @@ struct NPCAUTONOMY_API FNpcAutonomyMemory
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC") FString Partner;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC", meta=(ClampMin="-100", ClampMax="100")) int32 TrustDelta = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC") FString Emotion;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC", meta=(ClampMin="0", ClampMax="100")) int32 Intensity = 0;
+};
+
+USTRUCT(BlueprintType)
+struct NPCAUTONOMY_API FNpcPartnerInfluence
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC") FString Kind;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC") bool bIsEmotion = false;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC", meta=(ClampMin="-100", ClampMax="100")) int32 Points = 10;
 };
 
 USTRUCT(BlueprintType)
@@ -44,6 +62,7 @@ struct NPCAUTONOMY_API FNpcAutonomyAction
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FNpcAutonomyEvent, const FString&, ActionId, int64, Ticket);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FNpcAutonomyLine, const FString&, CharacterId, const FString&, Speaker, const FText&, Text);
 
 UCLASS(ClassGroup=(AI), meta=(BlueprintSpawnableComponent))
 class NPCAUTONOMY_API UNpcAutonomyComponent : public UActorComponent
@@ -55,13 +74,21 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") FString Game = TEXT("game");
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") FString ActorId = TEXT("npc");
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") FString DisplayName;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") FString Voice = TEXT("natural");
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") bool bEnableActions = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") bool bRecordInteractions = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") bool bRecordEmotions = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") bool bLearnFromResults = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") TArray<FNpcPartnerInfluence> Influences;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") FString Personality = TEXT("steady");
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") FString Need;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile", meta=(ClampMin="0", ClampMax="100")) int32 InitialNeed = 0;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile", meta=(ClampMin="-100", ClampMax="100")) int32 RisePerTick = 0;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") TArray<FNpcAutonomyMemory> Memories;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") TArray<FNpcAutonomyAction> Actions;
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning") bool bFocusSearch = false;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning") bool bFocusSearch = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning", meta=(ClampMin="1", ClampMax="512")) int32 MaxSteps = 16;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning", meta=(ClampMin="1", ClampMax="512")) int32 MaxStates = 64;
     /** Pick the same level actor for NPCs competing for exclusive targets. */
     UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category="NPC|Profile") TObjectPtr<AActor> SharedBoard;
@@ -74,10 +101,15 @@ public:
     UPROPERTY(BlueprintReadOnly, Transient, DuplicateTransient, Category="NPC|State") int64 LastEventId = 0;
     UPROPERTY(BlueprintReadOnly, Transient, DuplicateTransient, Category="NPC|State") ENpcAutonomyPhase Phase = ENpcAutonomyPhase::Idle;
     UPROPERTY(BlueprintReadOnly, Transient, DuplicateTransient, Category="NPC|State") int32 NeedLevel = 0;
+    UPROPERTY(BlueprintReadOnly, Transient, DuplicateTransient, Category="NPC|State") ENpcPlanBlock LastPlanBlock = ENpcPlanBlock::None;
 
     UPROPERTY(BlueprintAssignable, Category="NPC") FNpcAutonomyEvent ConsentRequested;
     UPROPERTY(BlueprintAssignable, Category="NPC") FNpcAutonomyEvent ActionStarted;
     UPROPERTY(BlueprintAssignable, Category="NPC") FNpcAutonomyEvent ActionCancelled;
+    /** Route to a UMG widget. An empty line dismisses this character only. */
+    UPROPERTY(BlueprintAssignable, Category="NPC|Dialogue") FNpcAutonomyLine DialogueChanged;
+    UFUNCTION(BlueprintCallable, Category="NPC|Dialogue") bool ShowLine(const FText& Line);
+    UFUNCTION(BlueprintCallable, Category="NPC|Dialogue") void HideLine();
 
     /** Call once before the first Step. Leave SaveJson empty for a new game. */
     UFUNCTION(BlueprintCallable, Category="NPC") bool InitializeNpc(const FString& SaveJson);
@@ -90,6 +122,8 @@ public:
     UFUNCTION(BlueprintCallable, Category="NPC") bool SetPriority(const FString& Id, int32 Priority);
     UFUNCTION(BlueprintCallable, Category="NPC") bool AllowRetry(const FString& Id);
     UFUNCTION(BlueprintCallable, Category="NPC") bool Observe(int64 EventId, const FString& Partner, int32 TrustDelta);
+    UFUNCTION(BlueprintCallable, Category="NPC") bool ObserveInteraction(int64 EventId, const FString& Partner,
+        const FString& Kind, int32 TrustDelta, const FString& Emotion, int32 Intensity, int32 DecayPerTick, const FString& MemoryKey);
     UFUNCTION(BlueprintCallable, Category="NPC") FString CaptureJson() const;
 
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
@@ -103,6 +137,9 @@ protected:
 private:
     int64 Handle = 0;
     bool bInitializationFailed = false;
+    bool bShowingLine = false;
+    FString BoundCharacterId;
+    FString BoundName;
     int64 Notified = 0;
     TArray<FString> BoundIds;
     bool Apply(NakCommand Command, int64 Number = 0, int32 Value = 0, int32 Rating = 0, const FString& Key = FString());

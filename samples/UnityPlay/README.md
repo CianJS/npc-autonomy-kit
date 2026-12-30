@@ -6,6 +6,8 @@
 
 ## 시작하기
 
+빌드 스크립트는 [엔진용 설치 파일](../../docs/engine-adapters.md#설치-파일-만들기)과 같은 Unity 패키지 두 개를 설치한다. 각 게임에서 행동을 선택한 캐릭터의 `npc.Speech`를 사용하고, [게임별 화면](Assets/LiveSpeech.cs)에 결과를 그린다. 내 게임에서 기존 대화창을 지정하거나 기본 말풍선을 쓰려면 [캐릭터와 대화창 연결](../../docs/engine-adapters.md#캐릭터와-대화창-연결)을 참고한다.
+
 Windows x64에서 Unity 6 에디터와 Windows Mono 빌드 지원, .NET 11 SDK, PowerShell 7, tar가 필요합니다. Unity 6000.7.0f1과 한글 글꼴 **맑은 고딕**으로 확인했습니다. 저장소 루트에서 다음 명령을 실행합니다.
 
 ```powershell

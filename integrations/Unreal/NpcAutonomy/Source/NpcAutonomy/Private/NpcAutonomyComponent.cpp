@@ -67,11 +67,18 @@ FString ProfileJson(const UNpcAutonomyComponent& Npc)
     const auto Root = MakeShared<FJsonObject>();
     Root->SetStringField(TEXT("Game"), Npc.Game);
     Root->SetStringField(TEXT("Id"), Npc.ActorId);
+    Root->SetStringField(TEXT("DisplayName"), Npc.DisplayName);
+    Root->SetStringField(TEXT("Voice"), Npc.Voice);
+    Root->SetBoolField(TEXT("EnableActions"), Npc.bEnableActions);
+    Root->SetBoolField(TEXT("RecordInteractions"), Npc.bRecordInteractions);
+    Root->SetBoolField(TEXT("RecordEmotions"), Npc.bRecordEmotions);
+    Root->SetBoolField(TEXT("LearnFromResults"), Npc.bLearnFromResults);
     Root->SetStringField(TEXT("Personality"), Npc.Personality);
     Root->SetStringField(TEXT("Need"), Npc.Need);
     Root->SetNumberField(TEXT("InitialNeed"), Npc.InitialNeed);
     Root->SetNumberField(TEXT("RisePerTick"), Npc.RisePerTick);
     Root->SetBoolField(TEXT("FocusSearch"), Npc.bFocusSearch);
+    Root->SetNumberField(TEXT("MaxSteps"), Npc.MaxSteps);
     Root->SetNumberField(TEXT("MaxStates"), Npc.MaxStates);
     TArray<TSharedPtr<FJsonValue>> Memories;
     for (const auto& Memory : Npc.Memories)
@@ -79,9 +86,21 @@ FString ProfileJson(const UNpcAutonomyComponent& Npc)
         auto Item = MakeShared<FJsonObject>();
         Item->SetStringField(TEXT("Partner"), Memory.Partner);
         Item->SetNumberField(TEXT("TrustDelta"), Memory.TrustDelta);
+        Item->SetStringField(TEXT("Emotion"), Memory.Emotion);
+        Item->SetNumberField(TEXT("Intensity"), Memory.Intensity);
         Memories.Add(MakeShared<FJsonValueObject>(Item));
     }
     Root->SetArrayField(TEXT("Memories"), Memories);
+    TArray<TSharedPtr<FJsonValue>> Influences;
+    for (const auto& Rule : Npc.Influences)
+    {
+        auto Item = MakeShared<FJsonObject>();
+        Item->SetStringField(TEXT("Kind"), Rule.Kind);
+        Item->SetBoolField(TEXT("IsEmotion"), Rule.bIsEmotion);
+        Item->SetNumberField(TEXT("Points"), Rule.Points);
+        Influences.Add(MakeShared<FJsonValueObject>(Item));
+    }
+    Root->SetArrayField(TEXT("Influences"), Influences);
     TArray<TSharedPtr<FJsonValue>> Actions;
     for (const auto& Action : Npc.Actions)
     {
@@ -148,7 +167,7 @@ bool UNpcAutonomyComponent::InitializeNpc(const FString& SaveJson)
         UE_LOG(LogTemp, Error, TEXT("NPC Autonomy rejected profile, saved state or conflicting target."));
         return false;
     }
-    if (!Result.SupportsGoals() && Actions.ContainsByPredicate([](const FNpcAutonomyAction& Action)
+    if ((!Result.SupportsGoals() || !Result.SupportsPlanLimits()) && Actions.ContainsByPredicate([](const FNpcAutonomyAction& Action)
         { return !Action.Goal.IsEmpty() || Action.Requires.Num() || Action.Provides.Num() || Action.Consumes.Num(); }))
     {
         Library().Close(Handle);
@@ -156,7 +175,18 @@ bool UNpcAutonomyComponent::InitializeNpc(const FString& SaveJson)
         UE_LOG(LogTemp, Error, TEXT("This NPC uses goals. Rebuild the native library from the same plugin package."));
         return false;
     }
+    if (!Result.SupportsCharacterSettings() && (!bEnableActions || !bRecordInteractions || !bRecordEmotions ||
+        !bLearnFromResults || Influences.Num() || !DisplayName.IsEmpty() || Voice != TEXT("natural") ||
+        Memories.ContainsByPredicate([](const FNpcAutonomyMemory& Entry) { return Entry.Intensity != 0; })))
+    {
+        Library().Close(Handle);
+        Handle = 0;
+        UE_LOG(LogTemp, Error, TEXT("This NPC uses character settings. Rebuild the native library from the same plugin package."));
+        return false;
+    }
     bInitializationFailed = false;
+    BoundCharacterId = ActorId;
+    BoundName = DisplayName.IsEmpty() ? ActorId : DisplayName;
     BoundIds.Reset();
     for (const auto& Action : Actions) BoundIds.Add(Action.Id);
     ReadState(Result);
@@ -169,6 +199,7 @@ void UNpcAutonomyComponent::ReadState(const NakState& State)
     SimTick = State.Tick;
     LastEventId = State.LastEvent;
     NeedLevel = State.Need;
+    LastPlanBlock = static_cast<ENpcPlanBlock>(State.PlanBlock());
     Phase = static_cast<ENpcAutonomyPhase>(State.Phase);
     if (Ticket && BoundIds.IsValidIndex(State.Index)) ActionId = BoundIds[State.Index];
     else ActionId.Reset();
@@ -246,6 +277,35 @@ bool UNpcAutonomyComponent::Observe(int64 EventId, const FString& Partner, int32
     return Apply(NakCommand::Observe, EventId, TrustDelta, 0, Partner);
 }
 
+bool UNpcAutonomyComponent::ObserveInteraction(int64 EventId, const FString& Partner, const FString& Kind,
+    int32 TrustDelta, const FString& Emotion, int32 Intensity, int32 DecayPerTick, const FString& MemoryKey)
+{
+    auto Item = MakeShared<FJsonObject>();
+    Item->SetStringField(TEXT("Partner"), Partner);
+    Item->SetStringField(TEXT("Kind"), Kind);
+    Item->SetStringField(TEXT("Emotion"), Emotion);
+    Item->SetNumberField(TEXT("DecayPerTick"), DecayPerTick);
+    Item->SetStringField(TEXT("MemoryKey"), MemoryKey);
+    FString Text;
+    auto Writer = TJsonWriterFactory<>::Create(&Text);
+    return FJsonSerializer::Serialize(Item, Writer) && Apply(NakCommand::Interaction, EventId, TrustDelta, Intensity, Text);
+}
+
+bool UNpcAutonomyComponent::ShowLine(const FText& Line)
+{
+    if (!Handle || !IsActive() || Line.IsEmpty()) return false;
+    bShowingLine = true;
+    DialogueChanged.Broadcast(BoundCharacterId, BoundName, Line);
+    return true;
+}
+
+void UNpcAutonomyComponent::HideLine()
+{
+    if (!bShowingLine) return;
+    bShowingLine = false;
+    DialogueChanged.Broadcast(BoundCharacterId, BoundName, FText::GetEmpty());
+}
+
 FString UNpcAutonomyComponent::CaptureJson() const
 {
     if (!Handle) return FString();
@@ -260,6 +320,7 @@ FString UNpcAutonomyComponent::CaptureJson() const
 void UNpcAutonomyComponent::Deactivate()
 {
     Super::Deactivate();
+    HideLine();
     if (Ticket) Cancel(Ticket);
 }
 
@@ -268,6 +329,7 @@ void UNpcAutonomyComponent::ReleaseNpc()
     if (!Handle) return;
     Library().Close(Handle);
     Handle = 0;
+    HideLine();
     Notified = 0;
     ReadState(NakState{});
     BoundIds.Reset();

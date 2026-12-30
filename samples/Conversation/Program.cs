@@ -39,6 +39,12 @@ if (verify && paced != null)
 using var totals = verify && paced != null ? new PacedTotals(paced) : null;
 using var http = paced == null ? new LlamaCppModel(port, args.Contains("--single-sentence")) : null;
 IDialogueModel model = paced ?? (IDialogueModel)http!;
+if (!offline)
+{
+    var warmup = Stopwatch.StartNew();
+    await NpcAgent.WarmUpSpeechAsync();
+    if (verify) Console.WriteLine($"SPEECH_WARMUP ms={warmup.ElapsedMilliseconds}");
+}
 if (schedule)
 {
     await ScheduledScene.Run(model, verify);
@@ -78,13 +84,20 @@ if (args.Contains("--partner"))
 }
 var lines = new List<(string Stage, string Text)>();
 var timings = new List<long>();
+using var queue = new SpeechScheduler(service, timeoutMilliseconds: 12000, lifetimeMilliseconds: 12000);
 
 async Task<bool> Speak(string stage, NpcAgent actor, Conversation conversation, SpeechScene scene,
     Func<Experience, string?>? describe = null)
 {
     var timer = Stopwatch.StartNew();
-    var turn = actor.TryBeginSpeech(conversation, scene, service, describe);
+    int limited = http?.BudgetedReplies ?? 0;
+    var turn = queue.Request(actor, conversation, scene, describe: describe);
     if (turn == null) return false;
+    while (!turn.Ready.IsCompleted)
+    {
+        queue.Pump();
+        if (!turn.Ready.IsCompleted) await Task.Delay(1);
+    }
     await turn.Ready;
     bool shown = actor.TryPresentSpeech(turn, conversation, scene, out var result);
     if (verify)
@@ -92,6 +105,7 @@ async Task<bool> Speak(string stage, NpcAgent actor, Conversation conversation, 
         long elapsed = timer.ElapsedMilliseconds;
         timings.Add(elapsed);
         Console.WriteLine($"SPEECH stage={stage} source={turn.Source} shown={shown} ms={elapsed}");
+        if (http?.BudgetedReplies > limited) Console.WriteLine($"BUDGET_SENTENCE stage={stage}");
     }
     if (!shown)
     {
@@ -229,6 +243,7 @@ if (verify)
     }
     await Pair();
     await Compare();
+    if (http != null) Console.WriteLine($"SPEECH_BUDGET single={http.BudgetedReplies}");
     ConversationChecks.Check(lines);
     timings.Sort();
     Console.WriteLine($"CONVERSATION_PASS scenes={Encounter.All.Length} replies={lines.Count} selection=0 " +
@@ -245,13 +260,16 @@ var talk = new Conversation(speaker.Id, game.Scene.Listener);
 // PowerShell 7 파이프는 UTF-8이다. 대화형 콘솔의 입력 코드 페이지는 그대로 둔다.
 using var redirected = Console.IsInputRedirected ? new StreamReader(Console.OpenStandardInput(), System.Text.Encoding.UTF8) : null;
 var reader = redirected ?? Console.In;
+using var left = new CancellationTokenSource();
 Console.WriteLine($"[{game.Genre}] {game.Situation}. 당신은 {game.Player}입니다.");
 Console.WriteLine($"{game.Profile.Name}에게 말을 걸어 보세요. 빈 줄을 입력하면 대화를 마칩니다.");
 while (true)
 {
     Console.Write($"{game.Player}  ");
+    if (redirected == null)
+        speaker.TryPrepareSpeech(talk, game.Scene, service, game.Describe, cancellationToken: left.Token);
     var input = reader.ReadLine()?.Trim();
-    if (string.IsNullOrEmpty(input)) break;
+    if (string.IsNullOrEmpty(input)) { left.Cancel(); break; }
     try { talk.Hear(game.Scene.Listener, input); }
     catch (ArgumentException) { Console.WriteLine("특수 구분자 없이 192자 이내의 한 줄로 입력하세요."); continue; }
     await Speak(game.Genre, speaker, talk, game.Scene, game.Describe);

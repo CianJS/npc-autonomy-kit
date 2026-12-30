@@ -1,5 +1,7 @@
 # 새 장면에서 전략 검증하기
 
+`run <cases.json> <port> --complete-with-rules`는 추론 한도가 소진되면 이미 선택한 순서를 유지하고 CPU가 남은 단계를 찾는다. `decisions[].by`는 모델 선택이면 `model`, 남은 후보에서 CPU가 결정하면 `planner`, 한 후보만 가능하면 `rule`이다. 이 옵션을 생략한 실행과 구분한다. `queue`는 독립된 준비가 많은 사례를 선별 끔 64·128상태와 켬 1·64·128상태로 비교한다.
+
 게임 쪽에서는 [사물과 기본 행동](../../docs/ports.md#지금-있는-물건으로-행동-만들기)을 제공한다. 완성한 순서는 입력하지 않는다. 이 검사는 C#으로 만든 논리 세계에서 동작한다. 그래픽, 물리 충돌, 음성, 실제 플레이어의 반응은 별도 검증이 필요하다.
 
 [모델 사용 전후 비교와 재현 순서](../../docs/llm-comparison.md)에서 같은 입력을 두 경로로 실행한 결과를 볼 수 있다. [일곱 장르](examples/genres.json)는 `perturb`로 조건을 바꿀 수 있다. [배달](examples/delivery.json)은 성격만 바꾸는 실험, [바쁜 카페와 재료 소진](examples/cafe-load.json), [온실과 합주](examples/limits.json)는 탐색과 추론의 한도를 확인하는 실험이다.

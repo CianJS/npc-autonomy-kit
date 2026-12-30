@@ -24,6 +24,7 @@ static ActorSave RoundTrip(EngineAgent source) =>
     JsonSerializer.Deserialize<ActorSave>(JsonSerializer.Serialize(source.Capture()))!;
 
 GameplayProbe.Run(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Games.txt")));
+await DialogueProbe.Run();
 
 var cases = new (string Game, string First, string Alternate, string Target)[]
 {
@@ -38,6 +39,55 @@ var cases = new (string Game, string First, string Alternate, string Target)[]
 
 foreach (var (game, first, alt, target) in cases)
 {
+    // Nine prerequisite actions, with no other way to reach the last fact.
+    ActorConfig Chain(int size = 9) => new()
+    {
+        Game = game, Id = "long-plan",
+        Actions = Enumerable.Range(1, size).Select(i => new ActionConfig
+        {
+            Id = $"task{i}", Goal = $"p{size}", Requires = i == 1 ? [] : [$"p{i-1}"],
+            Provides = [$"p{i}"], Cooldown = 0
+        }).ToArray()
+    };
+    var limited = Chain();
+    limited.MaxSteps = 8;
+    using (var actor = new EngineAgent(limited))
+        Check(actor.Step(0) && actor.Ticket == 0 && actor.LastPlanBlock == PlanBlock.BudgetExhausted, "silent depth cutoff");
+    using (var actor = new EngineAgent(Chain()))
+    {
+        for (int i = 1; i <= 9; i++)
+        {
+            Check(actor.Step(i) && actor.ActionId == $"task{i}" && actor.LastPlanBlock == PlanBlock.None, "long plan");
+            long token = actor.Ticket;
+            Check(actor.Finish(token, true) && !actor.Finish(token, true) && actor.SetFact($"p{i}", true), "single effect");
+        }
+        Check(actor.Step(10) && actor.Ticket == 0 && actor.LastPlanBlock == PlanBlock.None, "finished plan");
+    }
+    var longer = Chain(17);
+    using (var actor = new EngineAgent(longer))
+        Check(actor.Step(0) && actor.Ticket == 0 && actor.LastPlanBlock == PlanBlock.BudgetExhausted, "default cutoff");
+    longer.MaxSteps = 17;
+    using (var actor = new EngineAgent(longer))
+        Check(actor.Step(0) && actor.ActionId == "task1" && actor.LastPlanBlock == PlanBlock.None, "custom depth");
+    var missing = Chain();
+    missing.Actions[0].Requires = ["key"];
+    using (var actor = new EngineAgent(missing))
+    {
+        Check(actor.Step(0) && actor.Ticket == 0 && actor.LastPlanBlock == PlanBlock.NoRoute, "missing fact");
+        Check(actor.SetFact("key", true) && actor.Step(1) && actor.ActionId == "task1" &&
+              actor.LastPlanBlock == PlanBlock.None, "replan after discovery");
+    }
+    var independent = Chain();
+    for (int i = 0; i < 8; i++) independent.Actions[i].Requires = [];
+    independent.Actions[8].Requires = Enumerable.Range(1,8).Select(i => $"p{i}").ToArray();
+    independent.MaxStates = 9;
+    using (var actor = new EngineAgent(independent))
+        Check(actor.Step(0) && actor.ActionId == "task1", "independent prerequisites");
+    independent.MaxStates = 8;
+    using (var actor = new EngineAgent(independent))
+        Check(actor.Step(0) && actor.LastPlanBlock == PlanBlock.BudgetExhausted, "state limit");
+    Console.WriteLine($"ENGINE_DEPTH_PASS {game} done=9 withheld=0 diagnostic=true");
+
     ActorConfig Planned() => new()
     {
         Game = game, Id = "planner", FocusSearch = true,

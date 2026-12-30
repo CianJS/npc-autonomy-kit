@@ -185,7 +185,7 @@ else {
                     totalSteps = $gpuWorker.totalSteps + $cpuWorker.totalSteps
                     totalWaits = $gpuWorker.totalWaits + $cpuWorker.totalWaits
                     totalWaitMs = $gpuWorker.totalWaitMs + $cpuWorker.totalWaitMs
-                    decisions = @($summary.turns | Select-Object index,decisionNumber,route,cpuLoad,gpuLoad,sampleAgeMs,avoidedFailure,gpuCompleted,reliefCompleted)
+                    decisions = @($summary.turns | Select-Object index,decisionNumber,route,timingReason,startDelayMs,cpuLoad,gpuLoad,sampleAgeMs,avoidedFailure,gpuCompleted,reliefCompleted)
                 }
             }
 

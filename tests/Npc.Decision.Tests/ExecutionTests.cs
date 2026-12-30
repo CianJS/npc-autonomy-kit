@@ -287,6 +287,15 @@ public class ExecutionTests
 
     private static readonly ActionRule Open = new("open", _ => Evaluation.Allow(1, "allowed"));
 
+    [Fact]
+    public void AmbiguousExecutionEvidenceIsRejectedWithoutSpendingTheObservation()
+    {
+        var (runner, plan) = OpenDoorA(Open);
+        var duplicate = plan with { Trace = [.. plan.Trace, new("open", Evaluation.Block("locked"))] };
+        Assert.False(runner.TryStart(duplicate, new ActionPolicy(), DoorExists));
+        Assert.True(runner.TryStart(plan, new ActionPolicy(), DoorExists));
+    }
+
     private static (ActionRunner Runner, Npc.Decision.Decision Plan) OpenDoorA(params IActionRule[] rules)
     {
         var runner = new ActionRunner("npc");

@@ -3,7 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Npc.Autonomy;
 using Npc.LocalLlm;
-using Npc.Memory;
+using Npc.Engine;
 using Newtonsoft.Json;
 using UnityEngine;
 using Stopwatch = System.Diagnostics.Stopwatch;
@@ -51,12 +51,11 @@ public partial class Demo
     LlamaCppModel client;
     ObservedClient observed;
     DialogueService service;
-    NpcAgent voice;
+    ActorSpeech voice;
     Conversation chat;
     SpeechTurn pending, presented;
     readonly DialogueDisplaySettings measureTime = new() { ShowResponseTime = true };
     Talk story;
-    CancellationTokenSource turnCancel;
     readonly Stopwatch turnTimer = new Stopwatch();
     long ticketForSpeech, presentMs;
     int firstReply, waitingFrames, firstWait;
@@ -71,8 +70,8 @@ public partial class Demo
     }
     void closeConversation()
     {
-        if (turnCancel != null) { turnCancel.Cancel(); turnCancel.Dispose(); turnCancel = null; }
-        voice?.Dispose();
+        voice?.EndConversation();
+        ticketForSpeech = 0;
         actorFace = otherFace = null;
         voice = null; pending = presented = null; chat = null;
         reply = source = spokenAction = null;
@@ -83,19 +82,19 @@ public partial class Demo
     {
         observed = new ObservedClient(client);
         service = new DialogueService(observed, cacheCapacity: 0);
-        story = dialogueFor(game);
         string custom = arg("-ask");
         if (custom.Length > 0 && games.Length == 1 && story.replyToPlayer && custom.Length <= 40) story.input = custom;
-        voice = new NpcAgent(npc.Profile.Id);
-        chat = new Conversation(voice.Id, "player");
+        voice = npc.Speech;
+        chat = new Conversation(npc.CharacterId, "player");
         buildSpeechHud();
     }
-    // Unity's world ticket guards the speech-only agent against superseded work.
+    // Both the game ticket and the shared character's live action must still match.
     SpeechScene speechScene()
     {
         bool valid = !done && changed && act == spokenAction && ticketForSpeech == active && npc.Ticket == active;
-        return new SpeechScene(story.profile, "player", story.other, story.situation, valid, story.intent)
+        return new SpeechScene(voice.Profile, "player", story.other, story.situation, valid, story.intent)
         {
+            WhileWorking = true,
             Focus = new SpeechFocus(story.topic, Enum.Parse<SpeechForm>(story.form), story.firstPerson)
         };
     }
@@ -103,7 +102,7 @@ public partial class Demo
     int beforeCall;
     void requestSpeech()
     {
-        if (pending != null || turnCancel != null) return;
+        if (ticketForSpeech != 0) return;
         if (game == "strategy" && act == "cover_north")
         {
             story.action = act;
@@ -113,22 +112,19 @@ public partial class Demo
         }
         if (story.action != act) return;
         ticketForSpeech = active; spokenAction = act;
-        turnCancel = new CancellationTokenSource();
-        require(voice.Remember("incident", new Experience(1, 0, "player", story.cause, 40, TargetId: voice.Id),
-            story.trustDelta, new EmotionChange(story.mood, 60, 1)), "incident memory");
         if (story.replyToPlayer) chat.Hear("player", story.input);
         beforeCall = observed.calls;
         turnTimer.Restart();
-        pending = voice.TryBeginSpeech(chat, speechScene(), service, timeoutMilliseconds: 10000, cancellationToken: turnCancel.Token);
-        if (pending == null) return;
-        if (autoplay) Debug.Log("REQUEST " + JsonConvert.SerializeObject(new { game, frame = step, actor = voice.Id, action = act, story.input, story.other, story.profile, story.situation, story.intent, story.topic, story.form, story.firstPerson, story.mood, story.replyToPlayer, story.trustDelta }));
+        if (!voice.TryBegin(chat, speechScene(), service, timeoutMilliseconds: 10000)) return;
+        pending = voice.Turn;
+        if (autoplay) Debug.Log("REQUEST " + JsonConvert.SerializeObject(new { game, frame = step, actor = npc.CharacterId, action = act, story.input, story.other, profile = voice.Profile, story.situation, story.intent, story.topic, story.form, story.firstPerson, story.mood, story.replyToPlayer, story.trustDelta }));
     }
     void drawConversation()
     {
         if (pending != null && pending.Ready.IsCompleted)
         {
             var turn = pending; pending = null;
-            bool shown = voice.TryPresentSpeech(turn, chat, speechScene(), out var line);
+            bool shown = voice.TryPresent(speechScene(), out var line);
             presentMs = turn.GetDisplay(measureTime).ResponseMilliseconds ?? turnTimer.ElapsedMilliseconds;
             source = turn.Source?.ToString() ?? "None";
             if (shown)

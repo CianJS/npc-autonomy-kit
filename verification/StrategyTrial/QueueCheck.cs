@@ -27,7 +27,11 @@ internal static class QueueCheck
         {
             await held.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await Verify(sample, 64, dialogue, true);
-            await Verify([greenhouse], 64, dialogue, false);
+            var exhaustive = greenhouse with { Aim = greenhouse.Aim with { FocusSearch = false } };
+            await Verify([exhaustive], 64, dialogue, false, "exhaustive");
+            await Verify([exhaustive], 128, dialogue, true, "exhaustive");
+            await Verify([greenhouse], 1, dialogue, false);
+            await Verify([greenhouse], 64, dialogue, true);
             await Verify([greenhouse], 128, dialogue, true);
             if (line.IsCompleted) return 1;
         }

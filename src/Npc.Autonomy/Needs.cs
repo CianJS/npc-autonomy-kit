@@ -30,7 +30,8 @@ public sealed record Need(string Id, int Threshold = 50, int Level = 0, int Rise
     {
         long steps = (tick - Since) / Every;
         if (Rise == 0 || steps == 0) return this;
-        return Shift((int)Math.Min(100, steps) * Rise) with { Since = Since + steps * Every };
+        int delta = (int)Math.Min(100, steps) * Rise;
+        return this with { Level = Math.Clamp(Level + delta, 0, 100), Since = Since + steps * Every };
     }
 
     internal Need Shift(int delta) => this with { Level = Math.Clamp(Level + delta, 0, 100) };
@@ -77,23 +78,24 @@ public sealed partial class NpcAgent
 
     private Need? FindNeed(string? id)
     {
-        foreach (var need in Needs)
-            if (need.Id == id) return need;
+        if (id == null) return null;
+        for (int i = 0; i < Needs.Count; i++)
+            if (Needs[i].Id == id) return Needs[i];
         return null;
     }
 
     private void UpdateNeeds(long tick, string? kind = null, Relief? relief = null)
     {
         if (Needs.Count == 0) return;
-        var next = new Need[Needs.Count];
-        for (int i = 0; i < next.Length; i++)
+        Need[]? next = null;
+        for (int i = 0; i < Needs.Count; i++)
         {
             var need = Needs[i].AdvanceTo(tick);
             if (kind != null && need.Triggers != null && need.Triggers.TryGetValue(kind, out int delta)) need = need.Shift(delta);
             if (relief != null && relief.Need == need.Id) need = need.Shift(-relief.Amount);
-            next[i] = need;
+            if (!ReferenceEquals(need, Needs[i])) (next ??= Needs.ToArray())[i] = need;
         }
-        Needs = Array.AsReadOnly(next);
+        if (next != null) Needs = Array.AsReadOnly(next);
         if (CurrentGoal is { } goal && FindNeed(goal.Need) is not { Pressing: true }) ChangeGoal(null);
     }
 
@@ -112,6 +114,9 @@ public sealed partial class NpcAgent
     // 아무것도 할 수 없으면 목표만 남고 다른 일을 한다.
     private Need? ChooseNeed(IReadOnlyList<Opportunity> choices, IReadOnlyList<IActionRule> rules, NpcInput input, long margin)
     {
+        // 목표가 하나면 도달 가능성은 목표 선택에 영향을 주지 않는다. 행동 검사는 본 판단에서 한 번 한다.
+        if (Needs.Count == 1) return Needs[0].Pressing ? Needs[0] : null;
+
         bool Reachable(Need need)
         {
             for (int i = 0; i < choices.Count; i++)

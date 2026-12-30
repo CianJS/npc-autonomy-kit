@@ -23,8 +23,10 @@ public sealed class StrategyTraceStep
 
     /// <summary>이 단계에서 고를 수 있던 행동 전부. 모델에 보인 순서와 같다.</summary>
     public IReadOnlyList<int> Eligible { get; }
-    /// <summary>참이면 HTTP 요청을 한 번 시도했다. 거짓이면 보기가 하나여서 규칙으로 정했다.</summary>
+    /// <summary>참이면 HTTP 요청을 한 번 시도했다. 거짓이면 규칙으로 정했다.</summary>
     public bool Asked { get; }
+    /// <summary>모델을 더 부르지 않고 남은 여러 후보 중 CPU가 골랐다.</summary>
+    public bool Planned => !Asked && Eligible.Count > 1;
     /// <summary>고른 행동이 Eligible의 몇 번째인지. 0부터 센다. 모델이 고르지 않았거나 믿을 답을 받지 못했으면 null이다.</summary>
     public int? Position { get; internal set; }
 }

@@ -1980,6 +1980,28 @@ public sealed class PlanningTests
         Assert.Equal("buy-wood", npc.Decide(dry, world).Selected!.Id);
     }
 
+    [Fact]
+    public void UniqueProducersMatchFullCostSearchEvenWhenPrerequisitesOverlap()
+    {
+        var random = new Random(526);
+        for (int round = 0; round < 96; round++)
+        {
+            var ids = Enumerable.Range(0, 7).ToArray();
+            random.Shuffle(ids);
+            var facts = ids.ToDictionary(i => $"p{i}", i => i >= 4 ? 0 : random.Next(2));
+            var options = ids.Select((id, i) => Do($"s{id}",
+                [.. Enumerable.Range(0, i).Where(_ => random.Next(2) == 0).Select(k => new FactRange($"p{k}"))],
+                [new($"p{i}", 1, true)], random.Next(1, 10))).ToArray();
+            random.Shuffle(options);
+            var aim = new Aim([new("p4"), new("p5"), new("p6")]);
+            using var all = new NpcAgent("full");
+            using var focused = new NpcAgent("focused");
+            var expected = Route(all.Decide(Toward(aim with { FocusSearch = false }, options), facts));
+            Assert.NotEmpty(expected);
+            Assert.Equal(expected, Route(focused.Decide(Toward(aim, options), facts)));
+        }
+    }
+
     // 처음 정한 300개는 풀리는 문제가 50개보다 적어 원래 기준을 채우지 못한다. 그 수를 그대로 고정하고, 기준은 따로 센 600개에만 적용한다.
     [Theory]
     [InlineData(300)]
@@ -1993,7 +2015,8 @@ public sealed class PlanningTests
             string Fact() => "f" + random.Next(4);
             FactRange Range() { int low = random.Next(3); return new(Fact(), low, low + random.Next(2)); }
             var world = Enumerable.Range(0, 4).ToDictionary(i => "f" + i, _ => random.Next(3));
-            var aim = new Aim(Enumerable.Range(0, 1 + random.Next(2)).Select(_ => Range()).ToArray(), MaxSteps: 4, MaxStates: 100000);
+            var aim = new Aim(Enumerable.Range(0, 1 + random.Next(2)).Select(_ => Range()).ToArray(), MaxSteps: 4, MaxStates: 100000)
+                { FocusSearch = false };
             var options = Toward(aim, [.. Enumerable.Range(0, 5).Select(i => Do("s" + i,
                 [.. Enumerable.Range(0, 1 + random.Next(2)).Select(_ => Range())],
                 [.. Enumerable.Range(0, 1 + random.Next(2)).Select(_ => random.Next(2) == 0 ? new FactChange(Fact(), random.Next(3), true)

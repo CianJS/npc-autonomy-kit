@@ -319,6 +319,77 @@ public sealed class StrategyMemoryTests
     }
 
     [Fact]
+    public async Task RefusedConsentSurvivesChurnSaveAndReplanningUntilExplicitRetry()
+    {
+        using var t = new Table();
+        t.World.Change = p => p.Id == Serve ? p : p with { Partner = t.World.Partner };
+        t.World.Partner = "mina";
+        t.World.Policy = t.World.Policy with { NeedsConsent = true };
+        var refused = t.Driver.Follow(await t.Fresh());
+        t.Driver.Step(t.Npc.Tick);
+        Assert.True(t.Npc.TryCancel(t.Npc.CurrentToken, "declined"));
+        t.Driver.Step(t.Npc.Tick + 1);
+        Assert.Equal(StrategyState.Vetoed, refused.State);
+        t.World.Policy = t.World.Policy with { NeedsConsent = false };
+        for (int i = 0; i < StrategyMemory.MaxSetbacks + 4; i++)
+        {
+            t.World.Partner = "guest" + i;
+            var attempt = t.Driver.Follow(await t.Fresh());
+            t.Driver.Step(t.Npc.Tick);
+            Assert.True(t.Driver.TryFail(t.Npc.CurrentToken, "spilled"));
+            t.Driver.Step(t.Npc.Tick + 1);
+            Assert.Equal(StrategyState.Failed, attempt.State);
+        }
+        t.Memory = StrategyMemory.Restore("g", "host", Json(t.Memory.Capture()));
+        t.World.Partner = "mina";
+        var again = await t.Fresh();
+        Assert.DoesNotContain(IndexOf(again.Problem, Kettle), again.Problem.Candidates);
+        Assert.Equal(StrategyOutcome.Invalid, again.Outcome);
+        Assert.Equal(StrategyState.NotProposed, t.Finish(again).State);
+        Assert.Empty(t.World.Applied);
+        Assert.Equal(StrategyMemory.MaxSetbacks, t.Memory.Setbacks.Count(s => s.Cause == StrategyCause.Failed));
+        t.Memory.Forget("tea");
+        Assert.Equal(StrategyCause.Refused, Assert.Single(t.Memory.Setbacks).Cause);
+        using var planner = new StrategyAdvisor(planWhenDeferred: true);
+        var alternate = t.Ask(planner)!;
+        await alternate.Ready.WaitAsync(TimeSpan.FromSeconds(8));
+        Assert.Equal([Pot, Serve], alternate.Steps.Select(p => p.Id));
+        Assert.True(t.Memory.AllowRetry("tea", Kettle, "stove", "mina"));
+        t.World.Policy = t.World.Policy with { NeedsConsent = true };
+        var allowed = t.Driver.Follow(await t.Fresh());
+        t.Driver.Step(t.Npc.Tick);
+        Assert.True(allowed.IsActive);
+        Assert.Equal(ActionPhase.AwaitingConsent, t.Npc.Execution.Current?.Phase);
+        Assert.Empty(t.World.Applied);
+    }
+
+    [Fact]
+    public void LegacyRefusalsMigrateAndManyPartnersDoNotDisplaceEachOther()
+    {
+        var first = new StrategySetback("tea", Kettle, "stove", StrategyCause.Refused, Partner: "mina");
+        var old = new StrategyMemorySnapshot(1, "g", "host", [], [first]);
+        var migrated = StrategyMemory.Restore("g", "host", Json(old)).Capture();
+        Assert.Equal(2, migrated.Version);
+        Assert.Empty(migrated.Setbacks);
+        Assert.Equal(first, Assert.Single(migrated.Refusals!));
+        var many = Enumerable.Range(0, 1024).Select(i => first with { Partner = "guest" + i }).ToArray();
+        var loaded = StrategyMemory.Restore("g", "host", Json(migrated with { Refusals = [first, .. many] }));
+        Assert.True(loaded.AllowRetry("tea", Kettle, "stove", "guest777"));
+        Assert.False(loaded.AllowRetry("tea", Kettle, "stove", "guest777"));
+        var restored = StrategyMemory.Restore("g", "host", Json(loaded.Capture()));
+        Assert.Equal(1024, restored.Setbacks.Count);
+        Assert.Contains(first, restored.Setbacks);
+        Assert.Throws<InvalidDataException>(() => StrategyMemory.Restore("g", "host", migrated with { Version = 1 }));
+        Assert.Throws<InvalidDataException>(() => StrategyMemory.Restore("g", "host", migrated with { Refusals = null }));
+        Assert.Throws<InvalidDataException>(() => StrategyMemory.Restore("g", "host", migrated with { Refusals = [first, first] }));
+        Assert.Throws<InvalidDataException>(() => StrategyMemory.Restore("g", "host", migrated with { Setbacks = [first] }));
+        Assert.Throws<InvalidDataException>(() => StrategyMemory.Restore("g", "host", migrated with {
+            Setbacks = [first with { Cause = StrategyCause.Failed }] }));
+        Assert.Throws<InvalidDataException>(() => StrategyMemory.Restore("g", "host", migrated with {
+            Refusals = [first with { Cause = StrategyCause.Failed }] }));
+    }
+
+    [Fact]
     public async Task ARefusalBlocksOnlyThatGuestEvenAfterAReload()
     {
         using var t = new Table();
@@ -355,6 +426,17 @@ public sealed class StrategyMemoryTests
         Assert.Equal(StrategyState.Confirmed, t.Finish(await t.Fresh()).State);
         Assert.Empty(t.Memory.Setbacks);
         Assert.Equal(2, t.Memory.Count);
+    }
+
+    [Fact]
+    public async Task CannotAskForConsentWhenALatePartnerCannotBeSaved()
+    {
+        using var t = new Table();
+        t.World.Partner = new string('p', StrategyProblem.MaxIdLength + 1);
+        t.World.Policy = t.World.Policy with { NeedsConsent = true };
+        Assert.Equal(StrategyState.Unavailable, t.Finish(await t.Fresh()).State);
+        Assert.Null(t.Npc.Execution.Current);
+        Assert.Empty(t.World.Applied);
     }
 
     [Fact]

@@ -3,4 +3,10 @@
     <Reference Include="Npc.Autonomy" HintPath="$(MSBuildThisFileDirectory)lib/Npc.Autonomy.dll" Private="true" />
     <Reference Include="Npc.Engine" HintPath="$(MSBuildThisFileDirectory)lib/Npc.Engine.dll" Private="true" />
   </ItemGroup>
+  <PropertyGroup Condition="Exists('$(MSBuildThisFileDirectory)lib/Npc.LocalLlm.dll')">
+    <DefineConstants>$(DefineConstants);NPC_LOCAL_LLM</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)lib/Npc.LocalLlm.dll')">
+    <Reference Include="Npc.LocalLlm" HintPath="$(MSBuildThisFileDirectory)lib/Npc.LocalLlm.dll" Private="true" />
+  </ItemGroup>
 </Project>

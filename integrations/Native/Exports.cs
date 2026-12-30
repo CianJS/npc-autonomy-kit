@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using Npc.Adapters;
 using Npc.Autonomy;
 using Npc.Engine;
@@ -33,7 +34,8 @@ internal static unsafe class Exports
     {
         Ticket = actor.Ticket, Tick = actor.Tick, LastEvent = actor.LastEventId, Phase = (int)actor.Phase,
         Index = actor.ActionIndex, Need = actor.NeedLevel,
-        Reserved = 1 // ABI v1, bit 0: Goal fields and the Fact command are understood.
+        // ABI v1: goals, configurable depth, last idle plan in bits 2–3, character settings in bit 4.
+        Reserved = 3 | ((int)actor.LastPlanBlock << 2) | 16
     };
 
     [UnmanagedCallersOnly(EntryPoint = "nak_abi", CallConvs = [typeof(CallConvCdecl)])]
@@ -67,6 +69,15 @@ internal static unsafe class Exports
         catch (Exception) { return 0; } // No managed exception can cross the C boundary.
     }
 
+    private static bool Interaction(EngineAgent actor, long eventId, int trust, int intensity, string data)
+    {
+        using var json = JsonDocument.Parse(data);
+        var item = json.RootElement;
+        return actor.ObserveInteraction(eventId, item.GetProperty("Partner").GetString()!,
+            item.GetProperty("Kind").GetString()!, trust, item.GetProperty("Emotion").GetString(),
+            intensity, item.GetProperty("DecayPerTick").GetInt32(), item.GetProperty("MemoryKey").GetString());
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "nak_apply", CallConvs = [typeof(CallConvCdecl)])]
     public static int Apply(long handle, int command, long number, int value, int rating, byte* key, State* state)
     {
@@ -90,6 +101,7 @@ internal static unsafe class Exports
                     7 => actor.AllowRetry(Read(key)),
                     8 => actor.Observe(number, Read(key), value),
                     9 => value is 0 or 1 && actor.SetFact(Read(key), value == 1),
+                    10 => Interaction(actor, number, value, rating, Read(key)),
                     _ => false
                 };
                 *state = Snapshot(actor);

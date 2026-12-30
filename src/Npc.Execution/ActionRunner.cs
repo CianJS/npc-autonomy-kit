@@ -49,8 +49,14 @@ public sealed class ActionRunner
     public void Invalidate() => Set(State);
 
     public bool Available(string actionId, string? targetId) =>
-        State.Current == null && !Matches(State.Suspended, actionId, targetId)
-        && !State.Cooldowns.Any(c => c.ActionId == actionId && c.TargetId == targetId);
+        State.Current == null && !Matches(State.Suspended, actionId, targetId) && !Cooling(State, actionId, targetId);
+
+    private static bool Cooling(ExecutionState state, string actionId, string? targetId)
+    {
+        foreach (var c in state.Cooldowns)
+            if (c.ActionId == actionId && c.TargetId == targetId) return true;
+        return false;
+    }
 
     /// <summary>쿨다운에 걸린 후보를 점수 비교 전에 제외하여 차선 행동을 선택한다.</summary>
     public IReadOnlyList<IActionRule> Filter(IReadOnlyList<IActionRule> rules, string? targetId) =>
@@ -65,7 +71,7 @@ public sealed class ActionRunner
             string? targetId = target(rule.Id);
             string? reason = state.Current != null ? "busy"
                 : Matches(state.Suspended, rule.Id, targetId) ? "suspended"
-                : state.Cooldowns.Any(c => c.ActionId == rule.Id && c.TargetId == targetId) ? "cooldown" : null;
+                : Cooling(state, rule.Id, targetId) ? "cooldown" : null;
             return reason == null ? rule : new ActionRule(rule.Id, _ => Evaluation.Block(reason));
         }).ToArray();
     }
@@ -83,13 +89,23 @@ public sealed class ActionRunner
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(valid);
         if (_revision == 0 || decision.Revision != _revision || decision.NpcId != State.NpcId
-            || State.Pending is not { } order || decision.SelectedId is not { } action
-            || !decision.Trace.Any(t => t.Id == action && t.Evaluation.Status == Eligibility.Allowed))
+            || State.Pending is not { } order || decision.SelectedId is not { } action)
             return false;
 
+        Trace? chosen = null, requested = null;
+        for (int i = 0; i < decision.Trace.Count; i++)
+        {
+            var row = decision.Trace[i];
+            if (row.Id == action)
+            {
+                if (chosen != null || row.Evaluation.Status != Eligibility.Allowed) return false;
+                chosen = row;
+            }
+            if (row.Id == order.RequestedId) requested ??= row;
+        }
+        if (chosen == null) return false;
         string? targetId = target == null ? order.TargetId : target(action);
         if (goalUntil <= State.Tick || !Available(action, targetId)) return false;
-        var requested = decision.Trace.FirstOrDefault(t => t.Id == order.RequestedId);
         var expected = requested?.Evaluation.Status switch
         {
             Eligibility.Allowed => CommandResult.Accepted,
@@ -98,7 +114,6 @@ public sealed class ActionRunner
         };
         if (decision.Command != expected || expected == CommandResult.Accepted && action != order.RequestedId)
             return false;
-        var chosen = decision.Trace.First(t => t.Id == action);
         var evidence = requested?.Evaluation.EvidenceId ?? chosen.Evaluation.EvidenceId;
         var job = new Activity(order, action, targetId, decision.Command, decision.Reason, policy,
             policy.NeedsConsent ? ActionPhase.AwaitingConsent : ActionPhase.Running, policy.Duration, 0, 0, null, false, evidence)

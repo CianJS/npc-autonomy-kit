@@ -8,9 +8,23 @@ param(
     [ValidatePattern('^(auto|all|0|[1-9][0-9]{0,2})$')][string]$GpuLayers = 'auto',
     [switch]$PreferGame,
     [switch]$NoOpOffload,
-    [switch]$NoPoll
+    [switch]$NoPoll,
+    [ValidateRange(0,64)][int]$SharedCpuThreads = 0
 )
 $ErrorActionPreference = 'Stop'
+
+# A healthy endpoint can still stall on the first prefill or decode.
+function Initialize-ModelPrompt([string]$Url, [bool]$Gpu, [bool]$Conversation, $Worker) {
+    if (!$Gpu -and !$Conversation) { return 0 }
+    $repeats = if ($Gpu) { 48 } else { 4 }
+    $body = @{prompt=('warmup ' * $repeats); n_predict=2; ignore_eos=$true; cache_prompt=$false; temperature=0} | ConvertTo-Json -Compress
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $reply = Invoke-RestMethod "$Url/completion" -Method Post -Body $body -ContentType 'application/json' -NoProxy -TimeoutSec 60 -MaximumRedirection 0
+    if ($reply.tokens_predicted -ne 2 -or $Worker.HasExited) {
+        throw "$(if ($Gpu) { 'GPU' } else { 'CPU' }) warm-up failed."
+    }
+    return $watch.ElapsedMilliseconds
+}
 if ($NoOpOffload -and (!$Conversation -or $GpuLayers -notmatch '^([1-9]|[12][0-9]|3[0-2])\z')) {
     throw '-NoOpOffload requires -Conversation and -GpuLayers from 1 to 32.'
 }
@@ -47,11 +61,14 @@ foreach ($backend in $backends) {
         }
     }
     $log = Join-Path ([IO.Path]::GetTempPath()) ("npc-llm-" + [Guid]::NewGuid().ToString('N') + '.log')
+    # The budget includes the game. Keep one thread for its simulation when possible.
+    $shared = !$gpu -and $SharedCpuThreads -gt 0
+    $workers = if ($shared) { [Math]::Min($Threads, [Math]::Max(1, $SharedCpuThreads - 1)) } else { $Threads }
     $launch = @('--offline','-m',('"' + $model + '"'),'-c',$spec.Context,'-np',1,
-        '-t',$Threads,'-tb',$Threads,'--threads-http',2,'--host','127.0.0.1','--port',$Port,
+        '-t',$workers,'-tb',$workers,'--threads-http',2,'--host','127.0.0.1','--port',$Port,
         '--cors-origins',$url,'--no-webui','--no-agent','--no-slots','--no-context-shift','--cache-ram',0)
     if ($Conversation) { $launch += @('--load-mode','none','-ub',128) }
-    if ($NoPoll) { $launch += @('--poll',0,'--poll-batch',0) }
+    if ($NoPoll -or $shared) { $launch += @('--poll',0,'--poll-batch',0) }
     if ($gpu) {
         $launch += @('--device','Vulkan0','-ngl',$GpuLayers,'-lv',4)
         if ($GpuLayers -eq 'auto') { $launch += @('--fit','on','--fit-target',1536) }
@@ -71,7 +88,6 @@ foreach ($backend in $backends) {
         $health = Invoke-RestMethod "$url/health" -NoProxy -TimeoutSec 5 -MaximumRedirection 0
         if ($health.status -ne 'ok' -or $server.HasExited) { throw 'Local model is not ready.' }
         $layers = '0'
-        $warmup = 0
         if ($gpu) {
             $startup = Get-Content -LiteralPath $log -Raw
             if ($startup -notmatch 'using device Vulkan0 \(([^\r\n]+?)\) \(') { throw 'No active Vulkan device.' }
@@ -84,15 +100,10 @@ foreach ($backend in $backends) {
                 ($GpuLayers -match '^[0-9]+$' -and $loaded -ne [Math]::Min([int]$GpuLayers,$total))) {
                 throw "Requested $GpuLayers GPU layers, loaded $layers."
             }
-            # A healthy endpoint can still stall on the first GPU prompt and decode kernels.
-            $probe = @{prompt=('warmup ' * 48); n_predict=2; ignore_eos=$true; cache_prompt=$false; temperature=0} | ConvertTo-Json -Compress
-            $start = $timer.ElapsedMilliseconds
-            $reply = Invoke-RestMethod "$url/completion" -Method Post -Body $probe -ContentType 'application/json' -NoProxy -TimeoutSec 60 -MaximumRedirection 0
-            if ($reply.tokens_predicted -ne 2 -or $server.HasExited) { throw 'GPU warm-up failed.' }
-            $warmup = $timer.ElapsedMilliseconds - $start
             Write-Host "GPU device=$device"
             if ($NoOpOffload) { Write-Host 'GPU op offload=off (--no-op-offload)' }
         }
+        $warmup = Initialize-ModelPrompt $url $gpu $Conversation.IsPresent $server
         $ready = $true
         # Runs after $ready so a priority failure stops here instead of falling back to the CPU runtime.
         if ($PreferGame) {
@@ -104,8 +115,9 @@ foreach ($backend in $backends) {
             if ($server.PriorityClass -ne $priority) { throw "Server CPU priority is $($server.PriorityClass), expected $priority." }
             Write-Host "CPU priority=$priority"
         }
-        if ($NoPoll) { Write-Host 'CPU polling=off (--poll 0 --poll-batch 0)' }
-        Write-Host "llama.cpp ready at $url, backend=$backend gpu_layers=$layers threads=$Threads startup_ms=$($timer.ElapsedMilliseconds) warmup_ms=$warmup"
+        if ($shared) { Write-Host "CPU shared_budget=$SharedCpuThreads requested=$Threads workers=$workers" }
+        if ($NoPoll -or $shared) { Write-Host 'CPU polling=off (--poll 0 --poll-batch 0)' }
+        Write-Host "llama.cpp ready at $url, backend=$backend gpu_layers=$layers threads=$workers startup_ms=$($timer.ElapsedMilliseconds) warmup_ms=$warmup"
         if ($Run) { & $Run $Port $server }
         else {
             Write-Host 'Press Ctrl+C to stop.'

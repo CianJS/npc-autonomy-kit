@@ -20,10 +20,10 @@ public sealed record PlanStep(IReadOnlyList<FactRange> Requires, IReadOnlyList<F
 /// 관찰한 사실이 Done을 모두 만족하면 이룬 목표. Need가 있으면 그 욕구가 급할 때만 좇는다.
 /// 경로는 MaxSteps단계까지, 한 판단에서 MaxStates개 상태까지만 찾는다.
 /// </summary>
-public sealed record Aim(IReadOnlyList<FactRange> Done, string? Need = null, int MaxSteps = 8, int MaxStates = 512)
+public sealed record Aim(IReadOnlyList<FactRange> Done, string? Need = null, int MaxSteps = 16, int MaxStates = 512)
 {
-    /// <summary>독립된 업무가 많은 목표에서 준비 행동까지 역추적해 탐색 범위를 줄인다. 기본값은 끔.</summary>
-    public bool FocusSearch { get; init; }
+    /// <summary>준비 행동까지 역추적해 독립된 업무를 제외한다. false면 이전의 전체 탐색을 사용한다.</summary>
+    public bool FocusSearch { get; init; } = true;
 }
 
 /// <summary>경로를 실제로 찾아본 목표가 막힌 까닭.</summary>
@@ -165,7 +165,8 @@ public sealed partial class NpcAgent
             : offered.Incident == null ? offered : null;
         // 이어서 하는 일은 첫 비용이 0일 수 있으므로 기존 동점 처리까지 보존한다.
         var search = aim.FocusSearch && held == null ? Relevant(aim, input.Facts, steps) : steps;
-        var route = Search(aim, input.Facts, search, Left, Held, again, out _);
+        var route = aim.FocusSearch && held == null ? RequiredSteps(aim, input.Facts, search) : null;
+        route ??= Search(aim, input.Facts, search, Left, Held, again, out _);
         // 쓸 수 있는 단계가 하나도 없으면 찾아본 것이 아니라 게임이 허용하지 않은 것이다.
         return route.Impasse != null && (waiting || steps.Length == 0) ? route with { Impasse = null } : route;
     }
@@ -194,7 +195,11 @@ public sealed partial class NpcAgent
             MaxSteps = Math.Min(StrategyProblem.MaxSteps, problem.Aim.MaxSteps)
         };
         if (aim.FocusSearch) options = Relevant(aim, problem.Facts, options);
-        var path = Search(aim, problem.Facts, options, o => o.Step!.Cost, _ => false, null, out int spent);
+        var independent = aim.FocusSearch ? SeparateRequirements(aim, options) : null;
+        int spent = 0;
+        var path = aim.FocusSearch ? RequiredSteps(aim, problem.Facts, options) : null;
+        path ??= Search(aim, problem.Facts, options, o => o.Step!.Cost, _ => false, null, out spent,
+            separate: independent, token: token);
         token.ThrowIfCancellationRequested();
         if (path.Impasse is { } why)
             return new(StrategyOutcome.NoIdea, [], why == PlanImpasse.BudgetExhausted
@@ -210,7 +215,7 @@ public sealed partial class NpcAgent
         if (aim.FocusSearch && spent < aim.MaxStates)
         {
             var exact = Search(aim with { MaxStates = aim.MaxStates - spent }, problem.Facts, options,
-                o => o.Step!.Cost, _ => false, null, out _, exact: true);
+                o => o.Step!.Cost, _ => false, null, out _, exact: true, separate: independent, token: token);
             token.ThrowIfCancellationRequested();
             if (exact.Impasse == PlanImpasse.BudgetExhausted)
                 return new(StrategyOutcome.NoIdea, [], StrategySearchFailure.BudgetExhausted);
@@ -249,10 +254,72 @@ public sealed partial class NpcAgent
         return count == steps.Length ? steps : steps.Where((_, i) => keep[i]).ToArray();
     }
 
+    // 조건을 한 번씩 켜기만 하고 생산자가 유일하면 필요한 단계의 집합이 정해진다.
+    // 가능한 순열을 펼치지 않고 선행 조건을 역추적한다. 소비·대안·사건이 섞이면 기존 비용 탐색을 쓴다.
+    private static Route? RequiredSteps(Aim aim, IReadOnlyDictionary<string, int> facts, Opportunity[] steps)
+    {
+        static bool Flag(FactRange r) => r.Min == 1 && r.Max == int.MaxValue;
+        if (steps.Length < 3 || !aim.Done.All(Flag) || Holds(aim.Done, facts)) return null;
+        var producers = new Dictionary<string, Opportunity>(StringComparer.Ordinal);
+        foreach (var option in steps)
+        {
+            if (option.Incident != null || !option.Step!.Requires.All(Flag)) return null;
+            foreach (var effect in option.Step.Effects)
+                if (!effect.Set || effect.Value != 1 || !producers.TryAdd(effect.Fact, option)) return null;
+        }
+        var pending = new Stack<FactRange>(aim.Done);
+        var needed = new HashSet<string>(StringComparer.Ordinal);
+        while (pending.Count != 0)
+        {
+            var key = pending.Pop().Fact;
+            if (facts.TryGetValue(key, out int v) && v >= 1) continue;
+            if (!producers.TryGetValue(key, out var producer)) return null;
+            if (needed.Add(producer.Id))
+                foreach (var requirement in producer.Step!.Requires) pending.Push(requirement);
+        }
+        if (needed.Count > aim.MaxSteps || needed.Count > aim.MaxStates) return null;
+        var ready = new HashSet<string>(StringComparer.Ordinal);
+        bool Available(FactRange range) => ready.Contains(range.Fact) ||
+            facts.TryGetValue(range.Fact, out int value) && value >= 1;
+        var order = new List<string>(needed.Count);
+        while (needed.Count > 0)
+        {
+            // steps는 기존 경로의 동점 순서다. 순환 의존성에는 부분 경로를 내보내지 않는다.
+            var next = steps.FirstOrDefault(o => needed.Contains(o.Id) && o.Step!.Requires.All(Available));
+            if (next == null) return null;
+            needed.Remove(next.Id);
+            order.Add(next.Id);
+            foreach (var effect in next.Step!.Effects) ready.Add(effect.Fact);
+        }
+        return new Route(null, order.AsReadOnly());
+    }
+
+    // 마지막 행동이 하나이고 각 준비 행동이 한 가지 사실만 읽고 쓰면 준비 순서를 서로 바꿀 수 있다.
+    // 사건, 예약, 진행 중인 일의 비용이 붙지 않는 추가 행동 탐색에만 적용한다.
+    private static IReadOnlyList<FactRange>? SeparateRequirements(Aim aim, Opportunity[] steps)
+    {
+        if (aim.Done.Count != 1 || steps.Length < 3) return null;
+        PlanStep? finish = null;
+        foreach (var option in steps)
+        {
+            var step = option.Step!;
+            if (step.Effects.Count != 1) return null;
+            var key = step.Effects[0].Fact;
+            if (key == aim.Done[0].Fact)
+            {
+                if (finish != null || step.Requires.Count < 2) return null;
+                finish = step;
+            }
+            else if (step.Requires.Any(r => r.Fact != key)) return null;
+        }
+        return finish?.Requires;
+    }
+
     // 비용이 작은 상태부터 펼친다. 조건에 나오지 않는 사실은 상태를 늘리지 않도록 무시한다.
     // 사건 하나에는 한 번만 나설 수 있으므로 한 경로도 같은 사건을 두 번 쓰지 않는다. again은 하던 일을 되풀이할 때의 후보다.
     private static Route Search(Aim aim, IReadOnlyDictionary<string, int> facts, Opportunity[] steps,
-        Func<Opportunity, long> firstCost, Func<Opportunity, bool> held, Opportunity? again, out int expanded, bool exact = false)
+        Func<Opportunity, long> firstCost, Func<Opportunity, bool> held, Opportunity? again, out int expanded, bool exact = false,
+        IReadOnlyList<FactRange>? separate = null, CancellationToken token = default)
     {
         expanded = 0;
         var slot = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -276,6 +343,7 @@ public sealed partial class NpcAgent
         bool cut = false;
         while (open.Min is { } node)
         {
+            token.ThrowIfCancellationRequested();
             open.Remove(node);
             if (Met(aim.Done, node.Facts))
             {
@@ -299,6 +367,16 @@ public sealed partial class NpcAgent
             expanded++;
             node.Earlier = earlier;
             seen[key] = node;
+            // 첫 후보가 미충족 조건의 유일한 다음 단계면 어떤 해에도 필요하다. 먼저 실행해도
+            // 다른 조건과 비용이 변하지 않고, 원래 ID 동점 순서에서도 그 후보가 앞선다.
+            if (separate != null && next.Length > 1)
+            {
+                string fact = next[0].Step!.Effects[0].Fact;
+                if (fact != aim.Done[0].Fact &&
+                    separate.Any(r => r.Fact == fact && (node.Facts[slot[fact]] is not int v || v < r.Min || v > r.Max)) &&
+                    !next.Skip(1).Any(o => o.Step!.Effects[0].Fact == fact))
+                    next = [next[0]];
+            }
             foreach (var option in next)
             {
                 var spent = Spends(option, node) is not { } cause ? node.Spent : node.Spent == null ? [cause] : [.. node.Spent, cause];

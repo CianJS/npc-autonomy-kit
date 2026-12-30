@@ -36,7 +36,7 @@ public partial class Demo : MonoBehaviour
         for (int i = 1; i < a.Length - 1; i++) if (a[i] == k) return a[i + 1];
         return fallback;
     }
-    void Start()
+    async void Start()
     {
         try
         {
@@ -49,6 +49,7 @@ public partial class Demo : MonoBehaviour
             QualitySettings.antiAliasing = 4; QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = 60;
             configureVoice();
+            var warmup = withVoice ? Npc.Autonomy.NpcAgent.WarmUpSpeechAsync() : null;
             setupSettings();
             cam = group(transform).gameObject.AddComponent<Camera>();
             cam.tag = "MainCamera"; cam.allowHDR = false; cam.allowMSAA = true;
@@ -68,6 +69,8 @@ public partial class Demo : MonoBehaviour
             if (!autoplay && outdir.Length > 0)
                 film.Prepare(Path.Combine(outdir, "session"), int.Parse(arg("-pixels", "960")));
             load(!autoplay && games.Length > 1 ? -1 : 0);
+            if (warmup != null) await warmup;
+            if (this == null) return;
             ready = true;
         }
         catch (Exception e) { fail(e); }
@@ -100,6 +103,10 @@ public partial class Demo : MonoBehaviour
         UnityEngine.Random.InitState(3424 + id * 117);
         npc = group(scene).gameObject.AddComponent<AutonomousNpc>();
         npc.SecondsPerTick = 0; npc.Profile = profiles[id];
+        story = dialogueFor(game);
+        npc.Profile.DisplayName = story.profile.Name;
+        npc.Profile.Personality = story.profile.Personality;
+        npc.Profile.Voice = story.profile.Voice;
         npc.ConsentRequested.AddListener(selected);
         npc.ActionStarted.AddListener(selected);
         npc.ActionCancelled.AddListener((a, k) => Debug.Log($"CANCEL {game} {a} at={now:F3}"));
@@ -123,6 +130,9 @@ public partial class Demo : MonoBehaviour
     void selected(string action, long ticket)
     {
         act = action; active = ticket;
+        if (game != "life" && (act == story.action || game == "strategy" && act == "cover_north"))
+            require(npc.ObserveInteraction(npc.LastEventId + 1, "player", story.cause, story.trustDelta,
+                story.mood, 60, memoryKey: "incident"), "incident memory");
         Debug.Log($"PICK {game} {action} ticket={ticket} tick={npc.Tick} t={now:F3} phase={npc.Phase} need={npc.NeedLevel}");
     }
     void require(bool condition, string what)

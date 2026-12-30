@@ -43,7 +43,11 @@ public sealed record LearnedStrategy(string GoalId, string Seal, IReadOnlyList<L
 
 /// <summary>오래된 것부터 적는다. AgentSnapshot과 따로, 같은 시점에 저장한다.</summary>
 public sealed record StrategyMemorySnapshot(int Version, string Game, string Npc, IReadOnlyList<LearnedStrategy> Strategies,
-    IReadOnlyList<StrategySetback> Setbacks);
+    IReadOnlyList<StrategySetback> Setbacks)
+{
+    /// <summary>버전 2에서만 쓰는 미해제 거절. 버전 1의 거절은 Setbacks에서 옮겨 읽는다.</summary>
+    public IReadOnlyList<StrategySetback>? Refusals { get; init; }
+}
 
 /// <summary>
 /// 선택 사항. 한 게임의 NPC 하나가 끝까지 해내고 세계에서 확인한 순서와, 통하지 않은 행동의 까닭을 기억한다. TryRequest에 넘겨 쓴다.
@@ -52,16 +56,18 @@ public sealed record StrategyMemorySnapshot(int Version, string Game, string Npc
 public sealed class StrategyMemory
 {
     public const int MaxCapacity = 64;
+    /// <summary>일시적인 실패의 한도. 명시적으로 거절한 행동은 여기에 포함되지 않는다.</summary>
     public const int MaxSetbacks = 8;
     /// <summary>일시적인 까닭 하나를 다음 요청에 싣는 최대 횟수. 동의 거절은 횟수로 풀리지 않는다.</summary>
     public const int MaxShown = 3;
-    private const int Schema = 1, SealLength = 44;
+    private const int WithRefusals = 2, SealLength = 44;
     // 쉬는 시각은 StrategyAdvisor를 바꿔도 이어지므로 모두 같은 시계로 잰다.
     private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
 
     // 오래전에 확인한 것부터. RestUntil은 꺼낸 순서가 성공하지 못했을 때 바로 되풀이하지 않을 시각이며 저장하지 않는다.
     private readonly List<(LearnedStrategy Strategy, long RestUntil)> _known = new();
     private readonly List<StrategySetback> _setbacks = new();
+    private readonly Dictionary<(string Goal, string Action, string? Target, string? Partner), StrategySetback> _refusals = new();
 
     /// <param name="capacity">기억할 순서의 수. 넘으면 가장 오래전에 확인한 것부터 잊는다.</param>
     public StrategyMemory(string gameId, string npcId, int capacity = 16)
@@ -79,23 +85,37 @@ public sealed class StrategyMemory
     /// <summary>기억하고 있는 순서의 수.</summary>
     public int Count => _known.Count;
 
-    public IReadOnlyList<StrategySetback> Setbacks => _setbacks.ToArray();
+    /// <summary>거절과 일시적 실패의 사본. 판단할 때는 후보에 해당하는 항목만 조회한다.</summary>
+    public IReadOnlyList<StrategySetback> Setbacks => _refusals.Values.Concat(_setbacks).ToArray();
 
     /// <summary>상대나 게임이 다시 시도해도 된다고 알려 왔을 때 해당 기록만 지운다. 실행 동의는 별도로 받는다.</summary>
     public bool AllowRetry(string goalId, string actionId, string? targetId, string? partner = null) =>
+        _refusals.Remove((goalId, actionId, targetId, partner)) ||
         _setbacks.RemoveAll(s => s.Blocks && s.GoalId == goalId && s.ActionId == actionId && s.TargetId == targetId && s.Partner == partner) != 0;
 
-    internal bool Blocks(string goalId, StrategyPrimitive step, string? partner) =>
-        _setbacks.Exists(s => s.Blocks && s.IsAbout(goalId, step, partner));
+    internal StrategySetback? Find(string goalId, StrategyPrimitive step, string? partner)
+    {
+        if (_refusals.TryGetValue((goalId, step.Id, step.TargetId, partner), out var refusal)) return refusal;
+        foreach (var item in _setbacks)
+            if (item.IsAbout(goalId, step, partner)) return item;
+        return null;
+    }
 
-    /// <summary>이 목표에 대해 기억한 순서와 까닭을 모두 지운다.</summary>
+    internal bool Blocks(string goalId, StrategyPrimitive step, string? partner) =>
+        Find(goalId, step, partner)?.Blocks == true;
+
+    /// <summary>해결 순서와 일시적 실패를 잊는다. 명시적 거절은 AllowRetry로만 푼다.</summary>
     public void Forget(string goalId)
     {
         _known.RemoveAll(k => k.Strategy.GoalId == goalId);
         _setbacks.RemoveAll(s => s.GoalId == goalId);
     }
 
-    public StrategyMemorySnapshot Capture() => new(Schema, GameId, NpcId, _known.Select(k => k.Strategy).ToArray(), _setbacks.ToArray());
+    public StrategyMemorySnapshot Capture() =>
+        new(_refusals.Count == 0 ? 1 : WithRefusals, GameId, NpcId, _known.Select(k => k.Strategy).ToArray(), _setbacks.ToArray())
+        {
+            Refusals = _refusals.Count == 0 ? null : _refusals.Values.ToArray()
+        };
 
     /// <summary>
     /// 다른 게임이나 NPC의 것, 모르는 번호, 한도를 넘거나 잘못된 기록이 하나라도 있으면 InvalidDataException이다.
@@ -105,7 +125,8 @@ public sealed class StrategyMemory
     {
         ArgumentNullException.ThrowIfNull(saved);
         var memory = new StrategyMemory(gameId, npcId, capacity);
-        if (saved.Version != Schema || saved.Game != gameId || saved.Npc != npcId ||
+        if (saved.Version is not (1 or WithRefusals) || saved.Game != gameId || saved.Npc != npcId ||
+            (saved.Version == 1 ? saved.Refusals != null : saved.Refusals is not { Count: > 0 }) ||
             saved.Strategies is not { Count: <= MaxCapacity } strategies || saved.Setbacks is not { Count: <= MaxSetbacks } setbacks)
             throw new InvalidDataException("Invalid strategy memory, owner or version.");
         static bool Named(string? id) => !string.IsNullOrWhiteSpace(id) && Fits(id);
@@ -118,13 +139,20 @@ public sealed class StrategyMemory
                 throw new InvalidDataException("Invalid learned strategy.");
             memory._known.Add((known with { Steps = Array.AsReadOnly(steps.ToArray()) }, 0));
         }
-        foreach (var setback in setbacks)
+        void ReadSetback(StrategySetback setback, bool separate)
         {
             if (setback == null || !Named(setback.GoalId) || !Named(setback.ActionId) || !Optional(setback.TargetId) || !Optional(setback.Partner) || !Enum.IsDefined(setback.Cause) ||
-                setback.Shown is < 0 or >= MaxShown || memory._setbacks.Exists(s => s with { Cause = setback.Cause, Shown = setback.Shown } == setback))
+                setback.Shown is < 0 or >= MaxShown || saved.Version == WithRefusals && (setback.Cause == StrategyCause.Refused) != separate ||
+                memory._setbacks.Exists(s => s with { Cause = setback.Cause, Shown = setback.Shown } == setback))
                 throw new InvalidDataException("Invalid strategy setback.");
-            memory._setbacks.Add(setback);
+            var key = (setback.GoalId, setback.ActionId, setback.TargetId, setback.Partner);
+            if (memory._refusals.ContainsKey(key)) throw new InvalidDataException("Duplicate refusal.");
+            if (setback.Cause == StrategyCause.Refused) memory._refusals.Add(key, setback);
+            else memory._setbacks.Add(setback);
         }
+        foreach (var setback in setbacks) ReadSetback(setback, false);
+        if (saved.Refusals != null)
+            foreach (var refusal in saved.Refusals) ReadSetback(refusal, true);
         if (memory.Count > capacity) memory._known.RemoveRange(0, memory.Count - capacity);
         return memory;
     }
@@ -187,10 +215,17 @@ public sealed class StrategyMemory
     {
         if (seal != null) Drop(seal);
         if (!partner.Known || !Fits(partner.Id)) return;
-        if (_setbacks.Exists(s => s.Cause == StrategyCause.Refused && s.IsAbout(goalId, step, partner.Id))) return;
+        var key = (goalId, step.Id, step.TargetId, partner.Id);
+        if (_refusals.ContainsKey(key)) return;
         _setbacks.RemoveAll(s => s.IsAbout(goalId, step, partner.Id));
+        var failure = new StrategySetback(goalId, step.Id, step.TargetId, cause, Partner: partner.Id);
+        if (cause == StrategyCause.Refused)
+        {
+            _refusals.Add(key, failure);
+            return;
+        }
         if (_setbacks.Count == MaxSetbacks) _setbacks.RemoveAt(0);
-        _setbacks.Add(new(goalId, step.Id, step.TargetId, cause, Partner: partner.Id));
+        _setbacks.Add(failure);
     }
 
     /// <summary>이 요청에 실은 까닭의 횟수를 센다. 다 쓴 것은 지운다.</summary>
@@ -199,7 +234,7 @@ public sealed class StrategyMemory
         for (int i = _setbacks.Count - 1; i >= 0; i--)
         {
             var setback = _setbacks[i];
-            if (setback.Cause == StrategyCause.Refused || !problem.Shown.Contains(setback)) continue;
+            if (!problem.Shown.Contains(setback)) continue;
             if (setback.Shown + 1 == MaxShown) _setbacks.RemoveAt(i);
             else _setbacks[i] = setback with { Shown = setback.Shown + 1 };
         }
