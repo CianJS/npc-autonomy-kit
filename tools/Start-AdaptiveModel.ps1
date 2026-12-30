@@ -96,14 +96,6 @@ $startRelief = {
     Write-Host "Starting relief worker: $(if ($ReliefLayers -eq '0') { 'CPU only' } else { "$ReliefLayers layers on GPU" })."
     & $modelLauncher -Conversation -Directory $modelDirectory -Port $ReliefPort -Threads $ReliefThreads -NoPoll -GpuLayers $ReliefLayers -PreferGame -NoOpOffload:($ReliefLayers -ne '0') -Run {
         param($reliefApi,$reliefWorker)
-        # Start-LocalModel only warms up GPU backends.
-        if ($ReliefLayers -eq '0') {
-            $cpuTimer = [Diagnostics.Stopwatch]::StartNew()
-            $cpuProbe = @{prompt='warmup'; n_predict=2; ignore_eos=$true; cache_prompt=$false; temperature=0} | ConvertTo-Json -Compress
-            $cpuReply = Invoke-RestMethod "http://127.0.0.1:$reliefApi/completion" -Method Post -Body $cpuProbe -ContentType 'application/json' -NoProxy -TimeoutSec 60 -MaximumRedirection 0
-            if ($cpuReply.tokens_predicted -ne 2) { throw 'CPU relief warm-up failed.' }
-            Write-Host "CPU relief warmup_ms=$($cpuTimer.ElapsedMilliseconds)"
-        }
         if ($placeRelief) { Set-ReliefPlacement $reliefWorker $ReliefThreads }
         # The fast worker may have died while the relief worker was loading.
         if (!$ReliefOnly -and $gpuWorker.HasExited) { throw 'Fast worker exited during startup.' }

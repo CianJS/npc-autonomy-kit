@@ -7,6 +7,7 @@ signal action_started(action_id: String, ticket: int)
 signal action_cancelled(action_id: String, ticket: int)
 
 enum Phase { IDLE, AWAITING_CONSENT, RUNNING }
+enum PlanBlock { NONE, NO_ROUTE, BUDGET_EXHAUSTED }
 
 const Action = preload("res://addons/npc_autonomy/npc_action.gd")
 const Memory = preload("res://addons/npc_autonomy/npc_memory.gd")
@@ -20,7 +21,8 @@ const Bridge = preload("res://addons/npc_autonomy/NpcBridge.cs")
 @export_range(-100, 100) var rise_per_tick: int
 @export var memories: Array[Memory] = []
 @export var actions: Array[Action] = []
-@export var focus_search: bool = false
+@export var focus_search: bool = true
+@export_range(1, 512) var max_steps: int = 16
 @export_range(1, 512) var max_states: int = 64
 ## Assign the same node to actors competing for targets.
 @export var board: Node
@@ -43,7 +45,7 @@ func initialize(save: String = "") -> bool:
 	var profile := {
 		"Game": game, "Id": actor_id, "Personality": personality,
 		"Need": need, "InitialNeed": initial_need, "RisePerTick": rise_per_tick,
-		"FocusSearch": focus_search, "MaxStates": max_states,
+		"FocusSearch": focus_search, "MaxSteps": max_steps, "MaxStates": max_states,
 		"Memories": memories.map(func(m): return m.to_profile()),
 		"Actions": actions.map(func(a): return a.to_profile())
 	}
@@ -163,6 +165,10 @@ func ticket() -> int:
 
 func phase() -> int:
 	return _actor.Phase() if _actor != null else Phase.IDLE
+
+
+func last_plan_block() -> int:
+	return _actor.LastPlanBlock() if _actor != null else PlanBlock.NONE
 
 
 func action_id() -> String:

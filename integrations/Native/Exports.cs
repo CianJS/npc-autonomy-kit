@@ -33,7 +33,8 @@ internal static unsafe class Exports
     {
         Ticket = actor.Ticket, Tick = actor.Tick, LastEvent = actor.LastEventId, Phase = (int)actor.Phase,
         Index = actor.ActionIndex, Need = actor.NeedLevel,
-        Reserved = 1 // ABI v1, bit 0: Goal fields and the Fact command are understood.
+        // ABI v1: goals, configurable depth, and the last idle plan result in bits 2–3.
+        Reserved = 3 | ((int)actor.LastPlanBlock << 2)
     };
 
     [UnmanagedCallersOnly(EntryPoint = "nak_abi", CallConvs = [typeof(CallConvCdecl)])]

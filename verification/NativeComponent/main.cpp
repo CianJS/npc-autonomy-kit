@@ -47,6 +47,12 @@ int main(int argc, char** argv)
     NakState s{};
     CHECK(!s.SupportsGoals());
     using Cmd = NakCommand;
+    const auto limited = open(R"({"MaxSteps":1,"Actions":[{"Id":"prep","Goal":"served","Provides":["cup"]},{"Id":"deliver","Goal":"served","Requires":["cup"],"Provides":["served"]}]})", "", 0, &s);
+    CHECK(limited && s.SupportsGoals() && s.SupportsPlanLimits());
+    CHECK(apply(limited, Cmd::Step, 0, 0, 0, nullptr, &s) == 1 && !s.Ticket && s.PlanBlock() == 2);
+    CHECK(apply(limited, Cmd::Fact, 0, 1, 0, "cup", &s) == 1);
+    CHECK(apply(limited, Cmd::Step, 1, 0, 0, nullptr, &s) == 1 && s.Ticket && s.PlanBlock() == 0);
+    CHECK(close(limited) == 1);
     CHECK(!open(nullptr, nullptr, 0, &s) && !open("{bad", nullptr, 0, &s));
     std::ifstream profiles(argv[2]);
     std::string row;

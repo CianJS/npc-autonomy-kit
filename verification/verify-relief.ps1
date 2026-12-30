@@ -13,7 +13,11 @@ $tokens = $errors = $null
 $realServer = (Resolve-Path -LiteralPath "$kit/tools/Start-LocalModel.ps1").ProviderPath
 $ast = [Management.Automation.Language.Parser]::ParseFile($realServer, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Start-LocalModel.ps1 has parse errors: $($errors[0].Message)" }
-$fakeServer = $ast.ParamBlock.Extent.Text + @'
+# Run the real warm-up against the stub endpoint. CPU preparation now belongs to the common launcher.
+$initializer = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -eq 'Initialize-ModelPrompt' }, $false)
+if (!$initializer) { throw 'Missing server warm-up.' }
+$fakeServer = $ast.ParamBlock.Extent.Text + "`n" + $initializer.Extent.Text + @'
 
 $ErrorActionPreference = 'Stop'
 $bound = $PSBoundParameters
@@ -25,6 +29,7 @@ $fake.Workers.Add($server)
 $fake.Steps.Add("start$number")
 try {
     if ($fake.FailStart -eq $number) { throw 'fake startup failure' }
+    $null = Initialize-ModelPrompt "http://127.0.0.1:$(9000 + $number)" ($GpuLayers -ne '0') $Conversation.IsPresent $server
     if ($fake.ExitWhenReady -and $number -eq $fake.ExitAfter) { $fake.Workers[$fake.ExitWhenReady - 1].HasExited = $true }
     & $Run (9000 + $number) $server
 } finally {
@@ -92,6 +97,7 @@ try {
     Check 'one: error' '' $one.Error
     Check 'one: launches' $relief ($one.Launches -join ' | ')
     Check 'one: callback' '9001 worker1' $one.Callback
+    Check 'one: GPU warm-up' 'http://127.0.0.1:9001/completion' $one.Probes
     Check 'one: steps' 'start1 run stop1' $one.Steps
     Check 'one: placement attempts' 1 (Get-Placements $one)
     Check 'one: mask' 0 $one.Workers[0].ProcessorAffinity
@@ -104,6 +110,7 @@ try {
         Check 'two: launches' "$fast | $relief" ($two.Launches -join ' | ')
         Check 'two: callback' '9001 9002 worker1 worker2' $two.Callback
         Check 'two: steps' 'start1 start2 run stop2 stop1' $two.Steps
+        Check 'two: one warm-up per server' 'http://127.0.0.1:9001/completion http://127.0.0.1:9002/completion' ($two.Probes -join ' ')
         Check 'two: placement attempts' 1 (Get-Placements $two)
         Check 'two: ready line' $true ($two.Output -contains 'Adaptive dialogue ready. fast=127.0.0.1:9001 relief=127.0.0.1:9002')
     }
@@ -133,7 +140,8 @@ try {
     $faults = @(
         @('one: startup', $alone, @{ FailStart=1 }, 'fake startup failure', 'start1 stop1'),
         @('one: early exit', $alone, @{ ExitWhenReady=1; ExitAfter=1 }, 'Relief worker exited during startup.', 'start1 stop1'),
-        @('one: CPU warm-up', $cpu, @{ Tokens=1 }, 'CPU relief warm-up failed.', 'start1 stop1'),
+        @('one: CPU warm-up', $cpu, @{ Tokens=1 }, 'CPU warm-up failed.', 'start1 stop1'),
+        @('one: GPU warm-up', $alone, @{ Tokens=1 }, 'GPU warm-up failed.', 'start1 stop1'),
         @('one: session', $alone, @{ FailRun=$true }, 'fake session failure', 'start1 run stop1'),
         @('one: exit while waiting', @{ ReliefOnly=$true }, @{ ExitWhileWaiting=1 }, 'Relief worker exited.', 'start1 stop1'),
         @('two: fast startup', $both, @{ FailStart=1 }, 'fake startup failure', 'start1 stop1'),

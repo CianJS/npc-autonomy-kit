@@ -166,6 +166,9 @@ public sealed class StrategyRun
         {
             var step = Steps[i];
             if (offered != null && !Offers(offered, step) || Ground(step, options) is not { } option) return Wrong(i, StrategyState.Unavailable);
+            // 실행 직전에 알려진 상대도 거절을 저장할 수 있는 신원이어야 한다.
+            if (_request.Memory != null && option.Partner is { } who &&
+                (string.IsNullOrWhiteSpace(who) || who.Length > StrategyProblem.MaxIdLength)) return Wrong(i, StrategyState.Unavailable);
             if (step.Partner != null && step.Partner != option.Partner ||
                 _request.Ordinary.TryGetValue(step.Id, out var agreed) && agreed.Partner != option.Partner ||
                 _partners != null && _partners[i] != option.Partner)

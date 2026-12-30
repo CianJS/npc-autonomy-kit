@@ -83,8 +83,32 @@ EOF
     sed "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" verification/PortProject.csproj > "$dest/$name.csproj"
     printf '  <Project Path="%s/%s.csproj" />\n' "$name" "$name" >> "$work/Ports.slnx"
 done
+# A separate noncombat game uses only shipped DLLs, without PortScenarios or shared game logic.
+archive="$work/Archive"
+mkdir -p "$archive/lib"
+cp "$lib"/Npc.*.dll "$archive/lib/"
+cp samples/Archive/*.cs global.json "$archive/"
+sed "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" verification/PortProject.csproj > "$archive/Archive.csproj"
+cat > "$archive/PortCheck.cs" <<EOF
+public static class PortCheck {
+    public static void Main() {
+        if ("net" + System.Environment.Version.Major + ".0" != "$tfm") throw new System.Exception("Wrong runtime");
+        Program.Verify();
+    }
+}
+EOF
+echo '  <Project Path="Archive/Archive.csproj" />' >> "$work/Ports.slnx"
 echo '</Solution>' >> "$work/Ports.slnx"
 dotnet build "$work/Ports.slnx" -c Release -p:StartupObject=PortCheck -warnaserror -v:q
+(
+    cd "$archive/bin/Release/$tfm"
+    sha256sum -c "$work/hashes"
+    dotnet Archive.dll | tee "$archive/play.log"
+    grep -q '^ARCHIVE_PASS days=90 saves=90 ' "$archive/play.log"
+)
+sources > "$work/archive-after"
+cmp "$work/before" "$work/archive-after"
+echo "ARCHIVE_PORT $tfm $flavor source_delta=0"
 count=0
 for game in samples/Ports/*; do
     name=${game##*/}
@@ -96,6 +120,8 @@ for game in samples/Ports/*; do
         sha256sum -c "$work/hashes"
         dotnet "$name.dll" | tee "$dest/play.log"
     )
+    grep -a -q "^RECORD_PASS $name stale=discarded restore=1 calls=0" "$dest/play.log"
+    grep -a -q "^SCHEDULE_PORT_PASS $name order=player,nearby,background " "$dest/play.log"
     grep "^SPEECH_FACT_PASS $name " "$dest/play.log" >> "$work/spoken"
     grep "^PROMISE_PASS $name " "$dest/play.log" >> "$work/promised"
     # Two duties, four stopped states: 8 older saves read, 40 mismatched ones refused, 40 effects.

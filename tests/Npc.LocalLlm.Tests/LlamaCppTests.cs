@@ -85,6 +85,60 @@ public sealed class LlamaCppTests
         }
     }
 
+    [Theory]
+    [InlineData(true, null, true)]
+    [InlineData(true, "함께 갈 이유도 전한다", false)]
+    [InlineData(false, null, false)]
+    public async Task SlowServerLimitsOnlyTheOptionalSentenceThenRecovers(bool adapt, string? intent, bool limit)
+    {
+        using var server = Listen(out int port);
+        using var model = new LlamaCppModel(port, singleSentence: false, adaptToBudget: adapt);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var service = new DialogueService(model);
+        async Task<JsonElement> ExchangeTurn(int responseLimit, double read, double write, string answer)
+        {
+            using var actor = new NpcAgent("speaker");
+            var chat = new Conversation(actor.Id, "player");
+            chat.Hear("player", "아침에 뭐 했어?");
+            var scene = new SpeechScene(new("누리", "수줍은 직원", "존댓말"), "player", "주인", "아침 식사", Intent: intent);
+            var turn = actor.TryBeginSpeech(chat, scene, service, timeoutMilliseconds: responseLimit)!;
+            using var client = await server.AcceptTcpClientAsync(guard.Token);
+            using var stream = client.GetStream();
+            var request = await ReadRequest(stream, guard.Token);
+            await Respond(stream, new { content = answer, stop_type = "eos", truncated = false,
+                timings = new { prompt_ms = read, predicted_n = 21, predicted_ms = write } }, guard.Token);
+            await turn.Ready.WaitAsync(guard.Token);
+            Assert.True(actor.TryPresentSpeech(turn, chat, scene, out var shown));
+            Assert.Equal(answer, shown!.Text);
+            return request;
+        }
+        const string two = "아침을 먹었어요. 맛있었어요.";
+        var first = await ExchangeTurn(12000, 5000, 3000, two);
+        var slow = await ExchangeTurn(12000, 300, 120, limit ? "아침을 먹었어요." : two);
+        var fast = await ExchangeTurn(12000, 300, 120, two);
+        Assert.Equal(first.GetRawText(), fast.GetRawText());
+        Assert.StartsWith("root ::= line (", first.GetProperty("grammar").GetString());
+        if (!limit)
+        {
+            Assert.Equal(first.GetRawText(), slow.GetRawText());
+            Assert.Equal(0, model.BudgetedReplies);
+            return;
+        }
+        Assert.StartsWith("root ::= line\n", slow.GetProperty("grammar").GetString());
+        Assert.Equal(first.GetProperty("prompt").GetString(), slow.GetProperty("prompt").GetString());
+        Assert.Equal(64, slow.GetProperty("n_predict").GetInt32());
+        Assert.Equal(1, model.BudgetedReplies);
+        // 장면 전환으로 전처리만 오래 걸린 경우에도 직전의 짧은 입력과 평균 내 과소평가하지 않는다.
+        await ExchangeTurn(12000, 5700, 2200, two);
+        var changed = await ExchangeTurn(12000, 300, 100, "아침을 먹었어요.");
+        Assert.StartsWith("root ::= line\n", changed.GetProperty("grammar").GetString());
+        Assert.Equal(2, model.BudgetedReplies);
+        // 직전 한 건은 기한 안에 끝나도 입력 재사용 여부에 따라 처리 시간이 크게 달라졌다.
+        await ExchangeTurn(12000, 4500, 2100, "아침을 먹었어요.");
+        var uncertain = await ExchangeTurn(12000, 300, 120, "아침을 먹었어요.");
+        Assert.StartsWith("root ::= line\n", uncertain.GetProperty("grammar").GetString());
+    }
+
     [Fact]
     public async Task FocusedRequestUsesShortGrammarWithoutAddingGameOrPlayerText()
     {

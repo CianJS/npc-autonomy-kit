@@ -36,6 +36,7 @@ public partial class NpcBridge : RefCounted
     public long LastEvent() => actor!.LastEventId;
     public string ActionId() => actor!.ActionId;
     public int Phase() => (int)actor!.Phase;
+    public int LastPlanBlock() => (int)actor!.LastPlanBlock;
     public int NeedLevel() => actor!.NeedLevel;
     public bool Step(long tick) => actor!.Step(tick);
     public bool Consent(long ticket, bool granted) => actor!.Consent(ticket, granted);

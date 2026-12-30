@@ -22,6 +22,8 @@ public sealed record SpeechContext(SpeechProfile Profile, int Trust, string? Emo
     internal long GoalRun { get; init; }
     // SpeechFacts.Answer에서 온 답. 있으면 동기 대신 이것만 말한다.
     internal SpeechFact? Fact { get; init; }
+    internal SpeechRecord? Record { get; init; }
+    internal bool MemoryTied { get; init; }
     internal bool MoodHidden { get; init; }
 }
 
@@ -54,6 +56,7 @@ public sealed partial class NpcAgent
 
         Experience? best = null;
         string? memory = null;
+        bool tied = false;
         if (describe != null)
         {
             var words = new TopicWords(topic);
@@ -63,12 +66,14 @@ public sealed partial class NpcAgent
                 var text = describe(e)?.Trim();
                 if (text is null || text.Length == 0) continue;
                 int match = words.CountIn(text);
+                if (match > bestMatch) tied = false;
+                else if (match == bestMatch && text != memory) tied = true;
                 if (best == null || match > bestMatch || match == bestMatch && Precedes(e, best))
                     (best, bestMatch, memory) = (e, match, text);
             }
         }
         return new SpeechContext(profile, Trust.Get(listener), mood?.Kind, mood?.Intensity ?? 0, memory, best?.Id)
-            { Manner = MannerToward(listener) };
+            { Manner = MannerToward(listener), MemoryTied = tied };
     }
 
     private static bool Precedes(Experience a, Experience b) =>

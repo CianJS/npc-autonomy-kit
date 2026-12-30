@@ -15,6 +15,8 @@ struct NakState
 
     // Older ABI v1 libraries silently ignore unknown profile fields and set Reserved to zero.
     bool SupportsGoals() const { return (Reserved & 1) != 0; }
+    bool SupportsPlanLimits() const { return (Reserved & 2) != 0; }
+    int32_t PlanBlock() const { return (Reserved >> 2) & 3; }
 };
 static_assert(sizeof(NakState) == 40, "NPC state ABI mismatch");
 

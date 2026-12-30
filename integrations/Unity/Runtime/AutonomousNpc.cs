@@ -32,6 +32,7 @@ namespace Npc.Unity
         public long LastEventId => Actor.LastEventId;
         public int NeedLevel => Actor.NeedLevel;
         public ActorPhase Phase => actor?.Phase ?? ActorPhase.Idle;
+        public PlanBlock LastPlanBlock => actor?.LastPlanBlock ?? PlanBlock.None;
         public string ActionId => actor?.ActionId ?? "";
         private EngineAgent Actor => actor ??= restoreFailed
             ? throw new InvalidOperationException("Retry LoadJson before using this component.")

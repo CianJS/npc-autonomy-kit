@@ -95,6 +95,10 @@ public sealed class ComponentProbe : MonoBehaviour
             finish.Provides = new[] { "done" };
             return agent;
         }
+        var limited = Planner();
+        limited.Profile.MaxSteps = 1;
+        Check(limited.Step(0) && limited.Ticket == 0 && limited.LastPlanBlock == PlanBlock.BudgetExhausted, "depth limit");
+        Destroy(limited.gameObject);
         var planner = Planner();
         Check(planner.Step(0) && planner.ActionId == alternate && planner.Finish(planner.Ticket, true), "prepare");
         Check(planner.SetFact("ready", true) && planner.Step(1) && planner.ActionId == preferred, "plan step");

@@ -19,12 +19,13 @@ if (args is ["queue", var games, var address] && int.TryParse(address, out int s
     return await QueueCheck.Run(games, server);
 bool perturbed = args.Contains("--perturbed");
 bool feedback = args.Contains("--after-refusal");
-var plain = args.Where(a => a is not ("--perturbed" or "--after-refusal")).ToArray();
+bool completeLocally = args.Contains("--complete-with-rules");
+var plain = args.Where(a => a is not ("--perturbed" or "--after-refusal" or "--complete-with-rules")).ToArray();
 int port = 0;
 bool live = plain.Length == 3 && plain[0] == "run" && int.TryParse(plain[2], out port);
-if (!live && !(plain.Length == 2 && plain[0] == "check"))
+if (!live && (completeLocally || !(plain.Length == 2 && plain[0] == "check")))
 {
-    Console.WriteLine("USAGE check <cases.json> | run <cases.json> <port> [--perturbed] [--after-refusal] | focus <genres.json> | queue <examples> [port]");
+    Console.WriteLine("USAGE check <cases.json> | run <cases.json> <port> [--complete-with-rules] [--perturbed] [--after-refusal] | focus <genres.json> | queue <examples> [port]");
     return 2;
 }
 
@@ -40,7 +41,7 @@ catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAcc
     return 2;
 }
 
-using var llama = live ? new LlamaCppStrategyModel(port) : null;
+using var llama = live ? new LlamaCppStrategyModel(port, completeLocally) : null;
 var recorder = new Recorder(llama != null ? llama : new Silent());
 using var warmer = new StrategyAdvisor(new Silent(), cooldownMilliseconds: 0, restMilliseconds: 0);
 // 제한 시간은 제품의 기본값이다. 장면 사이의 쉬는 시간만 없앤다.
@@ -141,7 +142,7 @@ for (int at = 0; at < cases.Length; at++)
             // eligible과 chosen은 map에 적은 기호, position은 보기에서 몇 번째인지(0부터)다. 모델의 선택을 받지 못했으면 둘 다 null이다.
             decisions = trace?.Steps.Select(s => new
             {
-                by = s.Asked ? "model" : "rule", eligible = string.Join(' ', s.Eligible.Select(Scene.Symbol)), position = s.Position,
+                by = s.Asked ? "model" : s.Planned ? "planner" : "rule", eligible = string.Join(' ', s.Eligible.Select(Scene.Symbol)), position = s.Position,
                 chosen = s.Position is { } p ? Scene.Symbol(s.Eligible[p]) : null
             }),
             ticks, decide_us = Round(asked.DecideUs), enqueue_us = Round(asked.EnqueueUs),

@@ -36,7 +36,7 @@ public partial class Demo : MonoBehaviour
         for (int i = 1; i < a.Length - 1; i++) if (a[i] == k) return a[i + 1];
         return fallback;
     }
-    void Start()
+    async void Start()
     {
         try
         {
@@ -49,6 +49,7 @@ public partial class Demo : MonoBehaviour
             QualitySettings.antiAliasing = 4; QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = 60;
             configureVoice();
+            var warmup = withVoice ? Npc.Autonomy.NpcAgent.WarmUpSpeechAsync() : null;
             setupSettings();
             cam = group(transform).gameObject.AddComponent<Camera>();
             cam.tag = "MainCamera"; cam.allowHDR = false; cam.allowMSAA = true;
@@ -68,6 +69,8 @@ public partial class Demo : MonoBehaviour
             if (!autoplay && outdir.Length > 0)
                 film.Prepare(Path.Combine(outdir, "session"), int.Parse(arg("-pixels", "960")));
             load(!autoplay && games.Length > 1 ? -1 : 0);
+            if (warmup != null) await warmup;
+            if (this == null) return;
             ready = true;
         }
         catch (Exception e) { fail(e); }

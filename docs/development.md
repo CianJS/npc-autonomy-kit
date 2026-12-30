@@ -15,6 +15,7 @@ dotnet pack src/Npc.Autonomy -c Release --no-build
 dotnet pack src/Npc.LocalLlm -c Release --no-build
 dotnet run --project samples/Inn -c Release -- --verify
 dotnet run --project samples/Inn -c Release -- --promise
+dotnet run --project samples/Archive -c Release -- --verify
 dotnet run --project samples/Conversation -c Release -- --social --offline --change --verify
 dotnet run --project samples/Conversation -c Release -- --own-plan --offline --verify
 dotnet run --project samples/Conversation -c Release -- --reasons --offline --verify
@@ -30,6 +31,8 @@ dotnet run --project samples/Cafe -c Release --no-build -- --lifecycle
 ```
 
 [전략 검사](../verification/StrategyTrial/README.md)의 `focus`는 장르별로 무관한 업무를 늘리면서 이전에 성공한 경로가 그대로 남는지 확인한다. `queue`는 대화 중에도 다른 NPC가 CPU에서 해결책을 찾는지 검사한다. [약속 예제](social.md#동료가-약속을-지키면-다음-선택도-달라질까)는 장르 이식 검사에서도 같은 코드를 사용한다.
+
+[파도 기록관](../samples/Archive/README.md)은 일곱 장르의 공통 시험 코드에 의존하지 않는다. 장르 검사 한 번에 같이 빌드한다. `ARCHIVE_PASS`에서 90일 동안의 복원과 교대 결과를, `ARCHIVE_PORT`에서 같은 DLL을 수정 없이 썼는지 확인한다. 외부 개발자의 이식 시간과 첫 플레이어가 개입 이유를 알아차리는지는 별도로 측정한다.
 
 배포 파일은 해당 커밋의 깨끗한 Git 체크아웃에서 아래 명령으로 만든다. Windows와 PowerShell 7을 사용한다. 빌드 경로를 표준화하고 ZIP과 NuGet 파일의 시각은 커밋 시각으로 통일한다.
 

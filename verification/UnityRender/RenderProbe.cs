@@ -391,6 +391,12 @@ public sealed class RenderProbe : MonoBehaviour
         else if (_frame > 0 && !_marker.done) _marker.WaitForCompletion();
         if (_gpuError) throw new Exception("GPU completion marker failed.");
         long ready = Stopwatch.GetTimestamp();
+        if (_adaptive != null && frameTicks > 0)
+        {
+            double target = 1000d / TargetFps;
+            _adaptive.ReportFrame(Milliseconds(frameTicks), Math.Min(SpeechTimeoutMs, target * _every),
+                Milliseconds(_pipeline ? _slotBlocked : ready - reported), target);
+        }
 
         if (index == 0)
         {
@@ -604,6 +610,8 @@ public sealed class RenderProbe : MonoBehaviour
         record.gpuLoad = decision.Gpu ?? -1;
         record.sampleAgeMs = decision.SampleAge?.TotalMilliseconds ?? -1;
         record.avoidedFailure = decision.AvoidedFailure;
+        record.timingReason = decision.Reason.ToString();
+        record.startDelayMs = decision.StartDelayMilliseconds;
         if (_pacedRelief == null) return;
         record.gpuCompleted = _paced.CompletedRequests;
         record.reliefCompleted = _pacedRelief.CompletedRequests;
@@ -642,7 +650,8 @@ public sealed class RenderProbe : MonoBehaviour
         foreach (var turn in _spoken)
             Debug.Log(FormattableString.Invariant($"RENDER_DECISION turn={turn.index} number={turn.decisionNumber} route={turn.route} ") +
                 FormattableString.Invariant($"cpu={turn.cpuLoad:F3} gpu={turn.gpuLoad:F3} sample_age_ms={turn.sampleAgeMs:F0} ") +
-                $"avoided_failure={turn.avoidedFailure} begin_frame={turn.beginFrame} begin_passes={turn.beginPasses}");
+                $"avoided_failure={turn.avoidedFailure} begin_frame={turn.beginFrame} begin_passes={turn.beginPasses} " +
+                $"reason={turn.timingReason} start_delay_ms={turn.startDelayMs}");
     }
 
     private void Finish()
@@ -916,6 +925,8 @@ public sealed class RenderProbe : MonoBehaviour
         public string route = "";
         public double cpuLoad = -1, gpuLoad = -1, sampleAgeMs = -1;
         public bool avoidedFailure;
+        public string timingReason = "";
+        public int startDelayMs;
         public long gpuCompleted = -1, reliefCompleted = -1; // Two paced workers only: each worker's total after this reply.
     }
 

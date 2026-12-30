@@ -112,6 +112,11 @@ func planner(game: String, first: String, alt: String) -> Npc:
 
 
 func verify_goal(game: String, first: String, alt: String) -> void:
+	var limited := planner(game, first, alt)
+	limited.max_steps = 1
+	assert(limited.step(0) and limited.ticket() == 0)
+	assert(limited.last_plan_block() == Npc.PlanBlock.BUDGET_EXHAUSTED)
+	limited.free()
 	var actor := planner(game, first, alt)
 	assert(actor.step(0) and actor.action_id() == alt and actor.finish(actor.ticket(), true))
 	assert(actor.set_fact("ready", true) and actor.step(1) and actor.action_id() == first)

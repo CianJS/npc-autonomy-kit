@@ -2,6 +2,51 @@
 
 주인공이 자유롭게 말하면 NPC가 한국어로 답한다. NPC가 먼저 옆 동료에게 일을 부탁하고, 상대가 대답하는 흐름도 같은 API를 사용한다. 개발자는 인물의 성격·말투와 게임에서 실제로 일어난 일을 제공한다. 대사나 답변 후보를 일일이 쓸 필요가 없다.
 
+## 장부나 약속을 확인할 때
+
+현재 공개할 수 있는 항목을 등록하면 질문마다 답을 골라 줄 필요가 없다. 아래 예시에서는 “정비 약속 아직 유효하지?”라고 물으면 취소 사실을 전한다. “누가 공구함 주인이야?”에는 소유자를 말한다.
+
+```csharp
+var counter = new SpeechScene(new("다인", "신중함", "존댓말"), "guest", "하랑", "정비소");
+var status = ActivityState.Cancelled;
+var publicScene = counter with {
+    ReadRecords = () => new[] {
+        SpeechRecord.Activity("정비 약속", status).WithTopics("정비 예약"),
+        SpeechRecord.Owner("공구함", "다인")
+    },
+    RecallRecord = e => e.Kind == "received" ? SpeechRecord.Transfer("하랑", "다인", "장갑", 1, "켤레") : null
+};
+var talk = new Conversation(npc.Id, publicScene.Listener);
+talk.Hear(publicScene.Listener, "정비 약속 아직 유효하지?");
+var pending = npc.TryBeginSpeech(talk, publicScene, service);
+if (pending != null && pending.Ready.IsCompleted &&
+    npc.TryPresentSpeech(pending, talk, publicScene, out var answer))
+    Console.WriteLine(answer!.Text);
+```
+
+- `ReadRecords`는 NPC가 이 상대에게 공개할 수 있는 현재 장부 항목들을 돌려준다. 한 번에 64건까지만 준다. 초과하면 일부만 보고 답하지 않도록 모른다고 한다. `RecallRecord`는 해당 상대와 직접 겪은 미해결·미만료 기억만 받는다. 예시는 특정 사건 종류 하나에 대응하는 물건을 보여 준다. 실제 게임에서는 사건 ID로 확인한 값을 쓰고 숨길 사건에 `null`을 돌려준다.
+- 한국어 사실 질문으로 판단하면 이름과 `WithTopics`의 검색어를 조사와 함께 비교한다. 질문에 주체나 시점이 빠져 서로 다른 답이 동점이면 모른다고 한다. 같은 점수면 현재 장부를 과거 기억보다 우선한다. 숫자나 시점만으로는 고르지 않는다. 검색어는 대사와 모델에 전달되지 않는다. 게임이 정해 둔 요청 결과·동기·`Focus`가 우선한다.
+- 일반 대화에서는 `DialoguePrompt.RecallQuestion`으로 확인 질문과 근거를 구별한다. 한국어 유도 질문과 수량·담당 등 일부 사실 질문에는 생성 결과도 확인한다. 근거 문장과 어미까지 대조할 수 있으면 `Model`로 표시하고, 근거를 벗어나면 공개한 상태·기억을 다시 말하거나 모른다고 답한다(`DialogueSource.Memory`). 실제 표시한 문장만 대화에 들어간다. 일부 자연스러운 바꿔 말하기도 보수적으로 대체한다. 모든 한국어 질문을 인식하거나 상충하는 자유 서술의 진위를 판정하지는 못한다.
+
+게임이 이미 대상 항목을 확정한 전용 화면에서는 해당 턴에만 `ReadRecord`를 지정할 수 있다. 자동 검색과 동시에 지정하지 않는다. 플레이어가 말한 수치나 사람 이름을 그대로 사실로 넘기지 않는다.
+
+```csharp
+var scene = new SpeechScene(new("다인", "신중함", "존댓말"), "guest", "하랑", "정비 일정 확인");
+var state = ActivityState.Scheduled;
+var checkedScene = scene with { ReadRecord = () => SpeechRecord.Activity("정비 약속", state) };
+var chat = new Conversation(npc.Id, scene.Listener);
+chat.Hear(scene.Listener, "정비 약속 아직 유효하지?");
+var turn = npc.TryBeginSpeech(chat, checkedScene, service);
+// 취소되면 앞서 만든 답은 표시되지 않는다. 다음 요청은 취소 사실을 전한다.
+state = ActivityState.Cancelled;
+if (turn != null) npc.TryPresentSpeech(turn, chat, checkedScene, out _);
+```
+
+- `SpeechRecord.Transfer`는 전달자·수령자·물건·수량, `Owner`와 `Quantity`는 주인과 금액 등을 읽는다. `Activity`는 예정·취소·미착수·진행·완료를 구별한다. `Details`에는 장소·역할 같은 이름과 값을 최대 세 쌍 준다. 짧은 명사를 쓰고 대화 길이 제한을 지킨다.
+- 게임은 해당 NPC가 지금 알고 상대에게 공개해도 되는 값만 반환한다. 모르면 `SpeechRecord.Unknown`, 비밀이면 `null`을 반환한다. 읽기 함수는 게임 스레드에서 여러 번 호출될 수 있다. 표시 직전 상태가 바뀌면 폐기한다.
+- 플레이어가 같은 사실을 다시 묻는다면 장부를 다시 읽고 같은 답을 줄 수 있다. 모델이 같은 문장을 되풀이하거나 NPC끼리 같은 답을 주고받는 경우에는 기존 반복 방지가 적용된다.
+- 장부 답변은 직접 요청과 `SpeechScheduler.Request` 모두 모델 없이 바로 준비된다. 출처는 `DialogueSource.Record`이며 생성 아이콘은 켜지지 않는다. 게임에 행동을 명령할 권한은 없다.
+
 ## 로컬 실행
 
 Linux x64의 CPU·CUDA 실행과 macOS ARM64 준비 방법은 [엔진 연결 안내의 로컬 대화](engine-adapters.md#로컬-대화)를 참고한다.
@@ -14,6 +59,8 @@ Windows x64, PowerShell 7과 .NET 11 SDK로 저장소 루트에서 실행한다.
 ```
 
 기본값은 [GPU 우선 자동 실행](gpu.md)이다. `-Threads`는 GPU 사용 중에도 CPU 쪽 작업 스레드 수를 지정한다. GPU가 반드시 필요하면 `-GpuLayers all`, 일부만 올리려면 `-GpuLayers 8`, CPU만 쓰려면 `-GpuLayers 0`을 붙인다. GPU를 켜도 행동 결정·저장·표시 검사는 기존 경로를 유지한다.
+
+게임과 추론을 합쳐 논리 CPU 두 개를 쓴다면 `./tools/Start-LocalModel.ps1 -Conversation -GpuLayers 0 -Threads 2 -SharedCpuThreads 2`로 시작할 수 있다. CPU 전용 실행에서는 게임을 위해 가급적 한 자리를 남기고, 추론 스레드를 1개 이상, 요청한 수 이하로 제한하며 대기 중 폴링을 끈다. 이 설정은 CPU 선호도를 고정하지 않는다. 생략하면 요청한 스레드 수를 그대로 쓴다. GPU 사용 중에는 적용하지 않고 자동 실행이 CPU로 전환될 때는 적용한다. CPU 대화 서버도 로딩 중 짧은 시험 입력을 한 번 처리하고 그 결과를 버린다. 스레드 수가 적으면 단독 생성은 더 느릴 수 있다.
 
 “지난 장날에 내가 뭘 줬는지 기억나?”처럼 입력한다. 빈 줄로 끝낸다. `-Genre`에는 `Inn`, `Cafe`, `Life`, `Survival`, `Rpg`, `Strategy`, `Sports`, `Rhythm`을 쓸 수 있다. 다른 실행 방식은 아래와 같다.
 
@@ -33,6 +80,10 @@ Windows x64, PowerShell 7과 .NET 11 SDK로 저장소 루트에서 실행한다.
 
 ### 한 문장으로 답하기
 
+로컬 HTTP 대화는 서버가 돌려주는 최근 입력 처리 시간과 토큰당 생성 시간으로 남은 기한을 확인한다. 두 문장까지 허용한 일반 답변이 기한을 넘길 위험이 있으면 다음 답을 완결된 한 문장으로 요청한다. 64토큰 상한과 시간 제한은 그대로다. 처리 시간이 늘어나면 즉시 반영하고, 줄어들면 최근 값과 평균을 낸다. 장면이 바뀌면 입력을 다시 처리할 수 있으므로 최근 예측 오차의 가중 평균만큼 여유를 둔다. 유효한 표본이 없거나 30초 이상 지났으면 기본 형식을 쓴다. 첫 요청, 긴 한 문장, 갑작스러운 부하 증가에서는 여전히 시간 초과가 가능하다.
+
+일반 대화에만 자동으로 적용한다. `Intent`, `Motive`, `Facts`, `Focus`, 처리한 명령이나 NPC의 자동 발화에는 적용하지 않는다. `BudgetedReplies`로 자동 전환 횟수를 읽는다. 긴 설명이 중요하면 `new LlamaCppModel(18083, singleSentence: false, adaptToBudget: false)`로 끌 수 있다. 직접 `singleSentence: true`를 지정한 경우의 규칙은 아래와 같다.
+
 짧은 대답이 어울리는 장면에서는 `-SingleSentence`를 붙인다. 이 소스 빌드의 선택 기능이며 기존 `v1.0.0` 배포 파일에는 없다.
 
 ```powershell
@@ -49,7 +100,7 @@ using var model = new LlamaCppModel(18083, singleSentence: true);
 
 여기서 한 문장은 문법이 허용하는 한 줄을 뜻한다. 반말에서는 “와~ 죽을 먹었어!”처럼 줄 중간에 `~`나 `…`가 들어갈 수 있어 감탄과 본문이 이어진 말도 한 문장으로 취급한다.
 
-답이 짧아지면 필요한 맥락이 빠질 수 있다. 실제 모델로 데모를 검사했을 때 기본 답변과 한 문장 답변 모두 23개 중 23개가 핵심어 검사를 통과했다. 그래도 한 문장을 켠 RPG 장면의 답은 “아니, 이번엔 같이 가자.”였고 왜 함께 가려는지는 말하지 않았다. 핵심어 검사는 이런 누락을 잡지 못하며 대사 품질을 보장하지 않는다. 이유나 사연이 중요한 장면에는 한두 문장으로 답하는 기본 생성자 `new LlamaCppModel(18083)`을 사용한다.
+답이 짧아지면 필요한 맥락이 빠질 수 있다. 실제 모델로 데모를 검사했을 때 기본 답변과 한 문장 답변 모두 23개 중 23개가 핵심어 검사를 통과했다. 그래도 한 문장을 켠 RPG 장면의 답은 “아니, 이번엔 같이 가자.”였고 왜 함께 가려는지는 말하지 않았다. 핵심어 검사는 이런 누락을 잡지 못하며 대사 품질을 보장하지 않는다. 이유나 사연이 중요한 장면에서는 두 옵션을 모두 끄고 실제 대화도 확인한다.
 
 데모에서 `-Threads 1 -Verify`를 쓰면 모델 서버를 논리 CPU 하나에 고정한다. 제공하는 `measure-render.ps1`은 서버의 CPU를 고정하지 않는다. [CPU 경쟁을 더한 시험](rendering.md#cpu-경쟁을-더한-시험)에서만 실험용 도구로 스레드 1개인 서버도 논리 CPU 두 개에 고정했으므로 데모 결과와 같은 조건으로 비교할 수 없다.
 
@@ -151,11 +202,13 @@ Unity Mono처럼 첫 실행 때 코드를 컴파일하는 환경에서는 첫 �
 await NpcAgent.WarmUpSpeechAsync();
 ```
 
-임시 NPC와 짧은 고정 응답으로 요청부터 표시까지 거친 뒤 결과를 버린다. 플레이어 데이터, 네트워크, 실제 모델은 사용하지 않으며 이후의 대답도 바꾸지 않는다. HTTP와 JSON 처리, 모델 서버는 미리 준비하지 않는다. `await`에 도달하기 전의 초기화는 호출한 스레드에서 동기로 실행되므로 로딩 화면에서 비용을 치른다. 준비를 끝내지 못하면 `InvalidOperationException`이 발생한다.
+별도 스레드에서 임시 NPC와 짧은 고정 응답으로 요청부터 표시까지 거친 뒤 결과를 버린다. 같은 런타임의 여러 호출은 준비 작업 하나를 공유한다. 플레이어 데이터, 네트워크, 실제 모델은 사용하지 않으며 이후의 대답도 바꾸지 않는다. HTTP와 JSON 처리, 모델 서버는 이 함수에서 준비하지 않는다. 준비를 끝내지 못하면 `InvalidOperationException`이 발생한다. UnityPlay는 대화가 켜져 있으면 장면 로딩과 함께 시작하고 플레이 전에 완료를 확인한다.
 
 ### 플레이어가 말하기 전에 준비하기
 
 CPU만 쓰는 PC에서는 모델이 인물과 상황을 읽는 시간도 답을 늦춘다. 플레이어가 다가오거나 입력창을 열 때 `TryPrepareSpeech`를 부르면 이미 정해진 앞부분을 서버가 먼저 읽는다. 이 소스 빌드의 선택 기능이며 부르지 않으면 이전과 똑같이 동작한다.
+
+대화형 콘솔 예제에서는 직접 타이핑하는 동안 이 준비를 시작한다. 입력을 파일에서 읽거나 `--verify`로 검사할 때는 미리 읽지 않는다. 사용자가 말을 마친 뒤의 대기를 줄일 수 있지만 전체 연산량이 줄어든다는 보장은 없다. 준비가 끝날 때까지 입력을 막지 않는다.
 
 ```csharp
 // 다가오거나 입력을 시작할 때, 장면이 바뀌었을 때 부른다. 여유가 없는 프레임에는 부르지 않는다.
@@ -273,6 +326,8 @@ void UpdateScheduled(SpeechScene now, bool spareTime, Action<string> show)
 실제 요청이 기다리면 우선순위가 같거나 낮은 생성 중인 예측을 취소한다. 다른 NPC의 요청이 이미 생성 중이면 멈추지 않는다. 취소한 뒤에도 모델이 실제로 끝날 때까지는 다음 생성을 시작하지 않으므로 플레이어의 답이 곧바로 시작된다고 보장할 수 없다.
 
 `Pump(spareTime: false)`는 `Player` 우선순위의 실제 요청만 새로 시작한다. 예측은 `Player`로 등록했어도 기다린다. 완료된 답의 전달과 기한 처리는 계속한다. 스케줄러는 프레임 시간을 재지 않으므로 여유는 게임이 판단한다. 이미 시작한 생성의 속도를 늦추거나 멈추지도 않는다.
+
+그 중간에는 `scheduler.Pump(SpeechPriority.Nearby, allowPredictions: false)`를 쓴다. 플레이어와 가까운 NPC의 실제 발화만 새로 시작한다. 먼 대화와 예측은 여유가 생겨 `Pump()`가 호출될 때까지 기다리며 그 사이 기한이 끝나면 폐기된다. 실제 요청을 생성할 때는 접수 뒤 남은 시간과 생성 제한 중 짧은 쪽을 적용한다.
 
 한 NPC는 답을 하나만 기다린다. 더 높은 우선순위로 `Request`를 부르면 이전 요청을 취소하고 대신한다. 유효한 이전 요청의 우선순위가 같거나 높으면 `null`을 돌려주므로 처음 받은 턴을 계속 사용한다. 답이 준비됐지만 아직 표시하지 않은 턴도 여기에 포함된다.
 

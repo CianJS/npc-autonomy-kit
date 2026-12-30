@@ -40,7 +40,14 @@ public sealed partial class NpcAgent
     private SpeechContext? ContextFor(Conversation conversation, SpeechScene scene, Func<Experience, string?>? describe)
     {
         var last = conversation.Last;
+        if (scene.ReadRecord != null)
+        {
+            if (last == null) return null;
+            if (scene.HasRecords || scene.Facts != null || scene.Motive != null || HasOwnPurpose(scene))
+                throw new ArgumentException("A record is the sole basis for a reply.", nameof(scene));
+        }
         var context = PublicContext(scene, describe, last?.Text);
+        if (scene.ReadRecord != null || context.Record != null) return context.Record == null ? null : context;
         // 더는 사실이 아닌 말은 대화 기록만 보고 이어 말하지 못하게 턴을 만들지 않는다.
         if (TryGround(conversation, scene, out _, out var fact)) return fact == null ? null : context with { Fact = fact };
         if (scene.Motive != null || scene.Facts != null)

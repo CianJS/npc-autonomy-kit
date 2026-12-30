@@ -12,7 +12,8 @@ public sealed class ActorConfig
     public string Need = "";
     public int InitialNeed;
     public int RisePerTick;
-    public bool FocusSearch;
+    public bool FocusSearch = true;
+    public int MaxSteps = 16;
     public int MaxStates = 64;
     public MemoryConfig[] Memories = Array.Empty<MemoryConfig>();
     public ActionConfig[] Actions = Array.Empty<ActionConfig>();
@@ -76,3 +77,6 @@ public sealed class StepSave
 }
 
 public enum ActorPhase { Idle, AwaitingConsent, Running }
+
+/// <summary>Reason the last idle decision could not find a plan. None also covers waiting on a reservation.</summary>
+public enum PlanBlock { None, NoRoute, BudgetExhausted }

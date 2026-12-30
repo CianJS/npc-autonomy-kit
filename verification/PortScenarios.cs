@@ -29,6 +29,7 @@ public static class PortScenarios
         Priorities(game, duties);
         Personalities(game, duties);
         GroundedAnswers(game, duties);
+        RecordedAnswer(game);
         Promises(game, duties);
         SharedMonth(game, duties);
         PartnerScenarios.Verify(game, duties);
@@ -345,6 +346,38 @@ public static class PortScenarios
     }
 
     // The words come from the game's real decision about its own duties. The game supplies two names and no sentences.
+    private static void RecordedAnswer(string game)
+    {
+        var (_, task, _, _, _, _) = Named(game);
+        using var actor = new NpcAgent("lead");
+        var chat = new Conversation(actor.Id, "player");
+        chat.Hear("player", "벌써 다 끝났지?");
+        var state = ActivityState.NotStarted;
+        var scene = new SpeechScene(new SpeechProfile("해솔", "침착함", "존댓말"), "player", "은재", "진행 확인")
+            { ReadRecord = () => SpeechRecord.Activity(task.Name, state) };
+        var model = new ProbeModel();
+        var service = new DialogueService(model);
+        var old = actor.TryBeginSpeech(chat, scene, service)!;
+        state = ActivityState.Cancelled;
+        if (actor.TryPresentSpeech(old, chat, scene, out _)) throw new Exception("Stale activity record");
+        var turn = actor.TryBeginSpeech(chat, scene, service)!;
+        if (!actor.TryPresentSpeech(turn, chat, scene, out var line) || line!.Source != DialogueSource.Record ||
+            !line.Text.Contains(task.Name) || !line.Text.Contains("취소") || model.Calls != 0 ||
+            Npc.Autonomy.Conversation.Restore(actor.Id, "player", chat.Capture()).Lines.Last().Text != line.Text)
+            throw new Exception("Expected current record without inference");
+        var other = Named(game).PressingName;
+        scene = scene with {
+            ReadRecord = null,
+            ReadRecords = () => new[] { SpeechRecord.Activity(other.Name, ActivityState.Completed),
+                SpeechRecord.Activity(task.Name, state) }
+        };
+        chat.Hear("player", $"{task.Name}도 다 마쳤지?");
+        var automatic = actor.TryBeginSpeech(chat, scene, service)!;
+        if (!actor.TryPresentSpeech(automatic, chat, scene, out var found) || found!.Source != DialogueSource.Record ||
+            found.Text != line.Text || model.Calls != 0) throw new Exception("Question did not select the active record");
+        Console.WriteLine($"RECORD_PASS {game} stale=discarded restore=1 calls=0 lookup=true");
+    }
+
     private static void GroundedAnswers(string game, Func<int, Opportunity[]> duties)
     {
         var (routineId, routineName, pressingId, pressingName, refusal, swapped) = Named(game);
@@ -957,6 +990,15 @@ public static class PortScenarios
         var scenes = arrivals.Select(p => scene with { Situation = p.ToString() }).ToArray();
         var turns = arrivals.Select((p, i) => queue.Request(actors[i], chats[i], scenes[i], p)
             ?? throw new Exception("Request was not queued")).ToArray();
+        var constrained = System.Diagnostics.Stopwatch.StartNew();
+        while (!turns[1].Ready.IsCompleted)
+        {
+            queue.Pump(SpeechPriority.Nearby, allowPredictions: false);
+            if (constrained.ElapsedMilliseconds > 10000) throw new TimeoutException("Nearby speech was starved");
+            Thread.Sleep(1);
+        }
+        if (!turns[2].Ready.IsCompleted || turns[0].Ready.IsCompleted || model.Prompts.Length != 7)
+            throw new Exception("CPU budget ignored the player's or nearby NPC's priority");
         Frames(() => turns.All(t => t.Ready.IsCompleted));
         if (!model.Prompts.Skip(5).Select(p => p.Scene).SequenceEqual(new[] { "Player", "Nearby", "Background" }))
             throw new Exception("Queued speech ignored priority");

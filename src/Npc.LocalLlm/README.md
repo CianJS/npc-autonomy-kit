@@ -14,7 +14,9 @@
 using var model = new LlamaCppModel(18083, singleSentence: true);
 ```
 
-모델이 문법에 따라 완결된 한 문장을 생성하며 문장을 자르지 않는다. 자동 발화, `Focus`, `RequestOutcome`, 선택지 방식은 기존 형식을 유지한다. 이유 같은 맥락이 빠질 수 있으므로 중요한 이야기에는 한두 문장으로 답하는 기본 생성자 `new LlamaCppModel(18083)`을 사용한다. 데모에서는 `./tools/Demo-Conversation.ps1 -GpuLayers 24 -Threads 1 -SingleSentence -Verify`로 확인할 수 있다.
+모델이 문법에 따라 완결된 한 문장을 생성하며 문장을 자르지 않는다. 자동 발화, `Focus`, `RequestOutcome`, 선택지 방식은 기존 형식을 유지한다. 데모에서는 `./tools/Demo-Conversation.ps1 -GpuLayers 24 -Threads 1 -SingleSentence -Verify`로 확인할 수 있다.
+
+일반 대화에서는 최근 서버 처리 시간과 남은 기한으로 한 문장 전환을 자동 결정한다. `BudgetedReplies`는 자동 전환 횟수다. `Intent`, `Motive`, `Facts`를 지정한 장면에서는 자동으로 줄이지 않는다. 중요한 이야기에 항상 한두 문장을 허용하려면 `new LlamaCppModel(18083, singleSentence: false, adaptToBudget: false)`를 쓴다.
 
 무거운 장면에서 화질과 답변 길이를 유지하며 60fps를 목표로 한다면 서버 두 개를 미리 띄우고 요청마다 부하에 맞는 쪽을 고를 수 있다. 1.0.1 후보에서 직접 켜는 선택 기능이며 이미 공개된 1.0.0 압축 파일과 NuGet 패키지에는 없다. 시작 스크립트는 NuGet 패키지에 들어 있지 않으므로 소스 저장소 루트에서 실행한다.
 

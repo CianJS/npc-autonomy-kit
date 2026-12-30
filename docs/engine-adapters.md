@@ -108,7 +108,9 @@ Unreal에서 목표를 쓰는 경우 플러그인과 함께 제공한 소스로 
 | brew | served | | served | clean | 1 |
 | deliver | served | | served | | 4 |
 
-Unity의 Profile, Godot의 `NpcAction` 리소스, Unreal의 Actions에서 설정한다. Godot 필드는 `goal`, `requires`, `provides`, `consumes`, `cost`다. 계획할 행동은 한 개 이상의 `Provides`가 필요하다. 목표별 기본 한도는 8단계, 64상태다. 컴포넌트의 `MaxStates`(1~512)와 `FocusSearch`를 설정할 수 있다. Godot에서는 `max_states`, `focus_search`다. 범위와 수량이 필요한 게임은 [C# 계획 API](ports.md#여러-단계를-스스로-이어-가기)를 사용한다.
+Unity의 Profile, Godot의 `NpcAction` 리소스, Unreal의 Actions에서 설정한다. Godot 필드는 `goal`, `requires`, `provides`, `consumes`, `cost`다. 계획할 행동은 한 개 이상의 `Provides`가 필요하다. 기본 한도는 목표별 16단계, 판단별 64상태다. `MaxSteps`와 `MaxStates`를 각각 1~512로 설정할 수 있다. 새 설정은 목표와 연결된 행동부터 살피는 `FocusSearch`를 켠다. 이전 탐색과 비교할 때는 끈다. Godot에서는 `max_steps`, `max_states`, `focus_search`다. 범위와 수량이 필요한 게임은 [C# 계획 API](ports.md#여러-단계를-스스로-이어-가기)를 사용한다.
+
+`Step`이 참이면 해당 시각의 처리를 받아들였다는 뜻이다. 새 행동은 티켓과 이벤트로 확인한다. 행동이 없으면 `LastPlanBlock`(Godot은 `last_plan_block()`)을 읽는다. `BudgetExhausted`면 목표를 나누거나 단계·상태 한도를 조정하고, `NoRoute`면 빠진 조건이나 가능한 행동을 확인한다. `None`은 보고할 계획 실패가 없는 상태다. 한도에 걸리면 검증하지 못한 부분 경로를 실행하지 않는다. Unreal은 새 플러그인과 함께 네이티브 라이브러리도 갱신해야 계획 한도를 적용할 수 있다.
 
 1. 사실은 처음에 모두 거짓이다. 초기화 후 `SetFact("water", true)`를 호출하면 `wash`부터 시작한다. 물이 없으면 `deliver`를 택한다. Godot은 `set_fact`, Blueprint는 Set Fact를 사용한다.
 2. 게임이 컵을 씻고 `Finish(ticket, true)`가 성공하면 실제 세계의 결과를 한 번 반영하고 `SetFact("clean", true)`를 호출한다. 예측 효과만으로 준비가 끝나지 않는다.

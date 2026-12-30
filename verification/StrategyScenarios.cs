@@ -457,7 +457,14 @@ public static class StrategyScenarios
             Must(npc.Execution.Current?.Phase == ActionPhase.AwaitingConsent && npc.TryCancel(token, "declined"), "no consent prompt");
             driver.Step(npc.Tick + 1);
             Must(original.State == StrategyState.Vetoed && !driver.TryApprove(token) && world.Effects.Count == 0, "refusal had an effect");
-            memory = StrategyMemory.Restore(game, npc.Id, PortSave.RoundTrip(memory.Capture()));
+            var saved = memory.Capture();
+            Must(saved.Version == 2 && saved.Refusals?.Count == 1, "consent sharing the transient queue");
+            var failures = Enumerable.Range(0, StrategyMemory.MaxSetbacks)
+                .Select(i => new StrategySetback("unrelated", "other" + i, null, StrategyCause.Failed)).ToArray();
+            memory = StrategyMemory.Restore(game, npc.Id, PortSave.RoundTrip(saved with { Setbacks = failures }));
+            memory.Forget("unrelated");
+            memory.Forget(world.GoalId);
+            Must(memory.Setbacks.Count == 1, "clearing a plan cleared consent");
             var after = Ask();
             Must(after.Steps[0].Label != first && !after.Steps.Any(p => p.Id == declined.Id && p.TargetId == declined.TargetId), "asked for the same tool");
             var run = driver.Follow(after);

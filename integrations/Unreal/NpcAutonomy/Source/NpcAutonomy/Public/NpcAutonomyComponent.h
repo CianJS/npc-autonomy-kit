@@ -13,6 +13,12 @@ enum class ENpcAutonomyPhase : uint8
     Idle, AwaitingConsent, Running
 };
 
+UENUM(BlueprintType)
+enum class ENpcPlanBlock : uint8
+{
+    None, NoRoute, BudgetExhausted
+};
+
 USTRUCT(BlueprintType)
 struct NPCAUTONOMY_API FNpcAutonomyMemory
 {
@@ -61,7 +67,8 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile", meta=(ClampMin="-100", ClampMax="100")) int32 RisePerTick = 0;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") TArray<FNpcAutonomyMemory> Memories;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") TArray<FNpcAutonomyAction> Actions;
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning") bool bFocusSearch = false;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning") bool bFocusSearch = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning", meta=(ClampMin="1", ClampMax="512")) int32 MaxSteps = 16;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning", meta=(ClampMin="1", ClampMax="512")) int32 MaxStates = 64;
     /** Pick the same level actor for NPCs competing for exclusive targets. */
     UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category="NPC|Profile") TObjectPtr<AActor> SharedBoard;
@@ -74,6 +81,7 @@ public:
     UPROPERTY(BlueprintReadOnly, Transient, DuplicateTransient, Category="NPC|State") int64 LastEventId = 0;
     UPROPERTY(BlueprintReadOnly, Transient, DuplicateTransient, Category="NPC|State") ENpcAutonomyPhase Phase = ENpcAutonomyPhase::Idle;
     UPROPERTY(BlueprintReadOnly, Transient, DuplicateTransient, Category="NPC|State") int32 NeedLevel = 0;
+    UPROPERTY(BlueprintReadOnly, Transient, DuplicateTransient, Category="NPC|State") ENpcPlanBlock LastPlanBlock = ENpcPlanBlock::None;
 
     UPROPERTY(BlueprintAssignable, Category="NPC") FNpcAutonomyEvent ConsentRequested;
     UPROPERTY(BlueprintAssignable, Category="NPC") FNpcAutonomyEvent ActionStarted;

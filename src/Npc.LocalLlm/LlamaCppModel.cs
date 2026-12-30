@@ -11,13 +11,22 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
 {
     private readonly HttpClient _http;
     private readonly bool _singleSentence;
+    private readonly bool _adaptToBudget;
+    private readonly SpeechCost _cost = new();
+
+    /// <summary>측정한 속도와 남은 기한 때문에 자유 대화의 선택적 두 번째 문장을 요청하지 않은 횟수.</summary>
+    public int BudgetedReplies => _cost.Limited;
 
     public LlamaCppModel(int port = 18083) : this(port, false) { }
 
     /// <summary>singleSentence를 켜면 사용자 말에 대한 일반 생성 대답을 완결된 한 문장으로 제한한다. 다른 형식은 그대로다.</summary>
-    public LlamaCppModel(int port, bool singleSentence)
+    public LlamaCppModel(int port, bool singleSentence) : this(port, singleSentence, true) { }
+
+    /// <summary>adaptToBudget을 끄면 느린 서버에서도 한두 문장 형식을 유지한다. singleSentence가 우선한다.</summary>
+    public LlamaCppModel(int port, bool singleSentence, bool adaptToBudget)
     {
         _singleSentence = singleSentence;
+        _adaptToBudget = adaptToBudget;
         _http = Connect(port, TimeSpan.FromSeconds(15));
     }
 
@@ -54,7 +63,7 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var selection = prompt.Choices.Count > 0;
         var options = selection ? string.Concat(prompt.Choices.Select((line, i) => $"\n{(char)('A' + i)} {line}")) : "";
-        var request = prompt.Messages != null ? ConversationRequest(prompt, _singleSentence) : new Request
+        var request = prompt.Messages != null ? ConversationRequest(prompt, _singleSentence || _adaptToBudget && _cost.Limit(prompt)) : new Request
         {
             Prompt = selection ? $"대사 선택\n{prompt.Voice}\n{prompt.Scene}{options}\n답:"
                 : $"<|im_start|>system\n짧은 한국어 한 문장으로 대답해. {prompt.Voice}.<|im_end|>\n" +
@@ -64,7 +73,9 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
             Grammar = selection ? $"root ::= [{Labels.Substring(0, prompt.Choices.Count)}]" : null,
             Limit = selection ? 2 : 32
         };
-        return Accept(prompt, request, await PostAsync(_http, request, transportToken, cancellationToken).ConfigureAwait(false));
+        var result = await PostAsync(_http, request, transportToken, cancellationToken).ConfigureAwait(false);
+        if (_adaptToBudget && !_singleSentence && prompt.Messages != null && result?.Timing is { } timing) _cost.Observe(timing);
+        return Accept(prompt, request, result);
     }
 
     // transportToken은 연결을 끊고, cancellationToken은 응답을 버리기만 한다.
@@ -114,12 +125,16 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
         yield return text;
     }
 
-    private static string Transcript(IReadOnlyList<SpeechMessage> messages)
+    private static string Transcript(IReadOnlyList<SpeechMessage> messages, string? recallQuestion = null)
     {
         var prompt = new System.Text.StringBuilder();
-        foreach (var message in messages)
+        for (int i = 0; i < messages.Count; i++)
+        {
+            var message = messages[i];
             prompt.Append("<|start_header_id|>").Append(message.Role).Append("<|end_header_id|>\n\n")
-                .Append(message.Content).Append("<|eot_id|>");
+                .Append(recallQuestion != null && i == messages.Count - 1 ? recallQuestion : message.Content);
+            prompt.Append("<|eot_id|>");
+        }
         return prompt.ToString();
     }
 
@@ -147,10 +162,14 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
     private static bool MatchesLine(string text, string line) =>
         Regex.IsMatch(text, "^" + line.Replace("\"", "") + @"\z", RegexOptions.IgnorePatternWhitespace);
 
+    internal static bool CanLimit(DialoguePrompt dialogue) => !dialogue.IsAutomatic && dialogue.Focus == null &&
+        dialogue.RequestAccepted == null && dialogue.Lines == null;
+
+    internal const int ConversationTokens = 64;
+
     internal static Request ConversationRequest(DialoguePrompt dialogue, bool singleSentence)
     {
-        bool single = singleSentence && !dialogue.IsAutomatic && dialogue.Focus == null && dialogue.RequestAccepted == null &&
-            dialogue.Lines == null; // 정해진 문장은 Accepts가 글자까지 비교하므로 형식을 따로 보지 않는다.
+        bool single = singleSentence && CanLimit(dialogue);
         bool polite = dialogue.Voice.Contains("존댓말", StringComparison.Ordinal);
         string line = polite
             ? "[가-힣] [가-힣0-9 ,]* (\"요\" | \"죠\" | \"니다\" | \"니까\") [.!?~]"
@@ -175,12 +194,12 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
         if (dialogue.Lines != null) (root, line) = ("line", string.Join(" | ", dialogue.Lines.Select(l => $"\"{l}\"")));
         return new Request
         {
-            Prompt = Transcript(dialogue.Messages!) + "<|start_header_id|>assistant<|end_header_id|>\n\n",
+            Prompt = Transcript(dialogue.Messages!, dialogue.RecallQuestion) + "<|start_header_id|>assistant<|end_header_id|>\n\n",
             Grammar = "root ::= " + root + "\nline ::= " + line,
             Temperature = 0,
             RepeatPenalty = 1.06,
             Stop = new[] { "\n", "<|eot_id|>" },
-            Limit = dialogue.Focus == null ? 64 : 40,
+            Limit = dialogue.Focus == null ? ConversationTokens : 40,
             OnlyLine = single ? line : null
         };
     }
@@ -207,5 +226,14 @@ public sealed class LlamaCppModel : IPreparableDialogueModel, IDisposable
         [DataMember(Name = "content")] public string? Content { get; set; }
         [DataMember(Name = "stop_type")] public string? StopType { get; set; }
         [DataMember(Name = "truncated")] public bool? Truncated { get; set; }
+        [DataMember(Name = "timings")] public SpeechTiming? Timing { get; set; }
+    }
+
+    [DataContract]
+    internal sealed class SpeechTiming
+    {
+        [DataMember(Name = "prompt_ms")] public double ReadMs { get; set; }
+        [DataMember(Name = "predicted_n")] public int Tokens { get; set; }
+        [DataMember(Name = "predicted_ms")] public double WriteMs { get; set; }
     }
 }

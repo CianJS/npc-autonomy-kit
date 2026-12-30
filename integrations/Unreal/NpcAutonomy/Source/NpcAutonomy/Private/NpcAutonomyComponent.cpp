@@ -72,6 +72,7 @@ FString ProfileJson(const UNpcAutonomyComponent& Npc)
     Root->SetNumberField(TEXT("InitialNeed"), Npc.InitialNeed);
     Root->SetNumberField(TEXT("RisePerTick"), Npc.RisePerTick);
     Root->SetBoolField(TEXT("FocusSearch"), Npc.bFocusSearch);
+    Root->SetNumberField(TEXT("MaxSteps"), Npc.MaxSteps);
     Root->SetNumberField(TEXT("MaxStates"), Npc.MaxStates);
     TArray<TSharedPtr<FJsonValue>> Memories;
     for (const auto& Memory : Npc.Memories)
@@ -148,7 +149,7 @@ bool UNpcAutonomyComponent::InitializeNpc(const FString& SaveJson)
         UE_LOG(LogTemp, Error, TEXT("NPC Autonomy rejected profile, saved state or conflicting target."));
         return false;
     }
-    if (!Result.SupportsGoals() && Actions.ContainsByPredicate([](const FNpcAutonomyAction& Action)
+    if ((!Result.SupportsGoals() || !Result.SupportsPlanLimits()) && Actions.ContainsByPredicate([](const FNpcAutonomyAction& Action)
         { return !Action.Goal.IsEmpty() || Action.Requires.Num() || Action.Provides.Num() || Action.Consumes.Num(); }))
     {
         Library().Close(Handle);
@@ -169,6 +170,7 @@ void UNpcAutonomyComponent::ReadState(const NakState& State)
     SimTick = State.Tick;
     LastEventId = State.LastEvent;
     NeedLevel = State.Need;
+    LastPlanBlock = static_cast<ENpcPlanBlock>(State.PlanBlock());
     Phase = static_cast<ENpcAutonomyPhase>(State.Phase);
     if (Ticket && BoundIds.IsValidIndex(State.Index)) ActionId = BoundIds[State.Index];
     else ActionId.Reset();

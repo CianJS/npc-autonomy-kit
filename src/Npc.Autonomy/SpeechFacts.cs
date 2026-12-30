@@ -25,7 +25,7 @@ public sealed record SpeechLabel
     }
 
     // 문장 부호가 들어가면 이름 하나가 다른 주장이 될 수 있다.
-    private static void Check(string value, string name)
+    internal static void Check(string value, string name)
     {
         DialoguePrompt.Validate(value, 20);
         if (value.Any(c => c is not (>= '가' and <= '힣' or >= '0' and <= '9' or ' ')))
@@ -213,10 +213,10 @@ internal sealed record SpeechFact(AnswerBasis Basis, RequestAnswer Answer, Speec
     private static string Doing(SpeechLabel label) =>
         label.Form == SpeechLabelForm.Place ? label.Name + "에 가기" : label.Name + Object(label.Name) + " 하기";
 
-    private static string Be(string name, bool polite) => Closed(name) == true ? polite ? "이에요." : "이야." : polite ? "예요." : "야.";
-    private static string Subject(string word) => Closed(word) is { } closed ? closed ? "이" : "가" : "이(가)";
-    private static string Object(string word) => Closed(word) is { } closed ? closed ? "을" : "를" : "을(를)";
-    private static string Topic(string word) => Closed(word) is { } closed ? closed ? "은" : "는" : "은(는)";
+    internal static string Be(string name, bool polite) => Closed(name) == true ? polite ? "이에요." : "이야." : polite ? "예요." : "야.";
+    internal static string Subject(string word) => Closed(word) is { } closed ? closed ? "이" : "가" : "이(가)";
+    internal static string Object(string word) => Closed(word) is { } closed ? closed ? "을" : "를" : "을(를)";
+    internal static string Topic(string word) => Closed(word) is { } closed ? closed ? "은" : "는" : "은(는)";
 
     // 받침이 있는지. 숫자는 읽는 소리를 따르고 한글과 숫자가 아니면 모른다.
     private static bool? Closed(string word) => word[^1] switch
@@ -229,12 +229,16 @@ internal sealed record SpeechFact(AnswerBasis Basis, RequestAnswer Answer, Speec
 
 public sealed partial class NpcAgent
 {
-    private static bool Polite(SpeechProfile profile) => profile.Voice.Contains("존댓말", StringComparison.Ordinal);
+    internal static bool Polite(SpeechProfile profile) => profile.Voice.Contains("존댓말", StringComparison.Ordinal);
 
     // 감정의 ID도 게임이 공개한 이름으로만 말한다.
     private SpeechContext PublicContext(SpeechScene scene, Func<Npc.Memory.Experience, string?>? describe, string? topic)
     {
+        if (scene.HasRecords && topic != null && !HasOwnPurpose(scene) && scene.Facts == null &&
+            scene.Motive == null && IsRecordQuestion(topic))
+            return DescribeForSpeech(scene.Listener, scene.Speaker) with { Record = FindRecord(scene, topic) };
         var context = DescribeForSpeech(scene.Listener, scene.Speaker, describe, topic);
+        if (scene.ReadRecord != null) return context with { Record = scene.ReadRecord() };
         if (scene.Facts is not { } facts || context.Emotion is not { } kind) return context;
         var label = facts.Label(new(SpeechSubjectKind.Emotion, kind));
         return label == null ? context with { Emotion = null, Intensity = 0, MoodHidden = true } : context with { Emotion = label.Name };

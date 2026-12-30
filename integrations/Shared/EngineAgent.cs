@@ -11,6 +11,7 @@ public sealed class EngineAgent : IDisposable
     private int Schema => _facts == null ? 1 : 2;
     private readonly string _game;
     private readonly NpcAgent _npc;
+    private readonly Func<Activity, bool> _allows;
     private readonly Opportunity[] _options;
     private Opportunity[]? _open;
     private readonly Dictionary<string, int> _index = new(StringComparer.Ordinal);
@@ -24,6 +25,7 @@ public sealed class EngineAgent : IDisposable
     public long LastEventId => _npc.Journal.LastId;
     public int NeedLevel => _npc.Needs.Count == 0 ? 0 : _npc.Needs[0].Level;
     public long Ticket { get; private set; }
+    public PlanBlock LastPlanBlock { get; private set; }
     public int ActionIndex => Ticket == 0 ? -1 : _index[_npc.Execution.Current!.ActionId];
     public string ActionId => Ticket == 0 ? "" : _npc.Execution.Current!.ActionId;
     public ActorPhase Phase => Ticket == 0 ? ActorPhase.Idle :
@@ -33,6 +35,7 @@ public sealed class EngineAgent : IDisposable
     {
         if (config == null) throw new ArgumentNullException(nameof(config));
         _game = Required(config.Game);
+        _allows = Allows;
         string id = Required(config.Id);
         string? need = Optional(config.Need);
         if (config.Actions == null || config.Actions.Length == 0 || config.Memories == null ||
@@ -67,10 +70,11 @@ public sealed class EngineAgent : IDisposable
             if (!string.IsNullOrEmpty(a.Goal))
             {
                 string target = Required(a.Goal);
-                if (a.Cost < 1 || a.Provides.Length == 0 || config.MaxStates is < 1 or > 512 ||
+                if (a.Cost < 1 || a.Provides.Length == 0 || config.MaxStates is < 1 or > 512 || config.MaxSteps is < 1 or > 512 ||
                     a.Provides.Intersect(a.Consumes, StringComparer.Ordinal).Any())
                     throw new ArgumentException("Invalid plan: " + key);
-                goal = new Goal(target, 0) { Aim = new([new(target)], MaxStates: config.MaxStates) { FocusSearch = config.FocusSearch } };
+                goal = new Goal(target, 0) { Aim = new([new(target)], MaxSteps: config.MaxSteps, MaxStates: config.MaxStates)
+                    { FocusSearch = config.FocusSearch } };
                 step = new PlanStep(a.Requires.Concat(a.Consumes).Select(Required).Distinct(StringComparer.Ordinal)
                     .Select(f => new FactRange(f)).ToArray(),
                     a.Provides.Select(f => new FactChange(Required(f), 1, true))
@@ -82,8 +86,10 @@ public sealed class EngineAgent : IDisposable
             }
             else if (a.Requires.Length != 0 || a.Provides.Length != 0 || a.Consumes.Length != 0)
                 throw new ArgumentException("A step needs a goal: " + key);
+            var rating = Evaluation.Allow(slot.Priority, "available");
             _options[i] = new Opportunity(key, slot.Target, goal,
-                _ => Open(slot) ? Evaluation.Allow(slot.Priority, "available") : Evaluation.Block("closed"), policy)
+                _ => !Open(slot) ? Evaluation.Block("closed") : rating.Score == slot.Priority
+                    ? rating : rating = Evaluation.Allow(slot.Priority, "available"), policy)
             {
                 Step = step,
                 Partner = slot.Partner,
@@ -143,9 +149,13 @@ public sealed class EngineAgent : IDisposable
     {
         if (_closed || tick < Tick) return false;
         _npc.AdvanceTo(tick);
+        LastPlanBlock = PlanBlock.None;
         if (Ticket != 0) return true;
         var plan = _npc.Decide(OpenChoices(), _facts);
-        if (_npc.TryStart(plan, Allows)) Refresh();
+        if (_npc.TryStart(plan, _allows)) Refresh();
+        else if (plan.Selected == null && plan.Impasses.Count != 0)
+            LastPlanBlock = plan.Impasses.Values.Contains(PlanImpasse.BudgetExhausted)
+                ? PlanBlock.BudgetExhausted : PlanBlock.NoRoute;
         return true;
     }
 

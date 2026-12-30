@@ -192,6 +192,39 @@ public sealed class StrategyTests
     }
 
     [Fact]
+    public async Task SeparatePrerequisitesPreserveCostAndTieOrderWithinASmallerBudget()
+    {
+        string[] keys = ["red", "orange", "blue", "green"];
+        var world = World();
+        foreach (var key in keys) world[key] = 0;
+        var offered = keys.Select(k => new StrategyPrimitive(k, null, k, new([new(k, 0, 1)], [new(k, 1)])))
+            .Append(new("finish", null, "finish", new(keys.Select(k => new FactRange(k, 2)).ToArray(), [new("playing", 1)])))
+            .ToArray();
+        async Task<StrategyRequest> Search(Aim aim)
+        {
+            using var npc = new NpcAgent("player");
+            using var queue = new CpuStrategyQueue(maxStates: 128);
+            var goal = Music with { Aim = aim };
+            Assert.True(queue.TryEnqueue(npc, () => new(npc.Decide([Play(goal)], world), goal.Id, offered, k => k)));
+            var request = queue.Step(0, true)!;
+            await Done(request);
+            return request;
+        }
+        var limit = Music.Aim! with { MaxSteps = 9, MaxStates = 9 };
+        var old = await Search(limit with { MaxStates = 128, FocusSearch = false });
+        var current = await Search(limit);
+        Assert.Equal(9, current.Steps.Count);
+        Assert.Equal(old.Steps.Select(s => s.Id), current.Steps.Select(s => s.Id));
+        Assert.Equal(StrategySearchFailure.BudgetExhausted, (await Search(limit with { MaxStates = 8 })).SearchFailure);
+        Assert.Equal(StrategySearchFailure.BudgetExhausted, (await Search(limit with { FocusSearch = false })).SearchFailure);
+
+        // Reading another condition couples the tasks. The cheap path must still compete with the shortcut.
+        offered = [.. offered, new("skip", null, "skip", new([new("blue", 1)], [new("green", 2, true)], 9))];
+        var coupled = await Search(limit with { MaxStates = 128 });
+        Assert.Equal(old.Steps.Select(s => s.Id), coupled.Steps.Select(s => s.Id));
+    }
+
+    [Fact]
     public async Task APathWithAnUnknownSideEffectIsNotReportedAsAnExhaustedSearch()
     {
         using var npc = new NpcAgent("player");

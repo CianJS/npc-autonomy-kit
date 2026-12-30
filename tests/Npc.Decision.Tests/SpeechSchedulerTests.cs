@@ -209,6 +209,42 @@ public sealed class SpeechSchedulerTests
     }
 
     [Fact]
+    public async Task ConstrainedCpuStartsNearbyRealTurnsButDefersPredictionsAndBackground()
+    {
+        using var predicted = new NpcAgent("a");
+        using var nearby = new NpcAgent("b");
+        using var distant = new NpcAgent("c");
+        var model = new Model();
+        using var scheduler = new SpeechScheduler(new DialogueService(model));
+        Assert.True(scheduler.Prefetch(predicted, new("a", "player"), Scene, SpeechPriority.Player));
+        var far = scheduler.Request(distant, new("c", "player"), Scene, SpeechPriority.Background)!;
+        var chat = new Conversation("b", "player");
+        chat.Hear("player", "옆에 있어요?");
+        var close = scheduler.Request(nearby, chat, Scene, SpeechPriority.Nearby)!;
+        bool StartedOrReady()
+        {
+            scheduler.Pump(SpeechPriority.Nearby, allowPredictions: false);
+            return model.Started == 1;
+        }
+        await Until(StartedOrReady);
+        Assert.Equal("옆에 있어요?", model.Messages(0)[^1].Content);
+        model.Answer(0, "네, 여기 있어요.");
+        await Until(() => StartedOrReady() && close.Ready.IsCompleted);
+        Assert.True(nearby.TryPresentSpeech(close, chat, Scene, out _));
+        Assert.False(far.Ready.IsCompleted);
+        await Frames(scheduler, () => model.Started == 2);
+        Assert.Throws<ArgumentOutOfRangeException>(() => scheduler.Pump((SpeechPriority)10, false));
+    }
+
+    [Fact]
+    public async Task ScenesShareOneOffThreadSpeechInitialization()
+    {
+        var load = NpcAgent.WarmUpSpeechAsync();
+        Assert.Same(load, NpcAgent.WarmUpSpeechAsync());
+        await load;
+    }
+
+    [Fact]
     public async Task BusyFramesStartOnlyPlayerRequests()
     {
         using var predicted = new NpcAgent("a");
