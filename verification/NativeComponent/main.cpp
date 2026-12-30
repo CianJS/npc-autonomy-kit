@@ -47,6 +47,20 @@ int main(int argc, char** argv)
     NakState s{};
     CHECK(!s.SupportsGoals());
     using Cmd = NakCommand;
+    CHECK(!s.SupportsCharacterSettings());
+    const auto guide = open(R"({"Id":"guide","DisplayName":"안내인","EnableActions":false,"RecordInteractions":false})", "", 0, &s);
+    CHECK(guide && s.SupportsCharacterSettings() && s.Index == -1);
+    CHECK(apply(guide, Cmd::Step, 1, 0, 0, nullptr, &s) == 1 && !s.Ticket);
+    CHECK(apply(guide, Cmd::Observe, 1, 10, 0, "guest", &s) == 0 && !s.LastEvent);
+    CHECK(close(guide) == 1);
+    const auto gardener = open(R"({"Id":"gardener","Voice":"존댓말","Influences":[{"Kind":"joy","IsEmotion":true,"Points":50}],)"
+        R"("Actions":[{"Id":"water","Priority":30},{"Id":"help","Priority":15,"Partner":"guest"}]})", "", 0, &s);
+    const auto gift = R"({"Partner":"guest","Kind":"seed","Emotion":"joy","DecayPerTick":1,"MemoryKey":"gift"})";
+    CHECK(gardener && apply(gardener, Cmd::Interaction, 1, 0, 90, gift, &s) == 1 && s.LastEvent == 1);
+    CHECK(apply(gardener, Cmd::Interaction, 1, 50, 90, gift, &s) == 0);
+    CHECK(apply(gardener, Cmd::Step, 1, 0, 0, nullptr, &s) == 1 && s.Index == 1 && s.Ticket);
+    CHECK(close(gardener) == 1);
+    std::cout << "NATIVE_CHARACTER_PASS dialogue_only=true emotion=true duplicate=0\n";
     const auto limited = open(R"({"MaxSteps":1,"Actions":[{"Id":"prep","Goal":"served","Provides":["cup"]},{"Id":"deliver","Goal":"served","Requires":["cup"],"Provides":["served"]}]})", "", 0, &s);
     CHECK(limited && s.SupportsGoals() && s.SupportsPlanLimits());
     CHECK(apply(limited, Cmd::Step, 0, 0, 0, nullptr, &s) == 1 && !s.Ticket && s.PlanBlock() == 2);

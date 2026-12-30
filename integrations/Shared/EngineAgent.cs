@@ -11,6 +11,15 @@ public sealed class EngineAgent : IDisposable
     private int Schema => _facts == null ? 1 : 2;
     private readonly string _game;
     private readonly NpcAgent _npc;
+    private readonly bool _actionsEnabled, _recordInteractions, _recordEmotions, _learn;
+    private ActorSpeech? _speech;
+
+    /// <summary>The same character owns both behavior and speech. No model or conversation is created by Step.</summary>
+    public ActorSpeech Speech => !_closed ? _speech ??= new ActorSpeech(_npc)
+        : throw new ObjectDisposedException(nameof(EngineAgent));
+
+    public void CancelSpeech() => _speech?.CancelPending();
+    public void EndConversation() => _speech?.EndConversation();
     private readonly Func<Activity, bool> _allows;
     private readonly Opportunity[] _options;
     private Opportunity[]? _open;
@@ -35,10 +44,15 @@ public sealed class EngineAgent : IDisposable
     {
         if (config == null) throw new ArgumentNullException(nameof(config));
         _game = Required(config.Game);
+        _actionsEnabled = config.EnableActions;
+        _recordInteractions = config.RecordInteractions;
+        _recordEmotions = config.RecordEmotions;
+        _learn = config.LearnFromResults;
         _allows = Allows;
         string id = Required(config.Id);
         string? need = Optional(config.Need);
-        if (config.Actions == null || config.Actions.Length == 0 || config.Memories == null ||
+        if (config.Actions == null || _actionsEnabled && config.Actions.Length == 0 || config.Memories == null ||
+            config.Influences == null ||
             config.InitialNeed is < 0 or > 100 || config.RisePerTick is < -100 or > 100 ||
             need == null && (config.InitialNeed != 0 || config.RisePerTick != 0))
             throw new ArgumentException("Provide actions and a valid need configuration.");
@@ -97,18 +111,31 @@ public sealed class EngineAgent : IDisposable
             };
         }
 
-        var persona = new Persona(id, "natural", new Trait(config.Personality, interests));
+        Dictionary<string, int>? feelings = null, memories = null;
+        foreach (var rule in config.Influences)
+        {
+            if (rule == null || rule.Points == 0 || !InRange(rule.Points))
+                throw new ArgumentException("Expected a nonzero partner influence from -100 to 100.");
+            var weights = rule.IsEmotion ? feelings ??= new(StringComparer.Ordinal) : memories ??= new(StringComparer.Ordinal);
+            if (!weights.TryAdd(Required(rule.Kind), rule.Points))
+                throw new ArgumentException("Duplicate partner influence: " + rule.Kind);
+        }
+        var persona = new Persona(Optional(config.DisplayName) ?? id, Optional(config.Voice) ?? "natural",
+            new Trait(config.Personality, interests, feelings, memories));
         if (save == null)
         {
             Need[] needs = need == null ? Array.Empty<Need>() : new[] { new Need(need, Level: config.InitialNeed, Rise: config.RisePerTick) };
             _npc = new NpcAgent(id, needs, board: board);
             foreach (var memory in config.Memories)
-                if (memory == null || !Observe(LastEventId + 1, memory.Partner, memory.TrustDelta))
+                if (memory == null || !Record(LastEventId + 1, memory.Partner, "interaction", memory.TrustDelta,
+                    memory.Emotion, memory.Intensity, 1, null))
                     throw new ArgumentException("Invalid starting memory.");
         }
         else
         {
             ReadSave(save, config, need);
+            if (!_actionsEnabled && save.Agent.Execution.Current != null)
+                throw new InvalidDataException("Finish or cancel the active action before disabling actions.");
             _npc = NpcAgent.Restore(_game, id, save.Agent, board);
         }
         _npc.Persona = persona;
@@ -126,7 +153,11 @@ public sealed class EngineAgent : IDisposable
     private bool Ready(Opportunity action) => action.Step == null ||
         _facts![action.Goal.Id] == 0 && action.Step.Requires.All(c => _facts[c.Fact] == 1);
 
-    private void Refresh() => Ticket = _npc.CurrentToken == Guid.Empty ? 0 : Interlocked.Increment(ref _serial);
+    private void Refresh()
+    {
+        _speech?.CancelPending();
+        Ticket = _npc.CurrentToken == Guid.Empty ? 0 : Interlocked.Increment(ref _serial);
+    }
     private bool Matches(long ticket) => !_closed && ticket != 0 && Ticket == ticket;
 
     // Cache membership only. Time, facts, needs, learned scores and target reservations are evaluated every tick.
@@ -150,7 +181,7 @@ public sealed class EngineAgent : IDisposable
         if (_closed || tick < Tick) return false;
         _npc.AdvanceTo(tick);
         LastPlanBlock = PlanBlock.None;
-        if (Ticket != 0) return true;
+        if (!_actionsEnabled || Ticket != 0) return true;
         var plan = _npc.Decide(OpenChoices(), _facts);
         if (_npc.TryStart(plan, _allows)) Refresh();
         else if (plan.Selected == null && plan.Impasses.Count != 0)
@@ -193,10 +224,29 @@ public sealed class EngineAgent : IDisposable
     }
 
     /// <summary>Observation IDs increase per NPC. A repeated event cannot change the same relationship twice.</summary>
-    public bool Observe(long eventId, string partner, int trustDelta)
+    public bool Observe(long eventId, string partner, int trustDelta) =>
+        ObserveInteraction(eventId, partner, "interaction", trustDelta);
+
+    public bool ObserveInteraction(long eventId, string partner, string kind, int trustDelta, string? emotion = null,
+        int intensity = 0, int decayPerTick = 1, string? memoryKey = null) =>
+        _recordInteractions && Record(eventId, partner, kind, trustDelta, emotion, intensity, decayPerTick, memoryKey);
+
+    private bool Record(long eventId, string partner, string kind, int trustDelta, string? emotion,
+        int intensity, int decayPerTick, string? memoryKey)
     {
-        if (_closed || eventId < 1 || string.IsNullOrWhiteSpace(partner) || partner.IndexOf('\0') >= 0 || !InRange(trustDelta)) return false;
-        return _npc.Observe(new Experience(eventId, Tick, partner, "interaction", Math.Abs(trustDelta), TargetId: Id), trustDelta);
+        if (_closed || eventId < 1 || string.IsNullOrWhiteSpace(partner) || partner.IndexOf('\0') >= 0 ||
+            string.IsNullOrWhiteSpace(kind) || kind.IndexOf('\0') >= 0 || !InRange(trustDelta) || intensity is < 0 or > 100 ||
+            intensity > 0 && (string.IsNullOrWhiteSpace(emotion) || emotion!.Length > 32 || emotion != emotion.Trim() ||
+                emotion.Any(char.IsControl) || emotion.Contains("<|") || emotion.Contains("|>") ||
+                emotion.IndexOf('\u2028') >= 0 || emotion.IndexOf('\u2029') >= 0 || decayPerTick is < 1 or > 100)) return false;
+        var fact = new Experience(eventId, Tick, partner, kind, Math.Max(Math.Abs(trustDelta), intensity), TargetId: Id);
+        var feeling = _recordEmotions && intensity > 0 ? new EmotionChange(emotion!, intensity, decayPerTick) : null;
+        try
+        {
+            return string.IsNullOrEmpty(memoryKey) ? _npc.Observe(fact, trustDelta, feeling)
+                : _npc.Remember(memoryKey!, fact, trustDelta, feeling);
+        }
+        catch (ArgumentException) { return false; } // Reserved events and conflicting memory keys.
     }
 
     public bool Consent(long ticket, bool granted)
@@ -226,7 +276,7 @@ public sealed class EngineAgent : IDisposable
         if (!Matches(ticket) || Phase != ActorPhase.Running || !InRange(rating) || !success && rating > 0) return false;
         bool finished = success ? _npc.TryComplete(_npc.CurrentToken, Allows) : _npc.TryFail(_npc.CurrentToken, "failed");
         Refresh();
-        if (finished && rating != 0) _npc.LearnFrom(_npc.LastDeed!, rating);
+        if (_learn && finished && rating != 0) _npc.LearnFrom(_npc.LastDeed!, rating);
         return finished;
     }
 
@@ -294,6 +344,7 @@ public sealed class EngineAgent : IDisposable
     {
         if (_closed) return;
         _closed = true;
+        _speech?.Close();
         _npc.Dispose();
         Ticket = 0;
     }

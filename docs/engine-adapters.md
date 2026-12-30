@@ -12,6 +12,8 @@ pwsh -File tools/Pack-EngineAdapters.ps1 -OutputDirectory artifacts/engines
 
 엔진 하나만 필요하면 `-Engine Unity`, `-Engine Godot` 또는 `-Engine Unreal`을 붙인다. `SHA256SUMS`로 압축 파일을 확인할 수 있다. 세 패키지는 같은 `Npc.Autonomy.dll`과 `Npc.Engine.dll`을 사용한다. 기존 DLL이나 같은 이름의 UPM 패키지를 한 프로젝트에 중복 설치하면 안 된다. [C#에서 직접 코어를 쓰는 방법](ports.md)도 있다.
 
+Unity에서 로컬 모델을 쓸 때는 위 명령에 `-IncludeUnityModel`을 붙인다. 별도 설치할 `com.cianjs.npc-local-llm-1.0.1.tgz`가 함께 만들어진다. Godot .NET 패키지에는 이 클라이언트가 들어 있다. 두 경우 모두 모델 가중치와 서버는 [따로 준비한다](conversation.md#로컬-실행). 모델 없이도 NPC의 판단, 행동과 게임이 제공한 대사 표시가 동작한다.
+
 같은 환경에서 패키지를 비교하려면 동일한 커밋과 도구 버전으로 빌드한다. 파일 시각은 커밋의 UTC 시각으로 고정하며 ZIP은 2초 단위로 저장한다. Git 정보가 없는 소스에서는 1980년 1월 1일을 쓴다. 운영체제나 압축 도구가 다르면 압축 파일의 해시가 달라질 수 있다.
 
 | 확인한 대상 | 결과 | 경계 |
@@ -24,12 +26,74 @@ pwsh -File tools/Pack-EngineAdapters.ps1 -OutputDirectory artifacts/engines
 | Godot 4.8 .NET | Windows·Linux x64에서 클래스 등록과 GDScript 실행 | 일반판 에디터와 모바일 내보내기 미검증 |
 | Unreal Engine 5 | Linux x64에서 별도 C++ 프로그램으로 플러그인용 네이티브 라이브러리 호출 | 실험 단계. UnrealHeaderTool, Editor, Blueprint, 패키징 미검증 |
 
+## 캐릭터와 대화창 연결
+
+게임이 이미 쓰는 캐릭터에 키트를 붙인다. 이름이 같은 두 점원도 고정 ID가 다르면 기억과 신뢰를 따로 관리한다. 한 인물이 행동하고 말할 때는 같은 인스턴스를 사용한다. 스프라이트, 캐릭터 모델, 초상화, 이동 방식과 대화창은 게임이 정한다.
+
+| 원하는 모습 | Unity 6 | Godot .NET |
+| --- | --- | --- |
+| 안내 데스크에서 말만 하는 직원 | Enable Actions 해제 후 NPC Dialogue 추가 | `enable_actions = false` 후 NpcDialogue 추가 |
+| 머리 위 말풍선 | View를 비우고 Default Bubble을 켠 뒤 Anchor에 머리 위치 지정 | text_label을 비우고 default_bubble을 켠 뒤 anchor에 2D 또는 3D 노드 지정 |
+| 여러 화자가 쓰는 하단 대화창 | 같은 NPC Dialogue Panel을 각 화자의 View에 지정 | 같은 Label을 각 화자의 text_label에 지정 |
+| 자체 연출과 대화 기록창 | `INpcDialogueView.Render`와 `Clear` 구현 | `dialogue_changed`와 `dialogue_cleared` 신호 연결 |
+| 대사 없는 RTS 부대 | NPC Dialogue를 생략하고 명령 처리기 지정 | NpcDialogue를 생략하고 action_executor 지정 |
+
+### Unity에서 첫 대사 띄우기
+
+1. **NPC Autonomy → Autonomous NPC**를 캐릭터에 붙인다. Profile에 Id, Display Name, Personality, Voice를 기입한다. 행동이 필요 없으면 **Enable Actions**를 끈다. 설정을 공유하려면 **Create → NPC Autonomy → Character Profile**로 만든 에셋을 Template으로 지정한다. 각 인스턴스의 Id는 따로 지정한다. Display Name을 비우면 템플릿 이름을 쓴다.
+2. **Add NPC Dialogue**를 누른다. 기본 말풍선은 메인 카메라가 필요하다. 색, 폰트, 카메라를 직접 설정하려면 **NPC Bubble**을 붙인 오브젝트나 프리팹을 View에 넣는다. 한글을 표시할 수 있는 폰트를 사용한다.
+3. 기존 화면을 쓰려면 대화창에 **NPC Dialogue Panel**을 붙인다. Text Changed와 Speaker Changed를 각 레이블의 문자열 입력에 연결한다. Status Changed는 AI 표시, Portrait Changed는 초상화, Visibility Changed는 창 열기와 닫기에 연결할 수 있다. **이 패널을 각 캐릭터의 View로 지정**한다. 하나의 패널은 한 번에 한 화자의 대사만 표시한다. 레이블의 서식 해석은 끈다.
+4. Play 모드에서 **Preview UI without a model**을 누르면 동작을 확인할 수 있다. 게임에서는 버튼이나 이벤트에서 `ShowLine(string)`을 호출한다. Visible Seconds를 0으로 설정하면 `Hide()`로 닫을 때까지 유지한다. `EndConversation()`은 현재 대화 기록도 비운다.
+
+기존 UI를 코드로 연결할 때는 [화면 인터페이스](../integrations/Unity/Runtime/NpcDialogue.cs)를 구현한 MonoBehaviour를 View에 넣는다. `Render`에는 화자, 평문과 표시 상태가 들어온다. `Clear`에서는 요청한 화자가 현재 창의 주인인지 확인한다. [공용 대화창 구현](../integrations/Unity/Runtime/NpcDialoguePanel.cs)과 [플레이어 검사](../verification/UnityComponent/ComponentProbe.cs)를 참고한다.
+
+### Godot에서 첫 대사 띄우기
+
+1. 아래 [설치 절차](#godot-48-net)를 마친 뒤 캐릭터 아래에 `AutonomousNpc`를 둔다. `actor_id`, `display_name`, `personality`, `voice`를 지정한다. 설정은 캐릭터 씬과 리소스로 재사용할 수 있다.
+2. 그 아래에 `NpcDialogue`를 추가하거나 별도 위치의 `NpcDialogue.character`에 캐릭터의 `AutonomousNpc`를 지정한다. `show_line("어서 오세요.")`를 호출한다. 화면 고정형 대화창에는 `text_label`, `speaker_label`, `status_label`을 연결한다. `portrait`는 이미지이고 `portrait_view`는 이를 그릴 TextureRect다.
+3. 직접 그리는 경우 `default_bubble`을 끈다. `dialogue_changed(actor, speaker, text, indicator, elapsed_ms)`에서 0은 표시 없음, 1은 생성 중, 2는 생성 완료다. 시간이 숨겨져 있으면 -1이다. `hide_line()`은 창을 닫고 `end_conversation()`은 대화 기록도 비운다.
+
+### 같은 NPC가 기억하고 말하게 하기
+
+Unity에서는 기본 패키지 이후 선택형 클라이언트를 설치한다. 한 게임 세션에서 로컬 대화 서버를 한 번만 시작한다. Unity의 **NPC Local Model**이나 Godot의 **NpcLocalModel** 하나에 서버 포트를 설정하고 각 대화 컴포넌트의 Local Model에 지정한다. 기본 포트는 18083이다. Enable Model을 켜고 상대의 ID, 이름과 현재 상황을 설정한다. 게임에서 이미 대화 서비스를 관리한다면 Unity에서는 `SetService`로 연결할 수 있다.
+
+예를 들어 정원사가 씨앗을 선물받았다면, **실제 선물 이벤트가 발생했을 때 한 번만** 아래처럼 기록한다. 예제에서는 사건 번호가 1부터 시작한다. 다른 사건이 있다면 `LastEventId`보다 큰 고유 번호를 사용한다. 같은 사건을 재전송할 때는 원래 번호를 재사용한다.
+
+```csharp
+// npc는 정원사의 AutonomousNpc, panel은 같은 인물의 NpcDialogue다.
+npc.ObserveInteraction(1, "player", "seed", 15, "기쁨", 90, memoryKey: "seed-player");
+panel.ListenerId = "player";
+panel.ListenerName = "민";
+panel.Situation = "정원에서 민과 꽃을 심으려고 한다";
+panel.Ask("우리 무슨 꽃을 심을까요?");
+```
+
+Unity의 Public Memories에 Kind `seed`, Description `민에게 해바라기 씨앗을 받았다`를 등록한다. Godot에서는 [실제 모델 검사 예제](../verification/GodotComponent/live_dialogue.gd)처럼 설정한다.
+
+```gdscript
+# npc는 initialize()를 마친 AutonomousNpc, panel은 연결된 NpcDialogue다.
+npc.observe_interaction(1, "player", "seed", 15, "기쁨", 90, 1, "seed-player")
+panel.public_memories["seed"] = "민에게 해바라기 씨앗을 받았다"
+panel.listener_id = "player"
+panel.listener_name = "민"
+panel.situation = "정원에서 민과 꽃을 심으려고 한다"
+panel.ask("우리 무슨 꽃을 심을까요?")
+```
+
+- **공개 범위** · 기본값에서는 기억의 설명을 보내지 않는다. 등록한 종류 중 대화 상대가 직접 관련된 기억만 골라 쓴다. 같은 종류의 사건마다 대상이나 내용이 다르면 공통된 사실만 설명하거나 Unity의 `DescribeMemory`로 개별 공개 여부를 정한다. 공개 범위, 상대나 상황이 달라지면 대화도 갱신한다.
+- **행동에 미치는 영향** · 정원사에게 `Kind = 기쁨`, `Is Emotion = true`, `Points = 50`인 Influence를 추가하면 기쁨의 강도에 따라 해당 상대와 관련된 행동에 가산점이 붙는다. 행동에는 일치하는 Partner를 설정한다. 성격 설명만으로 이동이나 새 게임 명령이 생기지는 않는다.
+- **개별 설정** · 프로필은 초기화나 불러오기 전에 지정한다. Record Interactions는 새 상호작용 입력, Record Emotions는 그 사건의 감정 반영, Learn From Results는 행동 완료 시 새 평가 학습을 제어한다. 이미 저장된 기록을 지우지 않는다. 기본 말풍선, 모델 사용, 생성 표시, 응답 시간은 대화 컴포넌트마다 따로 정한다.
+- **대화와 행동** · `Ask`는 입력에 답하고 `Speak`는 주어진 상황에서 먼저 말을 건다. Godot에서는 `ask`와 `speak`를 쓴다. 일하면서 말해도 되는 인물은 While Working을 켠다. 답변 대기 중 행동이 취소되거나 상대가 바뀌면 예전 답을 표시하지 않는다. Show Model Indicator와 Show Response Time은 표시만 바꾼다. 서비스가 없거나 답변이 거절되면 생성 대사는 나오지 않는다.
+- **저장** · 행동, 신뢰, 기억과 감정은 기존 캐릭터 저장 API를 사용한다. 화면과 간단한 대화 내역은 일시적이다. 대화를 이어서 저장해야 하면 같은 `npc.Speech`에 게임 소유의 `Conversation`을 전달하는 `TryBegin`과 `TryPresent`를 사용하고 `Conversation.Capture()`를 따로 저장한다.
+
 ## Unity 6
 
-1. Package Manager에서 **Install package from tarball**로 `com.cianjs.npc-autonomy-1.0.1.tgz`를 선택한다. 처음 설치할 때 Unity의 Newtonsoft JSON 패키지 3.2.1을 가져온다.
+1. Package Manager에서 **Install package from tarball**로 `com.cianjs.npc-autonomy-1.0.1.tgz`를 선택한다. 기본 패키지는 Unity의 Newtonsoft JSON 3.2.1과 IMGUI 모듈을 사용한다.
 2. 게임 오브젝트에 **NPC Autonomy → Autonomous NPC**를 추가한다. `Profile.Game`은 저장 공간, `Profile.Id`는 인물마다 다른 고정 ID다.
 3. `Actions`에 `brew`와 `wash_cups`를 넣고 Priority를 각각 35, 12로 둔다. `brew`의 Target은 `kettle`이다. 같은 주전자를 쓰는 다른 직원에게도 같은 **NPC Board** 컴포넌트를 지정한다.
 4. `Action Started`를 행동 실행 함수에 연결한다. `Consent Requested`는 동의 UI, `Action Cancelled`는 이동·애니메이션 중단에 연결한다. 콜백은 문자열 ID와 64비트 티켓을 받는다.
+
+행동별로 편집기에서 연결하려면 **NPC Action Relay**를 Action Executor에 넣고 Id마다 Started와 Cancelled 이벤트를 지정한다. Animator 트리거나 게임의 이동 함수에 연결할 수 있다. 코드로 구현하려면 [INpcActionExecutor](../integrations/Unity/Runtime/NpcActionRelay.cs)를 사용한다. Action Started와 Executor 양쪽에서 같은 이동을 시작하지 않는다. `Finish`에는 처음 받은 티켓을 그대로 돌려준다.
 
 `Seconds Per Tick`의 기본값은 1초다. 게임이 직접 시간을 관리하면 0으로 두고 절대 시각을 넘긴다. 아래는 이미 설정한 컴포넌트에서 호출할 순서다.
 
@@ -74,9 +138,13 @@ func on_action(id: String, ticket: int) -> void:
 
 [장면과 실행 코드](../verification/GodotComponent/main.gd)는 동의, 거절, 중단, 두 NPC 사이의 예약과 저장 복원까지 보여 준다. 노드가 트리를 떠나면 이전 작업을 취소한다.
 
+`animator`에 AnimationPlayer를 연결하고 각 NpcAction의 `animation`에 클립 이름을 넣으면 승인 후 재생된다. 같은 작업이 취소되면 해당 클립이 멈춘다. `action_executor`에는 `start_npc_action(npc, id, token)`과 `cancel_npc_action(npc, id, token)`을 구현한 노드를 지정한다. 실제 작업이 끝나면 게임에서 `npc.finish(token, true)`를 호출한다.
+
 ## Unreal Engine 5
 
 [소스 플러그인](../integrations/Unreal/NpcAutonomy/README.md)은 C++ 게임 프로젝트용이다. 먼저 별도의 시험 프로젝트에서 확인한다.
+
+이 실험용 연결부는 캐릭터 설정과 `Observe Interaction`을 지원한다. 게임에서 제공한 문장을 `Show Line`으로 보내면 `Dialogue Changed`에 화자 ID, 이름과 FText가 전달된다. 직접 만든 위젯에서 현재 화자가 보낸 빈 문장만 닫기 요청으로 처리한다. 기본 말풍선이나 로컬 생성 클라이언트는 포함하지 않는다. 에디터와 Blueprint에서의 동작은 미검증이다.
 
 1. `NpcAutonomy-Unreal-1.0.1.zip`을 게임의 `Plugins` 폴더에 푼다. `Plugins/NpcAutonomy/NpcAutonomy.uplugin` 파일을 확인한다.
 2. 대상 OS에 맞는 [.NET 11 Native AOT 도구](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)를 갖추고 `pwsh -File Plugins/NpcAutonomy/Build-Native.ps1`을 실행한다. Windows·Linux는 x64, Mac은 ARM64용이다. 게임 실행 시 별도 .NET 런타임을 설치할 필요가 없다.
@@ -133,11 +201,11 @@ Unity의 Profile, Godot의 `NpcAction` 리소스, Unreal의 Actions에서 설정
 | 전략 | 배를 채운 뒤 재사용 대기 | 선박 적재 → 수레 보내기 |
 | 생존 | 갈증이 40에서 45, 50으로 상승 | 거처 짓기 → 물 정수 |
 
-이 검사는 NPC가 선택을 바꾸는지 확인한다. 캐릭터 이동, 실제 애니메이션, 경로 탐색은 게임이 구현한다. 여러 행동을 조합하는 [계획기](ports.md#여러-단계를-스스로-이어-가기)와 [로컬 대화](conversation.md)는 별도 API다.
+이 검사는 NPC가 선택을 바꾸는지 확인한다. 캐릭터 이동, 애니메이션 클립, 경로 탐색과 실제 효과는 게임이 제공한다. 여러 행동을 조합하는 [계획기](ports.md#여러-단계를-스스로-이어-가기)와 [대화](conversation.md)는 개별적으로 사용할 수 있다.
 
 ## 로컬 대화
 
-행동 컴포넌트는 모델을 자동으로 호출하지 않는다. C# 게임에서 `Npc.LocalLlm`을 함께 쓰려면 [대화 API](conversation.md#게임에-연결하기)를 연결한다. 아래 결과는 별도의 `samples/Conversation`에서 얻었다. GDScript 신호나 Blueprint에서 대화까지 실행했다는 뜻은 아니다.
+행동 컴포넌트는 모델을 자동으로 호출하지 않는다. [엔진의 대화 컴포넌트](#캐릭터와-대화창-연결) 또는 [C# 대화 API](conversation.md#게임에-연결하기)로 요청한다. 아래 결과는 별도의 `samples/Conversation`에서 얻었다. 엔진 UI 성능 수치와 구분한다.
 
 Windows는 [기존 설치·실행 절차](conversation.md#로컬-실행)를 사용한다. Linux x64와 macOS ARM64에서는 PowerShell 7.4 이상과 `tar`가 필요하다. [모델 사양](../tools/LocalModel.ps1)의 대화용 GGUF와 [llama.cpp b13368 공식 배포 파일](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)을 각 라이선스에 따라 준비한다. 실행기는 파일을 내려받지 않는다. GGUF 파일은 예시의 `models`에, 압축 파일은 압축을 풀지 않은 상태로 `runtimes`에 둔다.
 
@@ -174,7 +242,7 @@ Ryzen 9 5900X, RTX 3070 Ti가 있는 Windows PC의 Linux x64 컨테이너에서 
 ## 직접 검증하기
 
 ```powershell
-# 엔진 설치 없이 세 패키지의 DLL·버전·라이선스·메타데이터와 7개 장르를 확인
+# 엔진 설치 없이 세 엔진과 선택형 Unity 클라이언트의 버전·내용 및 7개 장르를 확인
 pwsh -File verification/verify-engine-adapters.ps1
 
 # 128명의 행동과 저장 결과, 프레임별 관리 힙 할당량과 소요 시간 확인
@@ -193,6 +261,20 @@ $addon = "artifacts/engines/NpcAutonomy-Godot-1.0.1.zip"
 ./verification/verify-unity-component.ps1 -Unity $unity -Package $upm -Target Android
 ./verification/verify-godot-component.ps1 -Godot $godot -Package $addon
 ```
+
+기본 검사는 모델을 실행하지 않는다. `ACTOR_SPEECH_PASS`는 같은 인물의 기억과 행동, 취소와 복원을, `UNITY_BINDING_PASS`와 `GODOT_BINDING_PASS`는 엔진 안에서 UI 연결과 작업 취소를 검사한다. Unity의 기본 검사는 응답 지연을 재현하기 위해 테스트용 모델도 사용한다.
+
+**선택 검사** · 실제 대화 서버를 18083 포트에서 시작한 뒤 아래 명령을 실행한다. `$unity`와 `$godot`은 위와 같은 실행 파일 경로다. Unity는 `-IncludeUnityModel`로 만든 클라이언트가 필요하다. Godot은 검사할 때마다 비어 있는 새 작업 경로를 지정한다.
+
+```powershell
+$client = "artifacts/engines/com.cianjs.npc-local-llm-1.0.1.tgz"
+./verification/verify-unity-component.ps1 -Unity $unity -Package $upm -LocalModelPackage $client -DialoguePort 18083
+$work = Join-Path ([IO.Path]::GetTempPath()) ("npc-dialogue-" + [guid]::NewGuid())
+./verification/verify-godot-component.ps1 -Godot $godot -Package $addon -Work $work
+& $godot --headless --path "$work/project" --max-fps 60 --script res://live_dialogue.gd --quit-after 1500 -- 18083
+```
+
+종료 코드 0과 `UNITY_LIVE_PASS` 또는 `GODOT_LIVE_PASS`가 모두 있어야 실제 생성 문장이 UI에 도달한 것이다. 이 검사는 표시 상태와 문자열을 확인한다. 실제 게임의 폰트, 레이아웃과 가독성은 게임 화면에서 따로 확인한다.
 
 Windows에서 네이티브 검사 시 Visual Studio 개발자 PowerShell을 쓴다. Unity 테스트에는 해당 플랫폼 빌드 모듈이 필요하다. Android는 SDK·NDK·OpenJDK가 준비된 머신에서 ARM64 IL2CPP APK를 생성하는 절차다. iOS 프로젝트는 별도로 Mac의 Xcode에서 빌드해야 한다. Unity 에디터 경로에 버전이 없으면 `-EditorVersion`을 지정한다. 다른 OS에서 빌드한 플레이어는 `NPC_BUILD_ONLY`로 표시하고 해당 OS에서 따로 실행한다.
 

@@ -11,11 +11,19 @@ enum PlanBlock { NONE, NO_ROUTE, BUDGET_EXHAUSTED }
 
 const Action = preload("res://addons/npc_autonomy/npc_action.gd")
 const Memory = preload("res://addons/npc_autonomy/npc_memory.gd")
+const Influence = preload("res://addons/npc_autonomy/npc_influence.gd")
 const Bridge = preload("res://addons/npc_autonomy/NpcBridge.cs")
 
 @export var game: String = "game"
 @export var actor_id: String = "npc"
+@export var display_name: String
 @export var personality: String = "steady"
+@export var voice: String = "natural"
+@export var enable_actions := true
+@export var record_interactions := true
+@export var record_emotions := true
+@export var learn_from_results := true
+@export var influences: Array[Influence] = []
 @export var need: String
 @export_range(0, 100) var initial_need: int
 @export_range(-100, 100) var rise_per_tick: int
@@ -26,6 +34,9 @@ const Bridge = preload("res://addons/npc_autonomy/NpcBridge.cs")
 @export_range(1, 512) var max_states: int = 64
 ## Assign the same node to actors competing for targets.
 @export var board: Node
+## Optional node with start_npc_action(npc, id, token) and cancel_npc_action(npc, id, token).
+@export var action_executor: Node
+@export var animator: AnimationPlayer
 ## Set to zero to use the game clock via step().
 @export_range(0.0, 60.0, 0.01, "or_greater") var seconds_per_tick: float = 1.0
 
@@ -34,16 +45,22 @@ var _initialization_failed := false
 var _in_tree := false
 var _elapsed: float
 var _notified: int
+var _executor: Node
+var _playing: StringName
 
 
 func initialize(save: String = "") -> bool:
 	if _actor != null:
 		return false
 	_initialization_failed = true
-	if actions.has(null) or memories.has(null):
+	if actions.has(null) or memories.has(null) or influences.has(null):
 		return false
 	var profile := {
 		"Game": game, "Id": actor_id, "Personality": personality,
+		"DisplayName": display_name, "Voice": voice, "EnableActions": enable_actions,
+		"RecordInteractions": record_interactions, "RecordEmotions": record_emotions,
+		"LearnFromResults": learn_from_results,
+		"Influences": influences.map(func(i): return i.to_profile()),
 		"Need": need, "InitialNeed": initial_need, "RisePerTick": rise_per_tick,
 		"FocusSearch": focus_search, "MaxSteps": max_steps, "MaxStates": max_states,
 		"Memories": memories.map(func(m): return m.to_profile()),
@@ -76,6 +93,8 @@ func _exit_tree() -> void:
 	# is_inside_tree() is still true inside synchronous cancellation callbacks.
 	_in_tree = false
 	_elapsed = 0.0
+	if _actor != null:
+		_actor.EndConversation()
 	if ticket() != 0:
 		cancel(ticket())
 
@@ -94,7 +113,24 @@ func _notify() -> void:
 	if phase() == Phase.AWAITING_CONSENT:
 		consent_requested.emit(action_id(), ticket())
 	else:
-		action_started.emit(action_id(), ticket())
+		var id := action_id()
+		var token := ticket()
+		action_started.emit(id, token)
+		if token != ticket():
+			return
+		if is_instance_valid(animator):
+			for job in actions:
+				if job.id == id and job.animation != &"" and animator.has_animation(job.animation):
+					_playing = job.animation
+					animator.play(_playing)
+					break
+		if is_instance_valid(action_executor):
+			if not action_executor.has_method("start_npc_action") or not action_executor.has_method("cancel_npc_action"):
+				push_error("Action executor needs start_npc_action and cancel_npc_action.")
+				cancel(token)
+				return
+			_executor = action_executor
+			_executor.call("start_npc_action", self, id, token)
 
 
 func consent(token: int, granted: bool) -> bool:
@@ -105,14 +141,29 @@ func consent(token: int, granted: bool) -> bool:
 
 
 func finish(token: int, success: bool, rating: int = 0) -> bool:
-	return _actor != null and _actor.Finish(token, success, rating)
+	if _actor == null or not _actor.Finish(token, success, rating):
+		return false
+	_executor = null
+	_playing = &""
+	return true
+
+
+func _cancelled(id: String, token: int) -> void:
+	var owner := _executor
+	_executor = null
+	if is_instance_valid(animator) and _playing != &"" and animator.current_animation == _playing:
+		animator.stop()
+	_playing = &""
+	if is_instance_valid(owner):
+		owner.call("cancel_npc_action", self, id, token)
+	action_cancelled.emit(id, token)
 
 
 func cancel(token: int) -> bool:
 	var id := action_id()
 	if _actor == null or not _actor.Cancel(token):
 		return false
-	action_cancelled.emit(id, token)
+	_cancelled(id, token)
 	return true
 
 
@@ -121,7 +172,7 @@ func set_available(id: String, value: bool) -> bool:
 	if _actor == null or not _actor.SetAvailable(id, value):
 		return false
 	if previous != 0 and ticket() == 0:
-		action_cancelled.emit(id, previous)
+		_cancelled(id, previous)
 	return true
 
 
@@ -135,7 +186,7 @@ func set_fact(id: String, present: bool) -> bool:
 	if _actor == null or not _actor.SetFact(id, present):
 		return false
 	if previous != 0 and ticket() == 0:
-		action_cancelled.emit(action, previous)
+		_cancelled(action, previous)
 	return true
 
 
@@ -145,6 +196,19 @@ func allow_retry(id: String) -> bool:
 
 func observe(event_id: int, partner: String, trust_delta: int) -> bool:
 	return _actor != null and _actor.Observe(event_id, partner, trust_delta)
+
+
+func observe_interaction(event_id: int, partner: String, kind: String, trust_delta: int,
+		emotion := "", intensity := 0, decay := 1, memory_key := "") -> bool:
+	return _actor != null and _actor.Interaction(event_id, partner, kind, trust_delta, emotion, intensity, decay, memory_key)
+
+
+func dialogue_actor() -> RefCounted:
+	if not _in_tree or _initialization_failed:
+		return null
+	if _actor == null and not initialize():
+		return null
+	return _actor
 
 
 func capture_json() -> String:

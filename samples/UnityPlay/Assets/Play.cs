@@ -79,7 +79,8 @@ public partial class Demo
                 if ((a || d) && (r.tool == 0 || r.tool < 0 && a && done))
                 {
                     int delta = a ? 30 : -30;
-                    require(npc.Observe(npc.LastEventId + 1, "player", delta), "borrowed tool");
+                    require(npc.ObserveInteraction(npc.LastEventId + 1, "player", story.cause, delta,
+                        a ? "기쁨" : story.mood, 60, memoryKey: "incident"), "borrowed tool");
                     r.trust += delta; r.tool = a ? 1 : -1;
                     r.asked = -1;
                 }

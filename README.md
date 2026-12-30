@@ -317,6 +317,8 @@ Windows x64와 PowerShell 7에서 저장소 루트의 첫 명령을 한 번 실�
 pwsh -File tools/Pack-EngineAdapters.ps1 -OutputDirectory artifacts/engines
 ```
 
+**원하는 캐릭터와 대화창을 지정할 수 있습니다.** Unity에서는 캐릭터에 `Autonomous NPC`를 붙이고 `NPC Dialogue`의 View에 게임의 대화창을 연결하세요. Godot .NET에서는 캐릭터 아래에 `AutonomousNpc`와 `NpcDialogue`를 추가하고 기존 Label을 지정하세요. 기본 말풍선을 쓰거나, 대화 기능을 빼고 행동만 맡길 수도 있습니다. 로컬 모델을 쓸 Unity 프로젝트라면 위 명령에 `-IncludeUnityModel`을 붙이고 생성된 두 패키지를 설치하세요. [캐릭터·UI 설정과 대화 예제](docs/engine-adapters.md#캐릭터와-대화창-연결)
+
 **빌드 없이 설치하려면** [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip)을 풀고 [공개판 설치 안내](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/install.md)에 따라 `Packages`나 `Modules`에서 필요한 파일을 가져가세요. NuGet 패키지와 SHA-256 목록은 [릴리스 페이지](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)에 있습니다.
 
 소스에서 직접 빌드하면 아래 경로에 파일이 만들어집니다. 두 번째 명령은 로컬 모델을 연결할 때만 필요합니다.

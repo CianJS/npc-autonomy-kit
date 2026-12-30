@@ -114,7 +114,7 @@ public partial class Demo
     void drawBattleOrders()
     {
         var b = battle;
-        bool incoming = withVoice && turnCancel != null && !done && turnTimer.Elapsed.TotalSeconds < 1.6;
+        bool incoming = withVoice && ticketForSpeech != 0 && !done && turnTimer.Elapsed.TotalSeconds < 1.6;
         show(callout.transform, incoming);
         show(help.transform, !incoming);
         string where = Abs(b.order.z) < .7f ? "중앙" : b.order.z > 0 ? "북쪽" : "남쪽";

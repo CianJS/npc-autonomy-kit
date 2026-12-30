@@ -103,6 +103,10 @@ public partial class Demo : MonoBehaviour
         UnityEngine.Random.InitState(3424 + id * 117);
         npc = group(scene).gameObject.AddComponent<AutonomousNpc>();
         npc.SecondsPerTick = 0; npc.Profile = profiles[id];
+        story = dialogueFor(game);
+        npc.Profile.DisplayName = story.profile.Name;
+        npc.Profile.Personality = story.profile.Personality;
+        npc.Profile.Voice = story.profile.Voice;
         npc.ConsentRequested.AddListener(selected);
         npc.ActionStarted.AddListener(selected);
         npc.ActionCancelled.AddListener((a, k) => Debug.Log($"CANCEL {game} {a} at={now:F3}"));
@@ -126,6 +130,9 @@ public partial class Demo : MonoBehaviour
     void selected(string action, long ticket)
     {
         act = action; active = ticket;
+        if (game != "life" && (act == story.action || game == "strategy" && act == "cover_north"))
+            require(npc.ObserveInteraction(npc.LastEventId + 1, "player", story.cause, story.trustDelta,
+                story.mood, 60, memoryKey: "incident"), "incident memory");
         Debug.Log($"PICK {game} {action} ticket={ticket} tick={npc.Tick} t={now:F3} phase={npc.Phase} need={npc.NeedLevel}");
     }
     void require(bool condition, string what)

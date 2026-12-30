@@ -13,11 +13,15 @@ namespace Npc.Unity
         [Serializable]
         public sealed class ActionEvent : UnityEvent<string, long> { }
 
+        [Tooltip("Optional shared defaults. Id and a nonempty Display Name remain local to this character.")]
+        public NpcProfile Template;
         public ActorConfig Profile = new ActorConfig();
         [Tooltip("Assign the same board to NPCs competing for targets in this world.")]
         public NpcBoard Board;
         [Tooltip("Zero uses Step from the game's simulation clock.")]
         [Min(0)] public float SecondsPerTick = 1;
+        [Tooltip("Optional game component implementing INpcActionExecutor, or an NPC Action Relay.")]
+        public MonoBehaviour ActionExecutor;
         public ActionEvent ConsentRequested = new ActionEvent();
         public ActionEvent ActionStarted = new ActionEvent();
         public ActionEvent ActionCancelled = new ActionEvent();
@@ -26,7 +30,11 @@ namespace Npc.Unity
         private bool restoreFailed;
         private long notified;
         private float elapsed;
+        private MonoBehaviour runningExecutor;
+        private ActorConfig Settings => Template ? Template.Settings.ForCharacter(Profile.Id, Profile.DisplayName) : Profile;
 
+        public string CharacterId => Actor.Id;
+        public ActorSpeech Speech => Actor.Speech;
         public long Ticket => actor?.Ticket ?? 0;
         public long Tick => actor?.Tick ?? 0;
         public long LastEventId => Actor.LastEventId;
@@ -36,7 +44,7 @@ namespace Npc.Unity
         public string ActionId => actor?.ActionId ?? "";
         private EngineAgent Actor => actor ??= restoreFailed
             ? throw new InvalidOperationException("Retry LoadJson before using this component.")
-            : new EngineAgent(Profile, Board?.Reservations);
+            : new EngineAgent(Settings, Board?.Reservations);
 
         // Restore before starting the clock. Recheck world availability before the first Step.
         public void LoadJson(string json)
@@ -48,7 +56,7 @@ namespace Npc.Unity
             {
                 TypeNameHandling = TypeNameHandling.None, CheckAdditionalContent = true, MaxDepth = 64
             });
-            actor = new EngineAgent(Profile, Board?.Reservations, save ?? throw new InvalidDataException("Missing NPC data."));
+            actor = new EngineAgent(Settings, Board?.Reservations, save ?? throw new InvalidDataException("Missing NPC data."));
             restoreFailed = false;
         }
 
@@ -82,17 +90,42 @@ namespace Npc.Unity
         {
             if (Ticket == 0 || notified == Ticket) return;
             notified = Ticket;
-            (Phase == ActorPhase.AwaitingConsent ? ConsentRequested : ActionStarted).Invoke(ActionId, Ticket);
+            string id = ActionId;
+            long token = Ticket;
+            if (Phase == ActorPhase.AwaitingConsent) { ConsentRequested.Invoke(id, token); return; }
+            ActionStarted.Invoke(id, token);
+            // A listener can finish or replace the job synchronously.
+            if (Ticket != token || !ActionExecutor) return;
+            if (ActionExecutor is not INpcActionExecutor executor || !ActionExecutor.isActiveAndEnabled)
+            {
+                Debug.LogError("Assign an enabled INpcActionExecutor or clear Action Executor.", this);
+                Cancel(token);
+                return;
+            }
+            runningExecutor = ActionExecutor;
+            executor.StartAction(this, id, token);
         }
 
-        public bool Finish(long ticket, bool success, int rating = 0) =>
-            actor != null && actor.Finish(ticket, success, rating);
+        public bool Finish(long ticket, bool success, int rating = 0)
+        {
+            if (actor == null || !actor.Finish(ticket, success, rating)) return false;
+            runningExecutor = null;
+            return true;
+        }
+
+        private void Cancelled(string id, long ticket)
+        {
+            var owner = runningExecutor;
+            runningExecutor = null;
+            if (owner) ((INpcActionExecutor)owner).CancelAction(this, id, ticket);
+            ActionCancelled.Invoke(id, ticket);
+        }
 
         public bool Cancel(long ticket)
         {
             string id = ActionId;
             if (actor == null || !actor.Cancel(ticket)) return false;
-            ActionCancelled.Invoke(id, ticket);
+            Cancelled(id, ticket);
             return true;
         }
 
@@ -100,7 +133,7 @@ namespace Npc.Unity
         {
             long previous = Ticket;
             if (!Actor.SetAvailable(id, value)) return false;
-            if (previous != 0 && Ticket == 0) ActionCancelled.Invoke(id, previous);
+            if (previous != 0 && Ticket == 0) Cancelled(id, previous);
             return true;
         }
 
@@ -110,15 +143,19 @@ namespace Npc.Unity
             long previous = Ticket;
             string action = ActionId;
             if (!Actor.SetFact(id, present)) return false;
-            if (previous != 0 && Ticket == 0) ActionCancelled.Invoke(action, previous);
+            if (previous != 0 && Ticket == 0) Cancelled(action, previous);
             return true;
         }
         public bool AllowRetry(string id) => Actor.AllowRetry(id);
         public bool Observe(long eventId, string partner, int trustDelta) => Actor.Observe(eventId, partner, trustDelta);
+        public bool ObserveInteraction(long eventId, string partner, string kind, int trustDelta, string emotion = null,
+            int intensity = 0, int decayPerTick = 1, string memoryKey = null) =>
+            Actor.ObserveInteraction(eventId, partner, kind, trustDelta, emotion, intensity, decayPerTick, memoryKey);
 
         private void OnDisable()
         {
             elapsed = 0;
+            actor?.CancelSpeech();
             if (Ticket != 0) Cancel(Ticket);
         }
 

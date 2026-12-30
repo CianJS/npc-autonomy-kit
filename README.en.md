@@ -90,7 +90,9 @@ For the new components, run this command from the repository root with the .NET 
 pwsh -File tools/Pack-EngineAdapters.ps1 -OutputDirectory artifacts/engines
 ```
 
-Install the Unity tarball through Package Manager, extract the Godot ZIP into a Godot .NET project or extract the Unreal ZIP under `Plugins` and run the included native build script. Each package includes the portable core. Choose one installation per game. The components select actions, reserve targets and wait for the game to confirm outcomes. Dialogue is a separate integration.
+Install the Unity tarball through Package Manager, extract the Godot ZIP into a Godot .NET project or extract the Unreal ZIP under `Plugins` and run the included native build script. Each engine package includes the portable core. The components select actions, reserve targets and wait for the game to confirm outcomes.
+
+**Choose the character and the conversation UI.** In [Unity](integrations/Unity/README.md), add Autonomous NPC to your character and assign a shared HUD, a bubble prefab or a custom view to NPC Dialogue. In [Godot .NET](integrations/Godot/addons/npc_autonomy/README.md), assign existing Label nodes or use the built-in bubble. For silent units, omit dialogue. For a speaker without actions, turn off Enable Actions. Behavior and speech use the same actor's relationships and emotions. Only explicitly shared descriptions of direct memories are used. Add `-IncludeUnityModel` to the command above to build the optional Unity client. Local generation requires a separate model server. The experimental Unreal adapter can forward game-supplied text to your widget.
 
 For prebuilt binaries, download [NPC-Autonomy-Kit-1.0.0.zip](https://github.com/CianJS/npc-autonomy-kit/releases/download/v1.0.0/NPC-Autonomy-Kit-1.0.0.zip) and follow the [1.0.0 installation guide](https://github.com/CianJS/npc-autonomy-kit/blob/v1.0.0/docs/install.md). The [release page](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) also provides two NuGet packages and SHA-256 checksums.
 

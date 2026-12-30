@@ -10,6 +10,7 @@ extends Resource
 @export_range(0, 2147483647) var cooldown: int = 1
 @export var needs_consent: bool
 @export var available: bool = true
+@export var animation: StringName
 @export_group("Planning")
 @export var goal: String
 @export var requires: PackedStringArray

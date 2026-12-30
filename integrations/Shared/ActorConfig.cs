@@ -8,7 +8,14 @@ public sealed class ActorConfig
 {
     public string Game = "game";
     public string Id = "npc";
+    public string DisplayName = "";
     public string Personality = "steady";
+    public string Voice = "natural";
+    public bool EnableActions = true;
+    public bool RecordInteractions = true;
+    public bool RecordEmotions = true;
+    public bool LearnFromResults = true;
+    public PartnerInfluence[] Influences = Array.Empty<PartnerInfluence>();
     public string Need = "";
     public int InitialNeed;
     public int RisePerTick;
@@ -17,6 +24,15 @@ public sealed class ActorConfig
     public int MaxStates = 64;
     public MemoryConfig[] Memories = Array.Empty<MemoryConfig>();
     public ActionConfig[] Actions = Array.Empty<ActionConfig>();
+
+    /// <summary>Use a shared read-only template. Each EngineAgent snapshots rules and owns its own live state.</summary>
+    public ActorConfig ForCharacter(string id, string? displayName = null)
+    {
+        var copy = (ActorConfig)MemberwiseClone();
+        copy.Id = id;
+        if (!string.IsNullOrEmpty(displayName)) copy.DisplayName = displayName!;
+        return copy;
+    }
 }
 
 [Serializable]
@@ -24,6 +40,17 @@ public sealed class MemoryConfig
 {
     public string Partner = "";
     public int TrustDelta;
+    public string Emotion = "";
+    public int Intensity;
+}
+
+/// <summary>Weight applied to actions involving the partner who caused the memory or emotion.</summary>
+[Serializable]
+public sealed class PartnerInfluence
+{
+    public string Kind = "";
+    public bool IsEmotion;
+    public int Points;
 }
 
 [Serializable]

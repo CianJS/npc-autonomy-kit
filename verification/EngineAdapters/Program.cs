@@ -24,6 +24,7 @@ static ActorSave RoundTrip(EngineAgent source) =>
     JsonSerializer.Deserialize<ActorSave>(JsonSerializer.Serialize(source.Capture()))!;
 
 GameplayProbe.Run(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Games.txt")));
+await DialogueProbe.Run();
 
 var cases = new (string Game, string First, string Alternate, string Target)[]
 {

@@ -1,6 +1,9 @@
 extends Node
 
 const Npc = preload("res://addons/npc_autonomy/autonomous_npc.gd")
+const Dialogue = preload("res://addons/npc_autonomy/npc_dialogue.gd")
+var dispatched := 0
+var interrupted := 0
 
 
 func _ready() -> void:
@@ -134,7 +137,79 @@ func verify_goal(game: String, first: String, alt: String) -> void:
 	print("GODOT_GOAL_PASS ", game)
 
 
+func start_npc_action(_actor: Node, _id: String, token: int) -> void:
+	dispatched = token
+
+
+func cancel_npc_action(_actor: Node, _id: String, token: int) -> void:
+	interrupted = token
+
+
+func verify_binding() -> void:
+	var actor := make_npc("Garden", "gardener", "help", "water")
+	actor.display_name = "민"
+	actor.voice = "정중한 존댓말"
+	actor.action_executor = self
+	var clips := AnimationLibrary.new()
+	assert(clips.add_animation(&"carry", Animation.new()) == OK)
+	actor.animator = AnimationPlayer.new()
+	actor.add_child(actor.animator)
+	assert(actor.animator.add_animation_library(&"", clips) == OK)
+	actor.actions[0].animation = &"carry"
+	var influence := Npc.Influence.new()
+	influence.is_emotion = true
+	influence.kind = "기쁨"
+	influence.points = 50
+	actor.influences.append(influence)
+	assert(actor.initialize())
+	assert(actor.observe_interaction(1, "민호", "seed", 0, "기쁨", 90, 1, "gift"))
+	assert(actor.step(1) and actor.phase() == Npc.Phase.AWAITING_CONSENT and dispatched == 0)
+	assert(not actor.animator.is_playing())
+	assert(actor.consent(actor.ticket(), true) and dispatched == actor.ticket())
+	assert(actor.animator.current_animation == &"carry" and actor.animator.is_playing())
+	assert(actor.set_available("help", false) and interrupted == dispatched and not actor.finish(dispatched, true))
+	assert(not actor.animator.is_playing())
+	var text := Label.new()
+	var nameplate := Label.new()
+	add_child(text)
+	add_child(nameplate)
+	var first := Dialogue.new()
+	first.text_label = text
+	first.speaker_label = nameplate
+	actor.add_child(first)
+	first.show_line("어서 와요.")
+	assert(nameplate.text == "민" and text.text == "어서 와요." and not first.ask("안녕"))
+	var other := Npc.new()
+	other.actor_id = "guide"
+	other.display_name = "안내인"
+	other.enable_actions = false
+	add_child(other)
+	var second := Dialogue.new()
+	second.character = other
+	second.text_label = text
+	second.speaker_label = nameplate
+	add_child(second)
+	second.show_line("이쪽입니다.")
+	first.end_conversation()
+	assert(nameplate.text == "안내인" and text.text == "이쪽입니다.")
+	second.enabled = false
+	assert(text.text == "" and nameplate.text == "" and other.step(1) and other.ticket() == 0)
+	var bubble := Dialogue.new()
+	other.add_child(bubble)
+	bubble.show_line("반가워요.")
+	assert(bubble._panel.visible and bubble._body.text == "반가워요.")
+	bubble.end_conversation()
+	assert(not bubble._panel.visible)
+	second.free()
+	actor.free()
+	other.free()
+	text.free()
+	nameplate.free()
+	print("GODOT_BINDING_PASS profile=true shared_panel=true bubble=true executor=true animation=true")
+
+
 func verify() -> void:
+	verify_binding()
 	verify_lifecycle()
 	var cases := FileAccess.get_file_as_string("res://Games.txt").strip_edges().split("\n")
 	assert(cases.size() == 7)

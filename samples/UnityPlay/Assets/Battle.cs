@@ -218,7 +218,7 @@ public partial class Demo
         {
             if (stillThreat) require(npc.Cancel(active), "redirect support");
             else require(finish(), "sector cleared");
-            if (pending != null) turnCancel.Cancel();
+            if (pending != null) voice.CancelPending();
         }
         require(npc.SetPriority("cover_north", north) && npc.SetPriority("cover_south", south), "front assessment");
         // Patrolling also remains an option while both lanes have adequate cover.
@@ -429,7 +429,7 @@ public partial class Demo
                 done = true;
                 Debug.Log("EFFECT strategy HQ lost");
             }
-            if (pending != null) turnCancel.Cancel();
+            if (pending != null) voice.CancelPending();
         }
     }
 }

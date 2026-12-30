@@ -16,6 +16,7 @@ struct NakState
     // Older ABI v1 libraries silently ignore unknown profile fields and set Reserved to zero.
     bool SupportsGoals() const { return (Reserved & 1) != 0; }
     bool SupportsPlanLimits() const { return (Reserved & 2) != 0; }
+    bool SupportsCharacterSettings() const { return (Reserved & 16) != 0; }
     int32_t PlanBlock() const { return (Reserved >> 2) & 3; }
 };
 static_assert(sizeof(NakState) == 40, "NPC state ABI mismatch");
@@ -23,7 +24,9 @@ static_assert(sizeof(NakState) == 40, "NPC state ABI mismatch");
 enum class NakCommand : int32_t
 {
     Read = 0, Step = 1, Consent = 2, Finish = 3, Cancel = 4,
-    Available = 5, Priority = 6, AllowRetry = 7, Observe = 8, Fact = 9
+    Available = 5, Priority = 6, AllowRetry = 7, Observe = 8, Fact = 9,
+    // Event id, trust delta, intensity, UTF-8 JSON with Partner, Kind, Emotion, DecayPerTick and MemoryKey.
+    Interaction = 10
 };
 
 using NakAbi = int32_t (*)();
