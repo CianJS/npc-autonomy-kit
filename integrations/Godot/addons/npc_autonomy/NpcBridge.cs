@@ -42,6 +42,7 @@ public partial class NpcBridge : RefCounted
     public bool Finish(long ticket, bool success, int rating) => actor!.Finish(ticket, success, rating);
     public bool Cancel(long ticket) => actor!.Cancel(ticket);
     public bool SetAvailable(string action, bool value) => actor!.SetAvailable(action, value);
+    public bool SetFact(string id, bool present) => actor!.SetFact(id, present);
     public bool SetPriority(string action, int value) => actor!.SetPriority(action, value);
     public bool AllowRetry(string action) => actor!.AllowRetry(action);
     public bool Observe(long eventId, string partner, int trustDelta) => actor!.Observe(eventId, partner, trustDelta);

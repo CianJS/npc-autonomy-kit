@@ -36,6 +36,11 @@ struct NPCAUTONOMY_API FNpcAutonomyAction
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC", meta=(ClampMin="0")) int32 Cooldown = 1;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC") bool bNeedsConsent = false;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC") bool bAvailable = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning") FString Goal;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning") TArray<FString> Requires;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning") TArray<FString> Provides;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning") TArray<FString> Consumes;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning", meta=(ClampMin="1")) int32 Cost = 1;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FNpcAutonomyEvent, const FString&, ActionId, int64, Ticket);
@@ -56,6 +61,8 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile", meta=(ClampMin="-100", ClampMax="100")) int32 RisePerTick = 0;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") TArray<FNpcAutonomyMemory> Memories;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Profile") TArray<FNpcAutonomyAction> Actions;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning") bool bFocusSearch = false;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="NPC|Planning", meta=(ClampMin="1", ClampMax="512")) int32 MaxStates = 64;
     /** Pick the same level actor for NPCs competing for exclusive targets. */
     UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category="NPC|Profile") TObjectPtr<AActor> SharedBoard;
     /** Set to zero before BeginPlay when the game calls Step itself. */
@@ -79,6 +86,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="NPC") bool Finish(int64 RunningTicket, bool bSuccess, int32 Rating = 0);
     UFUNCTION(BlueprintCallable, Category="NPC") bool Cancel(int64 ActiveTicket);
     UFUNCTION(BlueprintCallable, Category="NPC") bool SetAvailable(const FString& Id, bool bAvailable);
+    UFUNCTION(BlueprintCallable, Category="NPC") bool SetFact(const FString& Id, bool bPresent);
     UFUNCTION(BlueprintCallable, Category="NPC") bool SetPriority(const FString& Id, int32 Priority);
     UFUNCTION(BlueprintCallable, Category="NPC") bool AllowRetry(const FString& Id);
     UFUNCTION(BlueprintCallable, Category="NPC") bool Observe(int64 EventId, const FString& Partner, int32 TrustDelta);

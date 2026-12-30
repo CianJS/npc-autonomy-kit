@@ -45,6 +45,7 @@ int main(int argc, char** argv)
     const auto close = reinterpret_cast<NakClose>(symbol("nak_close"));
     CHECK(abi && abi() == 1 && open && apply && save && close);
     NakState s{};
+    CHECK(!s.SupportsGoals());
     using Cmd = NakCommand;
     CHECK(!open(nullptr, nullptr, 0, &s) && !open("{bad", nullptr, 0, &s));
     std::ifstream profiles(argv[2]);
@@ -92,6 +93,26 @@ int main(int argc, char** argv)
     }};
     for (const auto& game : games)
     {
+        const auto planned = std::string(R"({"Game":")") + game.Name + R"(","FocusSearch":true,"Actions":[{"Id":")" +
+            game.First + R"(","Goal":"done","Consumes":["ready"],"Provides":["done"],"NeedsConsent":true},{"Id":")" +
+            game.Alt + R"(","Goal":"done","Provides":["ready"]}]})";
+        const auto planner = open(planned.c_str(), "", 0, &s);
+        CHECK(planner && s.SupportsGoals() && apply(planner, Cmd::Step, 0, 0, 0, nullptr, &s) == 1 && s.Index == 1);
+        CHECK(apply(planner, Cmd::Finish, s.Ticket, 1, 0, nullptr, &s) == 1);
+        CHECK(apply(planner, Cmd::Fact, 0, 2, 0, "ready", &s) == 0);
+        CHECK(apply(planner, Cmd::Fact, 0, 1, 0, "ready", &s) == 1);
+        CHECK(apply(planner, Cmd::Step, 1, 0, 0, nullptr, &s) == 1 && s.Index == 0 && s.Phase == 1);
+        auto pending = s.Ticket;
+        const int length = save(planner, nullptr, 0);
+        CHECK(length > 1);
+        std::vector<char> buffer(length);
+        CHECK(save(planner, buffer.data(), length) == length && close(planner) == 1);
+        const auto loaded = open(planned.c_str(), buffer.data(), 0, &s);
+        CHECK(loaded && s.Ticket != pending && s.Phase == 1);
+        CHECK(apply(loaded, Cmd::Fact, 0, 0, 0, "ready", &s) == 1 && s.Ticket == 0);
+        CHECK(apply(loaded, Cmd::Step, 2, 0, 0, nullptr, &s) == 1 && s.Index == 1);
+        CHECK(close(loaded) == 1);
+        std::cout << "NATIVE_GOAL_PASS " << game.Name << '\n';
         auto profile = Profile(game, "누리");
         auto other = Profile(game, "다미");
         CHECK(!open(profile.c_str(), "null", 1, &s));

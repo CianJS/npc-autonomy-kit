@@ -32,7 +32,8 @@ internal static unsafe class Exports
     private static State Snapshot(EngineAgent actor) => new()
     {
         Ticket = actor.Ticket, Tick = actor.Tick, LastEvent = actor.LastEventId, Phase = (int)actor.Phase,
-        Index = actor.ActionIndex, Need = actor.NeedLevel
+        Index = actor.ActionIndex, Need = actor.NeedLevel,
+        Reserved = 1 // ABI v1, bit 0: Goal fields and the Fact command are understood.
     };
 
     [UnmanagedCallersOnly(EntryPoint = "nak_abi", CallConvs = [typeof(CallConvCdecl)])]
@@ -88,6 +89,7 @@ internal static unsafe class Exports
                     6 => actor.SetPriority(Read(key), value),
                     7 => actor.AllowRetry(Read(key)),
                     8 => actor.Observe(number, Read(key), value),
+                    9 => value is 0 or 1 && actor.SetFact(Read(key), value == 1),
                     _ => false
                 };
                 *state = Snapshot(actor);

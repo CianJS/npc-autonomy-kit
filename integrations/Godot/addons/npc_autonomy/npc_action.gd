@@ -10,6 +10,12 @@ extends Resource
 @export_range(0, 2147483647) var cooldown: int = 1
 @export var needs_consent: bool
 @export var available: bool = true
+@export_group("Planning")
+@export var goal: String
+@export var requires: PackedStringArray
+@export var provides: PackedStringArray
+@export var consumes: PackedStringArray
+@export_range(1, 2147483647) var cost: int = 1
 
 
 func to_profile() -> Dictionary:
@@ -17,4 +23,5 @@ func to_profile() -> Dictionary:
 		"Id": id, "Target": target, "Partner": partner, "Priority": priority,
 		"Affinity": affinity, "Relief": relief, "Cooldown": cooldown,
 		"NeedsConsent": needs_consent, "Available": available,
+		"Goal": goal, "Requires": requires, "Provides": provides, "Consumes": consumes, "Cost": cost,
 	}

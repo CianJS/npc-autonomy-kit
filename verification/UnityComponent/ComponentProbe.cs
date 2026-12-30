@@ -83,6 +83,33 @@ public sealed class ComponentProbe : MonoBehaviour
         Check(loaded.Step(2) && resumed != 0 && resumed != started && !loaded.Finish(started, true), "load");
         Check(loaded.Finish(resumed, true, 80) && !loaded.Finish(resumed, true), "double finish");
         Check(b.Step(3) && b.ActionId == preferred && b.SetAvailable(preferred, false) && b.Ticket == 0, "withdraw target");
+        AutonomousNpc Planner()
+        {
+            var agent = Create("planner");
+            agent.Profile.FocusSearch = true;
+            var finish = agent.Profile.Actions[0];
+            var prepare = agent.Profile.Actions[1];
+            prepare.Goal = finish.Goal = "done";
+            prepare.Provides = new[] { "ready" };
+            finish.Consumes = new[] { "ready" };
+            finish.Provides = new[] { "done" };
+            return agent;
+        }
+        var planner = Planner();
+        Check(planner.Step(0) && planner.ActionId == alternate && planner.Finish(planner.Ticket, true), "prepare");
+        Check(planner.SetFact("ready", true) && planner.Step(1) && planner.ActionId == preferred, "plan step");
+        var snapshot = planner.CaptureJson();
+        var old = planner.Ticket;
+        Check(planner.Cancel(old), "release");
+        var again = Planner();
+        again.LoadJson(snapshot);
+        int stopped = 0;
+        again.ActionCancelled.AddListener((id, t) => { Check(id == preferred && t != old, "cancelled wrong goal"); stopped++; });
+        Check(!again.Consent(old, true) && again.SetFact("ready", false) && stopped == 1 && again.Ticket == 0, "stale plan");
+        Check(again.Step(2) && again.ActionId == alternate, "replan");
+        Debug.Log("UNITY_GOAL_PASS " + game);
+        Destroy(planner.gameObject);
+        Destroy(again.gameObject);
         Destroy(a.gameObject);
         Destroy(b.gameObject);
         Destroy(loaded.gameObject);

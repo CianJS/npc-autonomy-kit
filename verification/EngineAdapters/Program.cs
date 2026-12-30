@@ -2,6 +2,12 @@ using System.Text.Json;
 using Npc.Autonomy;
 using Npc.Engine;
 
+if (args is ["--crowd"])
+{
+    CrowdProbe.Run();
+    return;
+}
+
 static void Check(bool condition, string why)
 {
     if (!condition) throw new InvalidOperationException(why);
@@ -32,6 +38,39 @@ var cases = new (string Game, string First, string Alternate, string Target)[]
 
 foreach (var (game, first, alt, target) in cases)
 {
+    ActorConfig Planned() => new()
+    {
+        Game = game, Id = "planner", FocusSearch = true,
+        Actions = [
+            new() { Id = first, Goal = "done", Consumes = [target], Provides = ["done"], NeedsConsent = true, Target = target },
+            new() { Id = alt, Goal = "done", Requires = ["permission"], Provides = [target] },
+            new() { Id = "detour", Goal = "done", Provides = ["done"], Cost = 4 }
+        ]
+    };
+    using (var agent = new EngineAgent(Planned()))
+    {
+        Check(!agent.SetFact("typo", true) && agent.Step(0) && agent.ActionId == "detour", "missing permission");
+        Check(agent.Cancel(agent.Ticket) && agent.SetFact("permission", true), "change permission");
+        Check(agent.Step(1) && agent.ActionId == alt && agent.Finish(agent.Ticket, true), "cheaper preparation");
+        var prepared = RoundTrip(agent);
+        Check(prepared.Version == 2 && prepared.Facts![target] == 0, "prediction was applied to the game");
+        Check(agent.SetFact(target, true) && agent.Step(2) && agent.ActionId == first, "next step");
+        var approval = agent.Ticket;
+        var saved = RoundTrip(agent);
+        using var loaded = new EngineAgent(Planned(), save: saved);
+        Check(loaded.Phase == ActorPhase.AwaitingConsent && !loaded.Consent(approval, true), "stale ticket");
+        var current = loaded.Ticket;
+        Check(loaded.SetFact(target, false) && loaded.Ticket == 0 && !loaded.Consent(current, true), "lost prerequisite");
+        Check(loaded.Step(3) && loaded.ActionId == alt, "replan");
+        Check(agent.Consent(approval, true) && agent.Finish(agent.Ticket, true) && agent.SetFact("done", true) &&
+            agent.Step(3) && agent.Ticket == 0, "completed goal repeated");
+        var changed = Planned();
+        changed.Actions[1].Requires = [];
+        Reject(() => new EngineAgent(changed, save: saved));
+        saved.Facts![target] = 0;
+        Reject(() => new EngineAgent(Planned(), save: saved));
+        Console.WriteLine($"ENGINE_GOAL_PASS {game} path={alt}>{first} alternate=detour stale=0");
+    }
     ActorConfig Profile(string id) => new()
     {
         Game = game, Id = id, Personality = "신중함",
@@ -40,6 +79,14 @@ foreach (var (game, first, alt, target) in cases)
             new() { Id = alt, Priority = 15 }
         ]
     };
+    using (var idle = new EngineAgent(Profile("offscreen")))
+    {
+        Check(idle.SetAvailable(first, false) && idle.SetAvailable(alt, false), "close");
+        Check(idle.Step(0) && idle.Step(25) && idle.Ticket == 0 && idle.Tick == 25, "time stopped");
+        Check(idle.SetAvailable(first, true) && idle.Step(26) && idle.ActionId == first, "wake");
+        Check(idle.Consent(idle.Ticket, false) && idle.Step(27) && idle.Ticket == 0, "ignored refusal");
+        Check(idle.AllowRetry(first) && idle.Step(28) && idle.ActionId == first, "retry did not wake");
+    }
     var board = new WorkBoard();
     var config = Profile("누리");
     using var npc = new EngineAgent(config, board);
@@ -53,6 +100,7 @@ foreach (var (game, first, alt, target) in cases)
     Check(other.Step(0) && other.ActionId == alt, "two NPCs got the same target");
     Check(other.Cancel(other.Ticket), "cancel");
     var waiting = RoundTrip(npc);
+    Check(waiting.Version == 1 && waiting.Facts == null && waiting.Actions.All(a => a.Step == null), "legacy profile changed");
     Reject(() => new EngineAgent(Profile("누리"), board, waiting));
     Check(npc.Consent(asking, false) && !npc.Consent(asking, true) && board.OwnerOf(target) == null, "denial");
     Check(npc.SetAvailable(first, false) && npc.SetAvailable(first, true), "availability change");

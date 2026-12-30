@@ -65,6 +65,8 @@ $run = Start-Process -FilePath "$work/Build/$player" -WorkingDirectory "$work/Bu
 if (!$run.WaitForExit(90000)) { $run.Kill($true); throw 'Player timeout' }
 $marker = Select-String -LiteralPath "$work/player.log" -SimpleMatch 'NPC_COMPONENT_PASS games=7 inspector=true save=true stale=0'
 $games = @(Select-String -LiteralPath "$work/player.log" -Pattern '^TRANSITION_PASS ')
-if ($run.ExitCode -or !$marker -or $games.Count -ne 7) { throw "Player verification failed. See $work/player.log" }
+$goals = @(Select-String -LiteralPath "$work/player.log" -Pattern '^UNITY_GOAL_PASS ')
+if ($run.ExitCode -or !$marker -or $games.Count -ne 7 -or $goals.Count -ne 7) { throw "Player verification failed. See $work/player.log" }
+$goals.Line
 $games.Line
 $marker.Line
