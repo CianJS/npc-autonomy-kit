@@ -129,18 +129,22 @@ public sealed class DialogueService
 
     public async Task<DialogueResult> ReplyAsync(DialoguePrompt prompt, string fallback,
         CancellationToken cancellationToken = default)
+        => await ReplyAsync(prompt, fallback, cancellationToken, null).ConfigureAwait(false);
+
+    internal Task<DialogueResult> ReplyAsync(DialoguePrompt prompt, string fallback,
+        CancellationToken cancellationToken, DialogueActivity? activity)
     {
         ArgumentNullException.ThrowIfNull(prompt);
         ArgumentException.ThrowIfNullOrWhiteSpace(fallback);
-        return await ProduceAsync(prompt, fallback, _timeout, cancellationToken).ConfigureAwait(false);
+        return ProduceAsync(prompt, fallback, _timeout, cancellationToken, activity);
     }
 
     // 생성 대화에는 미리 작성한 대사를 요구하지 않는다. 실패한 턴은 표시 단계에서 버린다.
-    internal Task<DialogueResult> SpeakAsync(DialoguePrompt prompt, int timeout, CancellationToken token) =>
-        ProduceAsync(prompt, string.Empty, timeout, token);
+    internal Task<DialogueResult> SpeakAsync(DialoguePrompt prompt, int timeout, CancellationToken token, DialogueActivity activity) =>
+        ProduceAsync(prompt, string.Empty, timeout, token, activity);
 
     private async Task<DialogueResult> ProduceAsync(DialoguePrompt prompt, string fallback, int timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, DialogueActivity? activity)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (_model == null) return new(fallback, DialogueSource.Disabled);
@@ -178,7 +182,10 @@ public sealed class DialogueService
                 // stop은 스레드 풀에서 나중에 취소되므로 준비가 먼저 끝날 수 있다. 호출자가 이미 떠난 요청은 원래 조건으로 직접 걸러 낸다.
                 if (cancellationToken.IsCancellationRequested || expired.IsCancellationRequested || timer.ElapsedMilliseconds >= timeout)
                     return new DialogueResult(fallback, DialogueSource.Timeout);
-                var line = await _model.GenerateAsync(prompt, stop.Token).ConfigureAwait(false);
+                string? line;
+                if (activity != null) activity.Generating = true;
+                try { line = await _model.GenerateAsync(prompt, stop.Token).ConfigureAwait(false); }
+                finally { if (activity != null) activity.Generating = false; }
                 return prompt.Accepts(line) ? new DialogueResult(line!, DialogueSource.Model)
                     : new DialogueResult(fallback, DialogueSource.Invalid);
             }

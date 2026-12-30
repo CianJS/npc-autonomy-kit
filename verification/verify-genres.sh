@@ -31,7 +31,7 @@ if [[ "$flavor" == portable ]]; then
     dest="$work/tests"
     mkdir -p "$dest/lib"
     cp "$lib/Npc.Autonomy.dll" "$dest/lib/"
-    cp global.json tests/Npc.Decision.Tests/{Affordance,Agent,CompactSave,Conversation,Cooperation,Decider,Dialogue,Experience,Integrity,Memory,PartnerReason,Persona,PromiseBook,ReactionScene,Recollection,ReleaseSave,Scheduling,SharedAgenda,SpeechContext,SpeechFact,SpeechPreparation,SpeechScheduler,SpeechTurn,State,Strategy,StrategyMemory,StrategyRun,Takeover,WakeSchedule}Tests.cs "$dest/"
+    cp global.json tests/Npc.Decision.Tests/{Affordance,Agent,CompactSave,Conversation,Cooperation,Decider,Dialogue,DialogueDisplay,Experience,Integrity,Memory,PartnerReason,Persona,PromiseBook,ReactionScene,Recollection,ReleaseSave,Scheduling,SharedAgenda,SpeechContext,SpeechFact,SpeechPreparation,SpeechScheduler,SpeechTurn,State,Strategy,StrategyMemory,StrategyRun,Takeover,WakeSchedule}Tests.cs "$dest/"
     cp tests/Npc.Decision.Tests/agent-v1.json "$dest/"
     cp samples/Inn/SharedShift.cs samples/Conversation/{OwnPlan,Partner,Reason}Scene.cs "$dest/"
     sed -e "s|<TargetFramework>net10.0|<TargetFramework>$tfm|" \
@@ -56,7 +56,7 @@ for game in samples/Ports/*; do
     dest="$work/$name"
     mkdir -p "$dest/lib"
     cp "$lib"/Npc.*.dll "$dest/lib/"
-    cp "$game/"*.cs verification/PortSave.cs verification/PortScenarios.cs verification/PartnerScenarios.cs verification/StrategyScenarios.cs global.json "$dest/"
+    cp "$game/"*.cs samples/Inn/PromiseShift.cs verification/PortSave.cs verification/PortScenarios.cs verification/PartnerScenarios.cs verification/StrategyScenarios.cs global.json "$dest/"
     cat > "$dest/PortCheck.cs" <<EOF
 public static class PortCheck {
     public static void Main() {
@@ -64,6 +64,19 @@ public static class PortCheck {
             throw new System.Exception("Expected $tfm, got " + System.Environment.Version);
         ${name}Port.Main();
         PortScenarios.Verify("$name", ${name}Port.Duties);
+        var actions = ${name}Port.Duties(100);
+        foreach (bool outgoing in new[] { false, true })
+        foreach (var end in new[] { Npc.Autonomy.DealEnd.Kept, Npc.Autonomy.DealEnd.Broken, Npc.Autonomy.DealEnd.Excused }) {
+            Inn.PromiseShift.Result Play(bool load) => Inn.PromiseShift.Play("$name", actions[0].Id, actions[1].Id, actions[1].TargetId, outgoing, end, load);
+            var result = Play(false);
+            bool kept = end == Npc.Autonomy.DealEnd.Kept;
+            bool broken = end == Npc.Autonomy.DealEnd.Broken;
+            if (result != Play(true) || result.Before != actions[outgoing ? 1 : 0].Id ||
+                result.After != actions[kept || outgoing && !broken ? 1 : 0].Id ||
+                result.Trust != (kept ? 70 : broken ? 30 : 50) || result.Effects != (kept ? 1 : 0))
+                throw new System.Exception("Promise and personality diverged: " + result);
+        }
+        System.Console.WriteLine("PROMISE_SHIFT_PASS $name paths=6 restored=6");
     }
 }
 EOF
@@ -110,6 +123,9 @@ for game in samples/Ports/*; do
     grep -a -o "^REUSE_PASS $name provider=scripted effects=9 reused=2 forgotten=2 provider_calls=1" "$dest/play.log" >> "$work/reused"
     grep -a -o "^PLAN_PASS $name effects=3 provider_calls=0" "$dest/play.log" >> "$work/planned"
     grep -a -o "^RETRY_PASS $name permutations=2 repeated=0 alternatives=2 provider_calls=0" "$dest/play.log" >> "$work/retries"
+    grep -Fxq "PROMISE_SHIFT_PASS $name paths=6 restored=6" "$dest/play.log"
+    grep -Fxq "SEARCH_PASS $name no_route=1 budget=1" "$dest/play.log"
+    grep -Fxq "FOCUS_PASS $name independent=8 steps=3" "$dest/play.log"
     sources > "$work/after"
     diff -u "$work/before" "$work/after"
     (cd "$lib" && sha256sum -c "$work/hashes" --quiet)

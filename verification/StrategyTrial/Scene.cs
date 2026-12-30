@@ -99,6 +99,9 @@ internal sealed class Scene
 
     public Plan Decide(NpcAgent npc, Opportunity[] options) => npc.Decide(options, _facts);
 
+    public StrategyInput Inspect(NpcAgent npc) => new(Decide(npc, Regular), GoalId, _offered,
+        f => _bound.LabelOf(f, name => _case.Names[name]));
+
     public Asked Ask(NpcAgent npc, Opportunity[] options, StrategyAdvisor advisor, bool spareTime = true, StrategyMemory? memory = null)
     {
         long begin = Stopwatch.GetTimestamp();

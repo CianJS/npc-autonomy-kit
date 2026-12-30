@@ -122,6 +122,42 @@ public static class StrategyScenarios
         }
 
         var steps = Steps(jobs);
+        void CheckSearch(int limit, StrategyPrimitive[] offered, StrategySearchFailure expected)
+        {
+            using var local = new StrategyAdvisor(planWhenDeferred: true);
+            using var worker = new NpcAgent("worker");
+            var plan = worker.Decide(Steps(jobs, maxStates: limit), World(0));
+            var request = local.TryRequest(worker, plan, GoalId, offered, fact => fact);
+            Must(request != null && request.Ready.Wait(8000) && request.FromPlanner &&
+                request.Problem.Impasse == PlanImpasse.NoRoute && request.Outcome == StrategyOutcome.NoIdea &&
+                request.SearchFailure == expected && request.Steps.Count == 0, "missing search reason " + expected);
+        }
+        CheckSearch(64, new[] { primitives[0], primitives[2] }, StrategySearchFailure.NoRoute);
+        CheckSearch(1, primitives, StrategySearchFailure.BudgetExhausted);
+        Console.WriteLine($"SEARCH_PASS {game} no_route=1 budget=1");
+        void CheckFocus()
+        {
+            using var worker = new NpcAgent("worker");
+            using var queue = new CpuStrategyQueue();
+            var world = World(0);
+            var many = primitives.ToList();
+            for (int i = 0; i < 8; i++)
+            {
+                var name = "unrelated" + i;
+                world[name] = 0;
+                many.Add(new StrategyPrimitive(name, null, name, new PlanStep(
+                    new[] { new FactRange(name, 0, 0) }, new[] { new FactChange(name, 1, true) })));
+            }
+            var goal = steps[0].Goal with { Aim = steps[0].Goal.Aim! with { FocusSearch = true } };
+            Must(queue.TryEnqueue(worker, () => new StrategyInput(worker.Decide(steps.Select(o => o with { Goal = goal }).ToArray(), world),
+                GoalId, many, fact => fact)), "could not queue CPU search");
+            Must(queue.Step(0, false) == null && queue.Waiting == 1, "used a busy frame");
+            var request = queue.Step(1, true);
+            Must(request != null && request.Ready.Wait(8000) && request.Problem.Candidates.Count == many.Count &&
+                request.Steps.Select(p => p.Id).SequenceEqual(wanted), "lost route in a busy world");
+            Console.WriteLine($"FOCUS_PASS {game} independent=8 steps=3");
+        }
+        CheckFocus();
         Stuck(PlanImpasse.NoRoute, Ask(steps, World(0)));
         Stuck(PlanImpasse.BudgetExhausted, Ask(Steps(jobs, maxSteps: 1), World(1)));
         Stuck(PlanImpasse.BudgetExhausted, Ask(Steps(jobs, maxStates: 1), World(1)));

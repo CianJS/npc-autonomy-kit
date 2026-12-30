@@ -282,7 +282,10 @@ public sealed class SpeechTurnTests
             var turn = a.TryBeginSpeech(chat, Scene, service, timeoutMilliseconds: 100)!;
             await turn.Ready;
             Assert.Equal(expected, turn.Source);
+            var display = new DialogueDisplaySettings { ShowResponseTime = true };
+            Assert.Equal(default, turn.GetDisplay(display));
             Assert.False(a.TryPresentSpeech(turn, chat, Scene, out _));
+            Assert.Equal(default, turn.GetDisplay(display));
         }
         finally { slow.Gate.SetResult("늦었어요."); }
         if (pending != null) Assert.Equal(DialogueSource.Model, (await pending).Source);

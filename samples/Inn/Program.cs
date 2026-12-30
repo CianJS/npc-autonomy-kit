@@ -7,6 +7,16 @@ using Npc.LocalLlm;
 bool greet = args.Contains("--greet");
 bool share = args.Contains("--share");
 bool verify = args.Contains("--verify");
+if (args.Contains("--promise"))
+{
+    foreach (bool outgoing in new[] { false, true })
+    foreach (var end in new[] { DealEnd.Kept, DealEnd.Broken, DealEnd.Excused })
+    {
+        var result = PromiseShift.Play("Inn", "혼자 서빙", "함께 서빙", "홀", outgoing, end, reload: true);
+        Console.WriteLine($"{(outgoing ? "협업 선호" : "혼자 선호")} {end}  {result.Before} → {result.After}  신뢰 {result.Trust}  완료 {result.Effects}회");
+    }
+    return;
+}
 int port = Array.IndexOf(args, "--model");
 #if LOCAL_DIALOGUE
 using var local = port < 0 ? null : new LlamaCppModel(int.Parse(args[port + 1]));

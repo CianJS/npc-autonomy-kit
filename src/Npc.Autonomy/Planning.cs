@@ -20,7 +20,11 @@ public sealed record PlanStep(IReadOnlyList<FactRange> Requires, IReadOnlyList<F
 /// 관찰한 사실이 Done을 모두 만족하면 이룬 목표. Need가 있으면 그 욕구가 급할 때만 좇는다.
 /// 경로는 MaxSteps단계까지, 한 판단에서 MaxStates개 상태까지만 찾는다.
 /// </summary>
-public sealed record Aim(IReadOnlyList<FactRange> Done, string? Need = null, int MaxSteps = 8, int MaxStates = 512);
+public sealed record Aim(IReadOnlyList<FactRange> Done, string? Need = null, int MaxSteps = 8, int MaxStates = 512)
+{
+    /// <summary>독립된 업무가 많은 목표에서 준비 행동까지 역추적해 탐색 범위를 줄인다. 기본값은 끔.</summary>
+    public bool FocusSearch { get; init; }
+}
 
 /// <summary>경로를 실제로 찾아본 목표가 막힌 까닭.</summary>
 public enum PlanImpasse
@@ -159,7 +163,9 @@ public sealed partial class NpcAgent
         var again = offered == null || offered.Goal.Id != goal.Id ? null
             : offered.Incident?.EventId != held!.CauseEventId ? Gate(offered, input).Status == Eligibility.Allowed ? offered : null
             : offered.Incident == null ? offered : null;
-        var route = Search(aim, input.Facts, steps, Left, Held, again);
+        // 이어서 하는 일은 첫 비용이 0일 수 있으므로 기존 동점 처리까지 보존한다.
+        var search = aim.FocusSearch && held == null ? Relevant(aim, input.Facts, steps) : steps;
+        var route = Search(aim, input.Facts, search, Left, Held, again, out _);
         // 쓸 수 있는 단계가 하나도 없으면 찾아본 것이 아니라 게임이 허용하지 않은 것이다.
         return route.Impasse != null && (waiting || steps.Length == 0) ? route with { Impasse = null } : route;
     }
@@ -173,41 +179,87 @@ public sealed partial class NpcAgent
             { GoalUntil = Deadline(option), CauseEventId = option.Incident?.EventId };
     }
 
-    internal static readonly IStrategyModel PrimitivePlanner = new LocalPlanner();
-
     // 사물까지 펼친 뒤의 추가 행동에 기존 탐색을 적용한다. 게임이나 NPC를 작업 스레드에서 읽지 않는다.
-    private sealed class LocalPlanner : IStrategyModel
+    internal static StrategyRequest.Answer PlanPrimitives(StrategyProblem problem, int maxStates, CancellationToken token)
     {
-        public Task<IReadOnlyList<int>?> ProposeAsync(StrategyProblem problem, CancellationToken cancellationToken)
+        token.ThrowIfCancellationRequested();
+        var goal = new Goal(problem.GoalId, 0);
+        var options = problem.Candidates.Select(i => problem.Primitives[i])
+            .Select((p, i) => new Opportunity(i.ToString("D2", CultureInfo.InvariantCulture), p.TargetId,
+                goal, _ => Evaluation.Block("preview")) { Step = p.Step })
+            .ToArray();
+        var aim = problem.Aim with
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var goal = new Goal(problem.GoalId, 0);
-            var options = problem.Candidates.Select(i => problem.Primitives[i])
-                .Select((p, i) => new Opportunity(i.ToString("D2", CultureInfo.InvariantCulture), p.TargetId,
-                    goal, _ => Evaluation.Block("preview")) { Step = p.Step })
-                .ToArray();
-            var aim = problem.Aim with
-            {
-                MaxStates = Math.Min(64, problem.Aim.MaxStates),
-                MaxSteps = Math.Min(StrategyProblem.MaxSteps, problem.Aim.MaxSteps)
-            };
-            var path = Search(aim, problem.Facts, options, o => o.Step!.Cost, _ => false, null);
-            cancellationToken.ThrowIfCancellationRequested();
-            var order = path.Steps.Select(id => problem.Candidates[int.Parse(id, CultureInfo.InvariantCulture)]).ToArray();
-            // 평소 계획기는 경계값을 잘라도 되지만 전략은 모든 효과를 정확히 확인할 수 있어야 한다.
-            if (order.Length > 0 && new StrategyPath(aim, order.Select(i => problem.Primitives[i]).ToArray())
-                .Judge(0, problem.Facts) != PathFlaw.None) order = Array.Empty<int>();
-            return Task.FromResult<IReadOnlyList<int>?>(order);
+            MaxStates = Math.Min(maxStates, problem.Aim.MaxStates),
+            MaxSteps = Math.Min(StrategyProblem.MaxSteps, problem.Aim.MaxSteps)
+        };
+        if (aim.FocusSearch) options = Relevant(aim, problem.Facts, options);
+        var path = Search(aim, problem.Facts, options, o => o.Step!.Cost, _ => false, null, out int spent);
+        token.ThrowIfCancellationRequested();
+        if (path.Impasse is { } why)
+            return new(StrategyOutcome.NoIdea, [], why == PlanImpasse.BudgetExhausted
+                ? StrategySearchFailure.BudgetExhausted : StrategySearchFailure.NoRoute);
+        StrategyRequest.Answer? Checked(Route route)
+        {
+            var steps = route.Steps.Select(id => problem.Primitives[problem.Candidates[int.Parse(id, CultureInfo.InvariantCulture)]]).ToArray();
+            return steps.Length > 0 && new StrategyPath(aim, steps).Judge(0, problem.Facts) == PathFlaw.None
+                ? new(StrategyOutcome.Proposed, Array.AsReadOnly(steps)) : null;
         }
+        if (Checked(path) is { } found) return found;
+        // 평소 탐색은 조건에 없는 부수 효과를 생략한다. 검증에서 막힌 경우에만 남은 예산으로 그 값까지 추적한다.
+        if (aim.FocusSearch && spent < aim.MaxStates)
+        {
+            var exact = Search(aim with { MaxStates = aim.MaxStates - spent }, problem.Facts, options,
+                o => o.Step!.Cost, _ => false, null, out _, exact: true);
+            token.ThrowIfCancellationRequested();
+            if (exact.Impasse == PlanImpasse.BudgetExhausted)
+                return new(StrategyOutcome.NoIdea, [], StrategySearchFailure.BudgetExhausted);
+            if (Checked(exact) is { } repaired) return repaired;
+        }
+        return new(StrategyOutcome.NoIdea, [], StrategySearchFailure.InvalidPath);
+    }
+
+    // 조건을 바꿀 수 있는 모든 생산자를 남긴다. 가감은 원래 값이 있어야 하고 정수 범위에도 들어야 한다.
+    private static Opportunity[] Relevant(Aim aim, IReadOnlyDictionary<string, int> facts, Opportunity[] steps)
+    {
+        if (steps.Length < 2) return steps;
+        var written = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var option in steps)
+            foreach (var effect in option.Step!.Effects) written.Add(effect.Fact);
+        var needed = new HashSet<string>(aim.Done.Select(r => r.Fact), StringComparer.Ordinal);
+        var keep = new bool[steps.Length];
+        int before, count = 0;
+        do
+        {
+            before = needed.Count;
+            for (int i = 0; i < steps.Length; i++)
+            {
+                if (keep[i]) continue;
+                var step = steps[i].Step!;
+                if (!step.Effects.Any(e => needed.Contains(e.Fact))) continue;
+                if (step.Requires.Any(r => !written.Contains(r.Fact) &&
+                    (!facts.TryGetValue(r.Fact, out int v) || v < r.Min || v > r.Max))) continue;
+                keep[i] = true;
+                count++;
+                foreach (var range in step.Requires) needed.Add(range.Fact);
+                foreach (var change in step.Effects)
+                    if (!change.Set) needed.Add(change.Fact);
+            }
+        } while (needed.Count != before);
+        return count == steps.Length ? steps : steps.Where((_, i) => keep[i]).ToArray();
     }
 
     // 비용이 작은 상태부터 펼친다. 조건에 나오지 않는 사실은 상태를 늘리지 않도록 무시한다.
     // 사건 하나에는 한 번만 나설 수 있으므로 한 경로도 같은 사건을 두 번 쓰지 않는다. again은 하던 일을 되풀이할 때의 후보다.
     private static Route Search(Aim aim, IReadOnlyDictionary<string, int> facts, Opportunity[] steps,
-        Func<Opportunity, long> firstCost, Func<Opportunity, bool> held, Opportunity? again)
+        Func<Opportunity, long> firstCost, Func<Opportunity, bool> held, Opportunity? again, out int expanded, bool exact = false)
     {
+        expanded = 0;
         var slot = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var range in aim.Done.Concat(steps.SelectMany(o => o.Step!.Requires))) slot.TryAdd(range.Fact, slot.Count);
+        if (exact)
+            foreach (var change in steps.SelectMany(o => o.Step!.Effects))
+                if (!change.Set) slot.TryAdd(change.Fact, slot.Count);
         var start = new int?[slot.Count];
         foreach (var pair in slot) if (facts.TryGetValue(pair.Key, out int value)) start[pair.Value] = value;
         bool Met(IReadOnlyList<FactRange> ranges, int?[] state) =>
@@ -221,7 +273,6 @@ public sealed partial class NpcAgent
         var open = new SortedSet<Node>(Cheapest) { new(start, null, null, 0, true, 0, null) };
         // 비싸도 단계가 적거나 사건을 덜 쓴 길은 남겨야 그 뒤의 경로를 놓치지 않는다.
         var seen = new Dictionary<string, Node>(StringComparer.Ordinal);
-        int expanded = 0;
         bool cut = false;
         while (open.Min is { } node)
         {
@@ -244,20 +295,28 @@ public sealed partial class NpcAgent
                 cut |= next.Length != 0;
                 continue;
             }
-            if (expanded++ == aim.MaxStates) return new("plan_budget", Array.Empty<string>(), PlanImpasse.BudgetExhausted);
+            if (expanded == aim.MaxStates) return new("plan_budget", Array.Empty<string>(), PlanImpasse.BudgetExhausted);
+            expanded++;
             node.Earlier = earlier;
             seen[key] = node;
             foreach (var option in next)
             {
                 var spent = Spends(option, node) is not { } cause ? node.Spent : node.Spent == null ? [cause] : [.. node.Spent, cause];
                 var after = (int?[])node.Facts.Clone();
+                bool valid = true;
                 foreach (var change in option.Step!.Effects)
                 {
                     if (!slot.TryGetValue(change.Fact, out int at)) continue;
                     if (change.Set) after[at] = change.Value;
-                    // 모르는 사실에 더해도 여전히 모른다.
-                    else if (after[at] is { } old) after[at] = (int)Math.Clamp((long)old + change.Value, int.MinValue, int.MaxValue);
+                    else if (after[at] is { } old)
+                    {
+                        long value = (long)old + change.Value;
+                        if (exact && (value < int.MinValue || value > int.MaxValue)) { valid = false; break; }
+                        after[at] = (int)Math.Clamp(value, int.MinValue, int.MaxValue);
+                    }
+                    else if (exact) { valid = false; break; }
                 }
+                if (!valid) continue;
                 open.Add(new(after, node, option.Id, node.Cost + (node.Depth == 0 ? firstCost(option) : option.Step.Cost),
                     node.Depth == 0 ? !held(option) : node.Detour, node.Depth + 1, spent));
             }

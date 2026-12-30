@@ -104,6 +104,7 @@ public sealed partial class NpcAgent : IDisposable
     public TrustMap Trust { get; private set; }
     public EmotionState Emotions { get; private set; }
     public string Id => Execution.NpcId;
+    internal bool IsDisposed => _disposed;
     public long Tick => Execution.Tick;
     public ExecutionState Execution => _runner.State;
     public Guid CurrentToken => _disposed ? Guid.Empty : _runner.CurrentToken;
