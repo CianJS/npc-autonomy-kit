@@ -42,6 +42,8 @@ var _source: Npc
 var _model: Node
 var _request: Array = []
 var _panel: PanelContainer
+var _bound_label: Label
+var _using_bubble := false
 var _body: Label
 var _header: Label
 var _waiting := false
@@ -139,8 +141,13 @@ func _show(text: String) -> void:
 func _render(force: bool) -> void:
 	var indicator: int = _actor.Indicator() if _model and show_model_indicator else 0
 	var elapsed: int = _actor.ResponseTime() if _model and show_response_time else -1
-	if not force and _indicator == indicator and _elapsed == elapsed:
+	var use_bubble := not is_instance_valid(text_label) and default_bubble
+	if not force and _indicator == indicator and _elapsed == elapsed and _bound_label == text_label and _using_bubble == use_bubble:
 		return
+	if _bound_label != text_label:
+		_clear_label(_bound_label)
+		_bound_label = text_label
+	_using_bubble = use_bubble
 	_indicator = indicator
 	_elapsed = elapsed
 	var status := ["", "Local AI …", "Local AI"][indicator] as String
@@ -160,7 +167,7 @@ func _render(force: bool) -> void:
 	if is_instance_valid(portrait_view):
 		portrait_view.set_meta(OWNER, get_instance_id())
 		portrait_view.texture = portrait if showing else null
-	if not is_instance_valid(text_label) and default_bubble:
+	if _using_bubble:
 		if not _panel:
 			_make_bubble()
 		_header.text = speaker + "    " + status
@@ -169,6 +176,8 @@ func _render(force: bool) -> void:
 		_panel.visible = _body.visible or indicator != 0
 		_panel.reset_size()
 		_place_bubble()
+	elif _panel:
+		_panel.hide()
 	dialogue_changed.emit(_source, speaker, _line, indicator, elapsed)
 
 
@@ -176,6 +185,12 @@ func _write(label: Label, text: String) -> void:
 	if is_instance_valid(label):
 		label.set_meta(OWNER, get_instance_id())
 		label.text = text
+
+
+func _clear_label(label: Label) -> void:
+	if is_instance_valid(label) and label.get_meta(OWNER, 0) == get_instance_id():
+		label.text = ""
+		label.remove_meta(OWNER)
 
 
 func hide_line() -> void:
@@ -191,10 +206,10 @@ func hide_line() -> void:
 	set_process(false)
 	if _panel:
 		_panel.hide()
-	for label in [text_label, speaker_label, status_label]:
-		if is_instance_valid(label) and label.get_meta(OWNER, 0) == get_instance_id():
-			label.text = ""
-			label.remove_meta(OWNER)
+	for label in [_bound_label, speaker_label, status_label]:
+		_clear_label(label)
+	_bound_label = null
+	_using_bubble = false
 	if is_instance_valid(portrait_view) and portrait_view.get_meta(OWNER, 0) == get_instance_id():
 		portrait_view.texture = null
 		portrait_view.remove_meta(OWNER)
@@ -221,6 +236,8 @@ func _make_bubble() -> void:
 	_panel = PanelContainer.new()
 	_panel.name = "SpeechBubble"
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# A wrapped label can initially report one line per character until its width settles.
+	_panel.minimum_size_changed.connect(_panel.reset_size)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("171e2cf2")
 	style.set_corner_radius_all(10)
@@ -237,11 +254,12 @@ func _make_bubble() -> void:
 	stack.add_child(_header)
 	_body = Label.new()
 	_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_body.custom_minimum_size.x = clampf(get_viewport().get_visible_rect().size.x - 48, 48, 290)
 	stack.add_child(_body)
 
 
 func _place_bubble() -> void:
-	if not _panel or (_line.is_empty() and _indicator == 0):
+	if not _using_bubble or not _panel or (_line.is_empty() and _indicator == 0):
 		return
 	var bounds := get_viewport().get_visible_rect().size
 	_body.custom_minimum_size.x = clampf(bounds.x - 48, 48, 290)

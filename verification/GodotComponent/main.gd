@@ -196,8 +196,24 @@ func verify_binding() -> void:
 	assert(text.text == "" and nameplate.text == "" and other.step(1) and other.ticket() == 0)
 	var bubble := Dialogue.new()
 	other.add_child(bubble)
-	bubble.show_line("반가워요.")
-	assert(bubble._panel.visible and bubble._body.text == "반가워요.")
+	var line := "해바라기 심는 걸 도와드릴게요."
+	bubble.show_line(line)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert(bubble._panel.visible and bubble._body.text == line)
+	assert(bubble._panel.size == bubble._panel.get_combined_minimum_size(), "oversized bubble")
+	bubble.text_label = text
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert(not bubble._panel.visible and text.text == line, "old bubble covers the new label")
+	bubble.text_label = null
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert(bubble._panel.visible and text.text == "", "stale custom text")
+	bubble.default_bubble = false
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert(not bubble._panel.visible, "bubble was disabled")
 	bubble.end_conversation()
 	assert(not bubble._panel.visible)
 	second.free()
@@ -209,7 +225,7 @@ func verify_binding() -> void:
 
 
 func verify() -> void:
-	verify_binding()
+	await verify_binding()
 	verify_lifecycle()
 	var cases := FileAccess.get_file_as_string("res://Games.txt").strip_edges().split("\n")
 	assert(cases.size() == 7)
