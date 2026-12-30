@@ -1,12 +1,166 @@
 # NPC Autonomy Kit
 
-**NPC가 경험을 기억하고, 스스로 할 일을 고르고, 동료와 협력하게 만드는 C# 라이브러리입니다.** 전투가 없는 게임에도 쓸 수 있고, 기본 행동에는 언어 모델이 필요 없습니다.
+**NPC가 경험을 기억하고, 상황에 맞춰 할 일을 바꾸고, 동료와 협력하도록 돕는 C# 라이브러리입니다.** 전투가 없는 게임에도 쓸 수 있습니다. 기본 판단은 모델 없이 동작하고, 대화 생성에는 로컬 LLM을 연결할 수 있습니다.
 
-[1.0.0 다운로드](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) · [English quick start](README.en.md) · [게임에 연결하기](docs/ports.md) · [생성 대화](docs/conversation.md) · [이슈 등록](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose) · [기여하기](CONTRIBUTING.md) · [MIT](LICENSE.md)
+[플레이 화면](#장르별-플레이-화면) · [빠른 시작](#빠른-시작) · [현재 성능](#현재-성능) · [엔진별 설치](#내-게임에-넣기) · [English](README.en.md) · [이슈 등록](https://github.com/CianJS/npc-autonomy-kit/issues/new/choose) · [기여하기](CONTRIBUTING.md) · [MIT](LICENSE.md)
 
-> **[공개판은 v1.0.0](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0)입니다.** `main`의 1.0 개선판은 직접 빌드하는 패키지 버전 `1.0.1`입니다. 별도 NuGet 피드와 캐시를 사용하고 기존 저장을 백업하세요. 새 기능을 쓴 스키마 3 저장은 공개판에서 열리지 않습니다. [빌드와 저장 호환성](docs/release-1.0.1.md) · [남은 검증 항목](docs/integration-1.0.md)
+## 장르별 플레이 화면
 
-여관 주인이 쟁반을 들고 나오면 직원 누리가 손님을 맞습니다. 주인이 먼저 손님을 맞으면 누리는 빈 그릇을 치웁니다. 혼자 몇 번 더 상을 나른 누리가 도와 달라고 했을 때 계속 거절하면, 이번엔 **“그럼 계산대에서 장부 보면서 셈만 받아 주실래요?”** 하고 제안합니다.
+[직접 플레이하기](samples/UnityPlay/README.md) · [RPG](#rpg) · [생활 시뮬레이션](#생활-시뮬레이션) · [카페 경영](#카페-경영) · [스포츠](#스포츠) · [리듬](#리듬) · [전쟁 RTS](#전쟁-rts) · [생존](#생존)
+
+**Unity 6 샘플 게임 7개**에 NPC Autonomy Kit 1.0.1을 연결하고 키보드와 마우스 입력을 재생하며 게임 카메라로 녹화했습니다. 키트가 NPC의 행동을 고릅니다. 대사가 필요하면 로컬 모델을 연결할 수 있습니다. 이름 옆 `Local AI` 아이콘은 답을 기다리는 동안 돌다가 대사가 뜨면 체크 표시로 바뀝니다. 게임에서는 [작동 표시와 응답 시간](docs/gameplay/README.md#대화-표시-설정)을 각각 켜고 끌 수 있습니다.
+
+### RPG
+
+치료를 거절하자 동료 리엔이 물약을 가져다 놓습니다. 체력은 17로 유지되고, 플레이어가 직접 물약을 마신 순간에만 35로 오릅니다.
+
+<a href="docs/gameplay/rpg.gif"><img src="docs/gameplay/rpg.gif" alt="리엔은 치료를 강행하지 않고 물약을 전달합니다. 물약을 쓸 시점은 플레이어가 정합니다." width="600"></a>
+
+<details>
+<summary>같은 장면에서 치료를 수락하면 어떻게 될까요?</summary>
+
+리엔이 바로 치료해 체력이 17에서 40으로 회복됩니다. 물약은 소모하지 않습니다.
+
+<a href="docs/gameplay/rpg-accept.gif"><img src="docs/gameplay/rpg-accept.gif" alt="치료 수락 후 체력이 40까지 회복되는 게임 화면" width="600"></a>
+
+</details>
+
+### 생활 시뮬레이션
+
+빌린 삽을 돌려주지 않고 씨앗을 부탁하면 아라는 자기 꽃부터 돌봅니다. 삽을 돌려주고 다시 부탁하자, 이번에는 씨앗을 건넵니다.
+
+<a href="docs/gameplay/life.gif"><img src="docs/gameplay/life.gif" alt="같은 라운드에서 신뢰가 회복되자 아라가 같은 부탁에 다르게 반응합니다." width="600"></a>
+
+### 카페 경영
+
+주전자가 과열되면 누리가 커피 추출을 멈추고 컵 세 개를 씻습니다. 그동안 플레이어가 주전자를 고치면 누리가 추출대로 돌아와 주문 두 잔을 마칩니다.
+
+<a href="docs/gameplay/cafe.gif"><img src="docs/gameplay/cafe.gif" alt="누리가 주전자 고장을 보고 컵을 씻은 뒤 다시 커피를 내립니다." width="600"></a>
+
+### 스포츠
+
+플레이어가 9번 선수를 빈 공간으로 움직이자 수비에 막힌 7번 준이 패스합니다. 공을 받은 플레이어가 슛을 성공시켜 12대 10에서 14대 10이 됩니다.
+
+<a href="docs/gameplay/sports.gif"><img src="docs/gameplay/sports.gif" alt="준이 수비수 너머 빈 곳으로 패스하고, 9번이 공을 받아 득점합니다." width="600"></a>
+
+### 리듬
+
+플레이어가 두 박자로 신호를 보내면 드러머 비트가 합류합니다. 비트가 박자를 잡아 주는 동안 플레이어가 여덟 번의 입력을 모두 맞혀 콤보를 완성합니다.
+
+<a href="docs/gameplay/rhythm.gif"><img src="docs/gameplay/rhythm.gif" alt="기타로 시작한 연주에 드럼이 합류하고, 플레이어가 박자를 맞출 때마다 콤보가 오릅니다." width="600"></a>
+
+### 전쟁 RTS
+
+플레이어가 전차 3대를 북쪽으로 보내 적 자주포를 집중 공격합니다. 공격 헬기 조종사 서린은 전차가 떠난 남쪽 길로 날아가 적 기갑 차량 3대를 격파합니다. 전차를 남쪽으로 보내면 서린은 북쪽을 엄호합니다.
+
+<a href="docs/gameplay/strategy.gif"><img src="docs/gameplay/strategy.gif" alt="플레이어가 북쪽 자주포를 지정하는 동안 서린의 헬기가 남쪽 적 부대를 막아 본부를 지킵니다." width="600"></a>
+
+### 생존
+
+함께 쉼터를 짓던 해솔이 갈증이 심해지자 잠시 망치를 내려놓습니다. 플레이어가 불씨를 지키는 사이 물을 정수해 마시고, 돌아와 남은 공사를 마칩니다.
+
+<a href="docs/gameplay/survival.gif"><img src="docs/gameplay/survival.gif" alt="해솔이 목을 축이고 돌아와 플레이어와 함께 쉼터를 완성합니다." width="600"></a>
+
+[다른 선택으로 다시 해 보기](samples/UnityPlay/README.md#조작하기) · [대화 표시 설정](docs/gameplay/README.md#대화-표시-설정) · [대사와 실측값](docs/gameplay/README.md#녹화에서-실제로-표시된-문장)
+
+<details>
+<summary><strong>내 게임에서 무엇을 구현해야 하나요?</strong></summary>
+
+- **게임**이 이동, 충돌, 점수, 아이템 사용과 같은 규칙을 구현합니다. 어떤 행동이 가능한지 알려 주고 실제로 끝난 작업의 결과를 키트에 전달합니다.
+- **키트**가 신뢰, 욕구, 동의 여부와 작업 결과를 바탕으로 다음 행동을 고릅니다. 위 샘플은 모델을 꺼도 같은 입력에서 같은 행동과 결과를 보였습니다.
+- **선택 사항인 로컬 LLM**은 선택한 행동과 인물 정보를 받아 대사를 만듭니다. 녹화에는 Kanana 1.5 2.1B를 사용했습니다. 게임은 유효한 응답만 표시합니다.
+
+[게임 규칙](samples/UnityPlay/Assets/Play.cs) · [RTS 전선 판단](samples/UnityPlay/Assets/Battle.cs) · [대화 연결](samples/UnityPlay/Assets/LiveSpeech.cs) · [녹화에 사용한 입력](samples/UnityPlay/Inputs/plays.txt)
+
+</details>
+
+[장르 목록으로 돌아가기](#장르별-플레이-화면)
+
+## 빠른 시작
+
+> [공개판 v1.0.0 다운로드](https://github.com/CianJS/npc-autonomy-kit/releases/tag/v1.0.0) · 이 문서의 게임 화면과 성능 수치는 **1.0.1 소스 빌드** 기준입니다. 업그레이드할 때는 별도 NuGet 피드와 캐시를 사용하고 저장을 백업하세요. 새 기능을 쓴 스키마 3 저장은 공개판에서 열리지 않습니다. [빌드와 저장 호환성](docs/release-1.0.1.md) · [남은 검증 항목](docs/integration-1.0.md)
+
+[.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)와 Git을 설치한 뒤 다음 명령을 실행하세요. 처음 빌드할 때 NuGet에 접속할 수 있습니다. 게임 엔진이나 모델을 설치하지 않아도 됩니다.
+
+```sh
+git clone https://github.com/CianJS/npc-autonomy-kit.git
+cd npc-autonomy-kit
+dotnet build integrations/Shared -c Release
+dotnet run --project verification/EngineAdapters -c Release
+```
+
+`TRANSITION_PASS`가 7줄 나오면 일곱 장르의 기본 행동 전환을 확인한 것입니다. 예를 들어 `brew → wash_cups`는 커피를 내릴 수 없을 때 누리가 설거지로 전환했다는 뜻입니다. [그래픽 샘플 실행](samples/UnityPlay/README.md#시작하기)과 [대사 생성](docs/gameplay/README.md#질문을-바꿔-실행하기)은 따로 해볼 수 있습니다.
+
+- **직접 선택해 보기** · [여관 예제](#여관에서-첫-선택-해-보기)에서 손님을 맞거나 음식을 나르고 직원의 반응을 확인하세요.
+- **엔진에 연결하기** · [설치 파일 만들기](#내-게임에-넣기) → [Unity](docs/engine-adapters.md#unity-6) · [Godot](docs/engine-adapters.md#godot-48-net) · [Unreal 실험판](docs/engine-adapters.md#unreal-engine-5)
+- **대화 생성하기** · [로컬 모델 설정](#npc가-직접-만든-대화)에서 NPC의 성격과 기억을 반영한 문장을 생성해 보세요.
+
+<details>
+<summary><strong>C#으로 카페 장면 연결하기</strong></summary>
+
+위 빌드로 생긴 `integrations/Shared/bin/Release/netstandard2.1/`의 `Npc.Engine.dll`과 `Npc.Autonomy.dll`을 [같은 프로젝트에서 함께 참조](verification/EngineAdapters/EngineAdapters.csproj)하세요. 이때 개별 모듈용 DLL과 섞지 마세요. 다음은 .NET 11 콘솔 프로젝트의 `Program.cs` 예시입니다.
+
+```csharp
+using System;
+using Npc.Engine;
+
+using var npc = new EngineAgent(new ActorConfig
+{
+    Game = "Cafe", Id = "barista",
+    Actions = [
+        new() { Id = "brew", Target = "kettle", Priority = 35 },
+        new() { Id = "wash_cups", Priority = 12 }
+    ]
+});
+
+if (!npc.Step(0)) return;
+Console.WriteLine(npc.ActionId);               // brew
+long brewing = npc.Ticket;
+
+npc.SetAvailable("brew", false);               // 주전자가 고장 났다
+if (!npc.Step(2)) return;
+Console.WriteLine(npc.ActionId);               // wash_cups
+long washing = npc.Ticket;
+Console.WriteLine(npc.Finish(brewing, true)); // False
+
+// 이 예제에서는 컵을 즉시 씻는다. 게임에서는 실제 완료 시점에 호출한다.
+if (npc.ActionId == "wash_cups" && npc.Finish(washing, true))
+    Console.WriteLine("세척 완료");
+```
+
+`Step`에는 게임의 시뮬레이션 틱을 전달합니다. 행동을 시작할 때 받은 `Ticket`을 해당 작업과 함께 보관하세요. 주전자가 고장 나면 추출 티켓은 무효가 됩니다. 세척 중에 추출 완료 신호가 늦게 와도 세척 작업이 끝나지 않습니다. 게임은 `Finish`가 성공할 때만 보상이나 세계 상태를 한 번 반영합니다.
+
+Unity에서는 [`AutonomousNpc`](integrations/Unity/Runtime/AutonomousNpc.cs)의 `ActionStarted`로 행동 ID와 티켓을 받습니다. 동의가 필요한 행동은 `ConsentRequested`에서 플레이어의 답을 기다린 뒤 `Consent`로 전달하세요.
+
+</details>
+
+## 현재 성능
+
+**기본 판단은 CPU만으로 실행됩니다.** 로컬 모델을 쓰는 경우에도 대사가 생성되는 동안 NPC의 이동과 작업을 계속 진행할 수 있습니다. [대화 연결 방법](docs/conversation.md)
+
+2026년 12월 29일, Windows x64에서 Ryzen 9 5900X와 RTX 3070 Ti 8 GB로 `1.0.1` 소스 빌드를 측정했습니다. 각 행은 별도 실험입니다. CPU 스레드를 제한했지만 저사양 실기기 성능은 확인하지 않았습니다.
+
+| 항목 | 측정 결과 |
+| --- | --- |
+| 판단 | NPC 128명이 각자 가진 행동 8개 중 한두 개를 실행할 수 있을 때 전체 1틱의 p95는 **0.47–0.49ms**였습니다. 8개 모두 가능하면 **1.26–1.28ms**였습니다. |
+| 탐색 | 목표와 무관한 일 8개가 섞였을 때 [`Aim.FocusSearch`](docs/ports.md#여러-단계를-스스로-이어-가기)를 켜면 64개 상태 안에 해결한 경우가 **6/14 → 14/14**로 늘었습니다. |
+| 대화 | 렌더링 없이 한국어 대화 23건씩을 생성했습니다. 응답 중앙값은 CPU 1스레드 **5.96초**, 2스레드 **3.26초**, GPU 전체 적재 **145ms**였습니다. |
+| 4K | 렌더링 중 기본 GPU 서버로 대화를 생성하면 평균 **58.162fps**, 프레임 시간 p99 **28.384ms**였습니다. 생성 속도와 렌더링 설정을 함께 조절하면 평균 **59.997fps**, p99 **16.675ms**였습니다. |
+
+**4K 기본 설정에서는 60fps 목표에 미달했습니다.** 프레임을 안정화한 설정에서는 대화 응답 중앙값이 281ms에서 1,034ms로 늘었습니다.
+
+<details>
+<summary><strong>측정 조건과 한계</strong></summary>
+
+p95와 p99는 각각 측정값의 95%, 99%가 그 시간 이내였다는 뜻입니다.
+
+- **판단과 메모리** · 틱은 게임에서 정한 판단 주기입니다. 렌더링과 대화는 제외했습니다. 논리 프로세서 2개로 제한하고 계층형 컴파일을 끈 상태에서 각 실행마다 64틱을 준비한 뒤 512틱을 측정했습니다. 가능한 행동 목록을 재사용한 뒤, 한두 개만 가능할 때 틱당 관리 힙 할당량은 969,795B에서 668,861B로 줄었습니다. 8개 모두 가능할 때는 차이가 거의 없었습니다. [군중 검사](verification/EngineAdapters/CrowdProbe.cs)
+- **계획** · 7개 장르에서 기본 상황과 변경 상황을 하나씩 실행했습니다. 목표 달성은 최종 게임 상태로 확인했습니다. 일반 판단 시간은 논리 프로세서 1개에서 조건별 1,120회 따로 측정했습니다. 무관한 일이 8개일 때 선별 탐색을 켜면 일반 판단 p95가 290.0μs에서 30.5μs로 줄었습니다. 무관한 일이 없으면 20.8μs에서 23.7μs로 늘어 기본 설정을 권합니다. [계획 검사](verification/StrategyTrial/FocusCheck.cs)
+- **대화** · Kanana 1.5 2.1B Q4_K_M으로 조건별 23건 모두 표시·내용 검사를 통과했습니다. 서버 시작 시간을 뺀 p95는 CPU 1스레드 8.12초, 2스레드 4.44초, Vulkan 33개 레이어 적재 시 326ms였습니다. [대화 검사](tools/Demo-Conversation.ps1) · [GPU 설정](docs/gpu.md)
+- **렌더링** · GIF와 별도의 Unity 6 카페 부하 장면을 창 없이 D3D11, 3840×2160, 4× MSAA로 프레임당 9회 그렸습니다. 준비 120프레임 뒤 1,200프레임 중 20ms를 넘은 횟수는 모델을 끄면 0회, 기본 GPU 서버는 61회, 생성 속도만 조절하면 16회, 속도 조절에 `-Buffered -PreciseClock -ResolveOnce`를 더하면 0회였습니다.
+- **장시간 확인** · 마지막 설정에서 7,200프레임 평균 59.998fps, p99 16.677ms, 20ms 초과 0회였습니다. 대화 48건 모두 단서와 기한 조건을 통과했습니다. 세 프레임을 동시에 처리하면 표시 지연이 늘 수 있습니다. 중간 렌더링 결과를 읽는 게임에는 `-ResolveOnce`가 맞지 않습니다. 다른 게임이나 GPU에서 60fps를 보장하지 않습니다. [렌더링 검사](verification/measure-render.ps1) · [선택 설정과 제약](docs/rendering.md)
+
+</details>
 
 ## 내 개발 환경에서 쓸 수 있나요?
 
@@ -46,13 +200,15 @@
 
 7개 장르의 14개 상황에서 양쪽 모두 목표를 달성했고 13개는 순서도 같았습니다. 별도 실험에서 바쁜 카페는 짧은 탐색이 한도에 걸렸고, 다섯 박 합주는 모델 요청 한도를 넘었습니다. 모든 행동을 미리 받은 일반 계획기는 두 문제 모두 해결했습니다. [비교 결과와 CPU·GPU 응답 시간](docs/llm-comparison.md) · [연동 방법](docs/ports.md#막힌-목표의-순서를-로컬-모델에-묻기) · [장면 직접 바꿔 보기](verification/StrategyTrial/README.md)
 
+소스 빌드에서는 관련 없는 일이 많을 때 목표별로 [`Aim.FocusSearch`](docs/ports.md#여러-단계를-스스로-이어-가기)를 켤 수 있습니다. 플레이어가 대화하는 동안 다른 NPC가 막힌 일을 풀게 하려면 [`CpuStrategyQueue`](docs/ports.md#대화-중에도-별도-cpu-예산으로-요청-분산하기)를 사용하세요. 두 기능은 기본적으로 꺼져 있습니다.
+
 ## 여관에서 첫 선택 해 보기
 
-[.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)와 Git이 필요합니다. 처음 빌드할 때 NuGet에 접속할 수 있습니다.
+여관 주인이 쟁반을 들고 나오면 직원 누리가 손님을 맞습니다. 주인이 먼저 손님을 맞으면 누리는 빈 그릇을 치웁니다. 혼자 몇 번 더 상을 나른 누리가 도와 달라고 했을 때 계속 거절하면, 이번엔 **“그럼 계산대에서 장부 보면서 셈만 받아 주실래요?”** 하고 제안합니다.
+
+[빠른 시작](#빠른-시작)에서 받은 저장소의 루트에서 실행하세요.
 
 ```sh
-git clone https://github.com/CianJS/npc-autonomy-kit.git
-cd npc-autonomy-kit
 dotnet build src/Npc.Autonomy -c Release
 dotnet run --project samples/Inn -c Release -- --play
 ```
@@ -66,6 +222,8 @@ dotnet run --project samples/Inn -c Release -- --verify
 ```
 
 `INN_PASS first=greet`와 `INN_PASS first=tidy`가 모두 나오면 두 가지 첫 행동을 확인한 것입니다. [여관 코드](samples/Inn/InnScenes.cs)에서 업무 후보를 바꿔 볼 수 있습니다.
+
+`dotnet run --project samples/Inn -c Release -- --promise`로 [누리가 약속을 지키거나 철회한 뒤 다미가 다음 일을 누구와 할지](docs/social.md#동료가-약속을-지키면-다음-선택도-달라질까) 비교할 수 있습니다.
 
 ## 같은 연주를 들은 손님들은 어떻게 반응할까요?
 
@@ -121,7 +279,7 @@ Windows x64와 PowerShell 7에서 저장소 루트의 첫 명령을 한 번 실�
 | 기억·감정·상황·성격을 하나씩 바꿨을 때의 대답 | `./tools/Demo-Conversation.ps1 -Threads 2 -Compare` |
 | 위의 저장·복원 장면을 포함한 8개 장르 대화 검사 | `./tools/Demo-Conversation.ps1 -Threads 2 -Verify` |
 
-RTX 3070 Ti에서 기존 23건의 대화 검사 결과 중앙값은 **134ms**, 가장 오래 걸린 답은 **2.85초**였습니다. 서버를 시작할 때 준비 추론을 한 번 수행하며 이 시간은 응답 시간과 별도입니다. `-GpuLayers all`로 전체 GPU 적재를 요구하거나 `-GpuLayers 0`으로 CPU만 사용할 수 있습니다. [설정과 측정 조건](docs/gpu.md)을 확인하세요.
+[현재 성능](#현재-성능)에서 CPU와 GPU의 대화 응답 시간을 비교할 수 있습니다. 서버를 시작할 때 준비 추론을 한 번 수행하며 이 시간은 응답 시간과 별도입니다. `-GpuLayers all`로 전체 GPU 적재를 요구하거나 `-GpuLayers 0`으로 CPU만 사용할 수 있습니다. [설정과 측정 조건](docs/gpu.md)을 확인하세요.
 
 첫 대화에서 프레임이 끊긴다면 로딩 중에 [`await NpcAgent.WarmUpSpeechAsync();`](docs/conversation.md#첫-대화-준비)를 한 번 호출해 보세요. 게임과 모델이 CPU를 나눠 쓴다면 실행 명령에 `-PreferGame`을 붙여 비교할 수 있습니다. 둘 다 이 소스 빌드의 선택 기능이며, 효과는 [렌더링 병행 측정](docs/rendering.md)에 정리했습니다.
 

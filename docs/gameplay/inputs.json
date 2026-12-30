@@ -1,0 +1,149 @@
+[
+  {
+    "game": "cafe",
+    "actor": "barista",
+    "action": "wash_cups",
+    "cause": "withdraw",
+    "profile": {
+      "name": "누리",
+      "personality": "침착하고 부지런한 바리스타",
+      "voice": "동료에게 부드럽고 짧은 존댓말"
+    },
+    "other": "동료",
+    "input": "주전자 고장 났네. 뭐부터 할래?",
+    "replyToPlayer": true,
+    "situation": "카페 주전자가 고장 나 커피를 내릴 수 없다. 나는 우선 컵 세 개를 씻으러 간다.",
+    "intent": "내가 먼저 할 일은 컵 세 개를 씻는 것. 동료에게 짧게 알려 주기.",
+    "topic": "컵",
+    "form": "Mention",
+    "firstPerson": true,
+    "mood": "당황",
+    "trustDelta": 0
+  },
+  {
+    "game": "life",
+    "actor": "gardener",
+    "action": "water_flowers",
+    "cause": "trust",
+    "profile": {
+      "name": "아라",
+      "personality": "마음이 여린 정원사",
+      "voice": "친구에게 살짝 서운한 반말"
+    },
+    "other": "이웃",
+    "input": "씨앗 좀 나눠 줄래?",
+    "replyToPlayer": true,
+    "situation": "너를 믿기 어려워져서 지금은 씨앗을 나눠 주기 싫다.",
+    "intent": "씨앗 나눔은 거절하고 꽃에 물부터 주겠다고 짧게 말하기.",
+    "topic": "꽃",
+    "form": "Mention",
+    "firstPerson": false,
+    "mood": "서운함",
+    "trustDelta": -30
+  },
+  {
+    "game": "rhythm",
+    "actor": "drummer",
+    "action": "join_beat",
+    "cause": "cue",
+    "profile": {
+      "name": "비트",
+      "personality": "열정이 넘치는 드러머",
+      "voice": "밴드 친구에게 신나는 반말"
+    },
+    "other": "기타리스트",
+    "input": "첫 박에 맞춰 같이 들어가자!",
+    "replyToPlayer": false,
+    "situation": "기타리스트가 첫 박에 맞춰 합주하자는 신호를 보냈다. 나는 드럼을 친다.",
+    "intent": "드럼으로 박자를 맞추겠다고 신나게 외치기.",
+    "topic": "드럼",
+    "form": "Mention",
+    "firstPerson": true,
+    "mood": "설렘",
+    "trustDelta": 0
+  },
+  {
+    "game": "rpg",
+    "actor": "medic",
+    "action": "fetch_supplies",
+    "cause": "decline",
+    "profile": {
+      "name": "리엔",
+      "personality": "상대의 뜻을 존중하는 치유사",
+      "voice": "친구에게 다정한 반말"
+    },
+    "other": "여행자",
+    "input": "치료는 됐어. 대신 뭘 좀 줄래?",
+    "replyToPlayer": true,
+    "situation": "다친 친구가 내 치료를 거절해서 손대지 않기로 했다. 곁에 물약을 놓아 주려고 한다.",
+    "intent": "친구가 직접 쓸 물약을 곁에 놓는다.",
+    "topic": "물약",
+    "form": "Mention",
+    "firstPerson": false,
+    "mood": "걱정",
+    "trustDelta": 0
+  },
+  {
+    "game": "sports",
+    "actor": "wing",
+    "action": "pass",
+    "cause": "failure",
+    "profile": {
+      "name": "준",
+      "personality": "농구 경기 중인 7번 선수",
+      "voice": "친구에게 짧고 다급한 반말"
+    },
+    "other": "민호",
+    "input": "여기 비었어!",
+    "replyToPlayer": false,
+    "situation": "9번 민호가 손을 들었다. 나는 막혀서 민호에게 공을 던진다.",
+    "intent": "내가 던진 공을 받아 달라고 부탁한다.",
+    "topic": "공",
+    "form": "Request",
+    "firstPerson": false,
+    "mood": "긴장",
+    "trustDelta": 0
+  },
+  {
+    "game": "strategy",
+    "actor": "falcon",
+    "action": "cover_south",
+    "cause": "armored_advance",
+    "profile": {
+      "name": "서린",
+      "personality": "아군을 지키는 침착한 공격 헬기 편대장",
+      "voice": "짧고 단호한 군인 존댓말"
+    },
+    "other": "본부",
+    "input": "어느 쪽을 맡겠나?",
+    "replyToPlayer": true,
+    "situation": "적 전차들이 본부로 진격 중이다. 남쪽 전선에 지원이 필요하다.",
+    "intent": "내가 공격 헬기로 남쪽을 방어하겠다고 본부에 짧게 무전한다.",
+    "topic": "남쪽",
+    "form": "Mention",
+    "firstPerson": false,
+    "mood": "결의",
+    "trustDelta": 0
+  },
+  {
+    "game": "survival",
+    "actor": "scout",
+    "action": "filter_water",
+    "cause": "need",
+    "profile": {
+      "name": "해솔",
+      "personality": "생존 경험이 많은 정찰병",
+      "voice": "동료에게 솔직하고 짧은 반말"
+    },
+    "other": "동료",
+    "input": "쉼터 짓다가 왜 멈췄어?",
+    "replyToPlayer": false,
+    "situation": "동료가 ‘쉼터 짓다가 왜 멈췄어?’라고 묻는다. 목이 말라서 작업을 멈췄고, 수통은 비었다. 옆에 물을 받을 정수기가 있다.",
+    "intent": "목이 말라서 물을 정수해 마시겠다고 동료에게 말하기.",
+    "topic": "물",
+    "form": "Mention",
+    "firstPerson": false,
+    "mood": "갈증",
+    "trustDelta": 0
+  }
+]

@@ -116,6 +116,32 @@ if (pending != null)
 
 호스트는 위 객체를 게임이 끝날 때까지 보관하고 종료 시 해제한다. 렌더링 스레드를 `Wait()`나 `.Result`로 멈추지 않는다. 표시 가능할 때만 `TryPresentSpeech`를 호출하고 성공한 텍스트를 즉시 평문으로 보여 준다. 대화창을 닫거나 다른 장소로 이동하면 해당 턴의 취소 토큰을 취소하고 보관한 턴을 해제한다. `CanTalk`에는 거리, 연출, 동의 등 게임의 최신 조건을 반영한다.
 
+### 모델 작동 표시와 응답 시간
+
+게임 스레드에서 `SpeechTurn`이나 `DialogueTurn`의 `GetDisplay`를 호출해 이름표와 말풍선을 그린다. [표시 설정](../src/Npc.Autonomy/DialogueDisplay.cs)은 플레이어별로 보관할 수 있다. 두 옵션 모두 표시만 바꾸며 모델 호출, 대사 승인, 대화 기록에 영향을 주지 않는다.
+
+```csharp
+// 플레이어 설정을 만들 때 한 번만 생성한다. 아래 두 값이 기본값이다.
+var settings = new DialogueDisplaySettings
+{
+    ShowModelIndicator = true,
+    ShowResponseTime = false
+};
+
+// 턴이 진행 중이거나 승인한 대사를 보여 주는 동안 매 프레임 읽는다.
+DialogueDisplayState display = turn.GetDisplay(settings);
+bool showSpinner = display.Indicator == ModelIndicator.Generating;
+bool showCheck = display.Indicator == ModelIndicator.Generated;
+long? milliseconds = display.ResponseMilliseconds;
+```
+
+- 모델이 실제로 답을 생성하는 동안 `Generating`을 반환한다. 대기열에서 차례를 기다리거나 답이 준비돼 표시 승인을 기다리는 동안은 `Hidden`이다.
+- `TryPresentSpeech` 또는 `TryPresentDialogue`가 모델 답을 승인하면 `Generated`가 된다. 취소·거절된 응답이나 캐시에서 읽은 문장, 대체 대사에는 완료 표시와 시간이 붙지 않는다.
+- `ShowModelIndicator = false`로 바꾸면 즉시 `Hidden`이 된다. 같은 턴에서 `ShowResponseTime = true`로 설정하면 작동 표시를 숨겨도 승인한 답의 시간은 읽을 수 있다. 표시할 시간이 없으면 `null`이다.
+- 시간은 현재 턴 요청부터 표시 승인까지의 경과 시간이다. 대기열, 모델 통신, 검증과 게임 스레드가 승인하기까지의 대기를 포함한다. 미리 생성한 대사의 경우 요청 전에 쓴 시간은 제외한다.
+
+키트는 표시 상태를 돌려준다. 아이콘, 단축키와 설정 저장은 게임이 담당한다. [Unity 연결 예시](gameplay/README.md#대화-표시-설정)에서 두 옵션을 각각 바꾸는 방법을 볼 수 있다.
+
 ### 첫 대화 준비
 
 Unity Mono처럼 첫 실행 때 코드를 컴파일하는 환경에서는 첫 대화에 초기화 비용이 몰릴 수 있다. 필요하면 게임플레이 전 로딩 단계의 비동기 메서드에서 한 번 준비한다. 이 소스 빌드의 선택 기능이며 기존 `v1.0.0` 배포 파일에는 없다.

@@ -1,0 +1,8 @@
+# Same games, other valid player inputs
+cafe      5.6   0.73/D 1.02/A 1.64/D 2.91/A 4.12/A
+life      4.0   0.83/A 2.08/Space
+rhythm    6.5   1.14/Space 1.62/Space 2.11/Space 2.59/Space 3.56/Space 4.48/Space 4.98/Space
+rpg       3.5   1.42/A
+sports    7.4   1.01/D 5.01/Space
+strategy  8.9   0.19/Down@126,113 0.26/Move@138,120 0.33/Move@150,133 0.40/Move@172,158 0.47/Move@199,190 0.54/Move@226,219 0.61/Move@239,232 0.72/Up@239,232 0.94/Right@296,235 2.90/Right@494,240 3.20/Space
+survival  4.3   0.56/D 1.34/D 2.07/D 2.82/D
