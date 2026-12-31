@@ -168,6 +168,40 @@ public sealed class MemoryJournal
     {
         ArgumentNullException.ThrowIfNull(include);
         ArgumentOutOfRangeException.ThrowIfNegative(limit);
+        if (limit == 0) return Array.Empty<Experience>();
+        if (limit <= 32 && limit < History.Count)
+        {
+            Span<(int Index, bool Pinned, decimal Strength)> best =
+                stackalloc (int, bool, decimal)[limit];
+            var count = 0;
+            for (var i = 0; i < History.Count; i++)
+            {
+                var entry = History[i];
+                if (entry.ResolvedBy is not null || !include(entry.Event)) continue;
+                var pinned = prioritizePinned && entry.Event.Pinned;
+                var strength = entry.Strength(Tick);
+                var position = count;
+                // Id 오름차순으로 읽으므로 동점이면 새 사건이 앞선다.
+                while (position > 0)
+                {
+                    var previous = best[position - 1];
+                    if (previous.Pinned != pinned ? previous.Pinned : previous.Strength > strength)
+                        break;
+                    if (position < limit) best[position] = previous;
+                    position--;
+                }
+                if (position == limit) continue;
+                best[position] = (i, pinned, strength);
+                if (count < limit) count++;
+            }
+
+            if (count == 0) return Array.Empty<Experience>();
+            var result = new Experience[count];
+            for (var i = 0; i < count; i++) result[i] = History[best[i].Index].Event;
+            Array.Sort(result, static (a, b) => a.Id.CompareTo(b.Id));
+            return result;
+        }
+
         var matches = History.Where(x => x.ResolvedBy is null && include(x.Event));
         if (History.Count <= limit) return matches.Select(x => x.Event).ToArray();
         return matches.OrderByDescending(x => prioritizePinned && x.Event.Pinned)
