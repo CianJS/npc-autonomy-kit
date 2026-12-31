@@ -8,6 +8,81 @@ public class MemoryTests
     private static readonly Experience Original = new(1, 1, "player", "left", 90);
 
     [Fact]
+    public void RecallWhereRanksDefaultEightAfterFilteringAndPreservesHistory()
+    {
+        var book = new MemoryJournal(64)
+            .Record(Original with { Pinned = true, Importance = 1 })
+            .Record(Original with { Id = 2, Importance = 100, Lifetime = 10 })
+            .Record(Original with { Id = 3, Lifetime = 5 })
+            .Record(Original with { Id = 4 })
+            .Record(new(5, 2, "player", "made_up", 100), resolves: 4);
+        for (var id = 6; id <= 64; id++)
+            book = book.Record(new(id, 2, "player", "left", id == 6 ? 70 : 50));
+
+        var later = book.AdvanceTo(6);
+        var history = later.History.ToArray();
+        var calls = new System.Collections.Generic.List<long>();
+        bool Include(Experience e)
+        {
+            calls.Add(e.Id);
+            return e.Kind == "left" && e.Id != 64;
+        }
+
+        Assert.Equal(new long[] { 6, 57, 58, 59, 60, 61, 62, 63 },
+            later.RecallWhere(Include).Select(e => e.Id));
+        Assert.Equal(Enumerable.Range(1, 64).Where(id => id != 3 && id != 4).Select(id => (long)id), calls);
+        calls.Clear();
+        Assert.Equal(new long[] { 1, 6, 58, 59, 60, 61, 62, 63 },
+            later.RecallWhere(Include, prioritizePinned: true).Select(e => e.Id));
+        Assert.Equal(Enumerable.Range(1, 64).Where(id => id != 3 && id != 4).Select(id => (long)id), calls);
+        Assert.Equal(history, later.History.ToArray());
+        Assert.Equal(64, book.History.Count);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(8)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(64)]
+    [InlineData(int.MaxValue)]
+    public void RecallWhereKeepsNewestTiesInChronologicalOrder(int limit)
+    {
+        var book = new MemoryJournal(64);
+        for (var id = 1; id <= 64; id++)
+            book = book.Record(Original with { Id = id });
+
+        var count = Math.Min(limit, 64);
+        Assert.Equal(Enumerable.Range(65 - count, count).Select(id => (long)id),
+            book.RecallWhere(_ => true, limit).Select(e => e.Id));
+        Assert.Equal(17L, Assert.Single(book.RecallWhere(e => e.Id == 17, limit)).Id);
+        Assert.Empty(book.RecallWhere(_ => false, limit));
+    }
+
+    [Fact]
+    public void RecallWhereValidatesBeforeFilteringAndStopsOnPredicateFailure()
+    {
+        var book = new MemoryJournal().Record(Original)
+            .Record(Original with { Id = 2 }).Record(Original with { Id = 3 });
+        var calls = new System.Collections.Generic.List<long>();
+        bool Include(Experience e)
+        {
+            calls.Add(e.Id);
+            if (e.Id == 2) throw new InvalidOperationException();
+            return true;
+        }
+
+        Assert.Throws<ArgumentNullException>(() => book.RecallWhere(null!, -1));
+        Assert.Throws<ArgumentNullException>(() => book.RecallWhere(null!, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => book.RecallWhere(Include, -1));
+        Assert.Empty(book.RecallWhere(Include, 0));
+        Assert.Empty(calls);
+        Assert.Throws<InvalidOperationException>(() => book.RecallWhere(Include, 1));
+        Assert.Equal(new long[] { 1, 2 }, calls);
+    }
+
+    [Fact]
     public void FiltersBeforeRankingAndReturnsChronologicalEvidence()
     {
         var book = new MemoryJournal().Record(Original)
